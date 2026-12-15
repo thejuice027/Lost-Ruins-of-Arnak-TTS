@@ -1742,11 +1742,12 @@ function uiToggle(_, value, id)
   UI.setAttribute("ResearchTrackTitle", "text", fixedTrack and "Research Track (disabled)" or "Research Track")
 
   local incompatibleSelection
-  for track = 1, 2 do
+  for _, track in ipairs({ 1, 2, 3, 4, 5, 6, 9 }) do
     local trackId = 'research' .. track
     local incompatible = incompatibleBaseTrack(board, track)
-    UI.setAttribute(trackId, 'interactable', not incompatible)
-    UI.setAttribute(trackId, 'textColor', incompatible and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
+    local disabled = fixedTrack or incompatible
+    UI.setAttribute(trackId, 'interactable', not disabled)
+    UI.setAttribute(trackId, 'textColor', disabled and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
     if incompatible and checkToggle(trackId) then incompatibleSelection = trackId end
   end
   if incompatibleSelection then
