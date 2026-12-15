@@ -2690,38 +2690,35 @@ function setupMiscThings()
     end
   end
 
-  -- place assistants
-  local totalAssistantCount = 12
-  if options.expansions.expeditionLeaders then
-    totalAssistantCount = totalAssistantCount + 3
+  -- Build the three piles from the shuffled deck after any track-specific cards were removed.
+  local assistantDeck = decks.assistants
+  local assistantData = assistantDeck and assistantDeck.getData()
+  local assistants = assistantData and assistantData.ContainedObjects
+  if not assistants or #assistants < 6 then
+    broadcastToAll('Cannot find enough assistants to set up the market. Please reload the mod.')
+    setupInProgress = false
+    return
   end
 
-  if options.expansions.missingExpedition then
-    totalAssistantCount = totalAssistantCount + 4
+  local pileSize = math.floor(#assistants / 3 + 0.5)
+  local scale = assistantDeck.getScale()
+  local piles = {}
+  for i, position in ipairs(ASSISTANT_POSITIONS) do
+    local cards = {}
+    local last = i == #ASSISTANT_POSITIONS and #assistants or i * pileSize
+    for j = (i - 1) * pileSize + 1, last do
+      cards[#cards + 1] = assistants[j]
+    end
+    local pile = DeckLib.generateDeckDataFromCardList(cards, Vector(position), faceup, scale)
+    pile.Nickname = assistantData.Nickname
+    pile.Tags = assistantData.Tags
+    piles[i] = pile
   end
 
-  if options.expansions.twistedPaths then
-    totalAssistantCount = totalAssistantCount + 8
+  assistantDeck.destruct()
+  for _, pile in ipairs(piles) do
+    spawnObjectData({ data = pile })
   end
-
-  -- snake temple has one assistant per player in a special spot
-  if options.researchTrack == 2 then
-    totalAssistantCount = totalAssistantCount - #seatedPlayerColors
-  end
-
-  -- divide by number of stacks (3) and round down
-  local stackCount = math.floor(totalAssistantCount / 3 + 0.5)
-  local newDecks = decks.assistants.cut(stackCount)
-  wait(0.01)
-  newDecks[2].setRotationSmooth(faceup, false, true)
-  newDecks[2].setPositionSmooth(ASSISTANT_POSITIONS[1], false, true)
-
-  local moreNewDecks = newDecks[1].cut(stackCount)
-  wait(0.01)
-  moreNewDecks[2].setRotationSmooth(faceup, false, true)
-  moreNewDecks[2].setPositionSmooth(ASSISTANT_POSITIONS[2], false, true)
-  moreNewDecks[1].setRotationSmooth(faceup, false, true)
-  moreNewDecks[1].setPositionSmooth(ASSISTANT_POSITIONS[3], false, true)
 
   -- fill market
   wait(0.4)
