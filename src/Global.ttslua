@@ -1147,11 +1147,12 @@ function createGlobalXml(onReady)
   local rightOptions = {
     {
       title   = "Moon Staff",
-      height  = 95,
+      height  = 115,
       group   = true,
       toggles = {
         { id = "staff1", text = "Blue" },
         { id = "staff2", text = "Red", isOn = "True" },
+        { id = "staff3", text = "Random" }
       }
     },
     {
@@ -1165,12 +1166,12 @@ function createGlobalXml(onReady)
       }
     },
     {
-      title   = "Time Tracking",
-      height  = 95,
-      group   = true,
-      toggles = {
-        { id = "time1", text = "Enabled", isOn = "True" },
-        { id = "time2", text = "Disabled" }
+      title         = "Table Options",
+      height        = 75,
+      elementHeight = 22,
+      group         = false,
+      toggles       = {
+        { id = "time1", text = "Track Time", isOn = "True" }
       }
     },
     {
@@ -1208,6 +1209,7 @@ function createGlobalXml(onReady)
       tag = (section.group and "ToggleGroup" or "VerticalLayout"),
       children = {
         tag = "VerticalLayout",
+        attributes = { childForceExpandHeight = section.elementHeight == nil },
         children = {
           {
             tag = "Text",
@@ -1215,7 +1217,8 @@ function createGlobalXml(onReady)
               fontStyle = "Bold",
               color     = SETUP_LABEL_COLOR,
               alignment = "MiddleLeft",
-              text      = section.title
+              text      = section.title,
+              preferredHeight = section.elementHeight
             }
           }
         }
@@ -1229,8 +1232,9 @@ function createGlobalXml(onReady)
           onValueChanged = "uiToggle",
           id             = toggle.id,
           text           = toggle.text,
-          textColor      = SETUP_LABEL_COLOR,
-          isOn           = toggle.isOn
+          textColor       = SETUP_LABEL_COLOR,
+          isOn            = toggle.isOn,
+          preferredHeight = section.elementHeight
         }
       })
     end
@@ -1867,8 +1871,12 @@ function getOptionsFromUI()
     options.leaders = 'none'
   end
 
-  options.staff         = checkToggle('staff1') and 1 or 2
-  options.timeTracking  = checkToggle('time1')
+  if checkToggle('staff3') then
+    options.staff = math.random(2)
+  else
+    options.staff = checkToggle('staff1') and 1 or 2
+  end
+  options.timeTracking = checkToggle('time1')
 end
 
 function optionOverride()
