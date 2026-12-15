@@ -523,9 +523,7 @@ function onLoad(saveState)
     onObjectSpawn(obj)
   end
 
-  createGlobalXml()
-
-  Wait.frames(function()
+  createGlobalXml(function()
     if round == 0 then
       menuOptions()
     else
@@ -545,7 +543,7 @@ function onLoad(saveState)
     end
     if turn ~= nil and Turns.enable and Turns.turn_color ~= turn then Turns.turn_color = turn end
     Wait.time(function() doneLoading = true end, 0.5)
-  end, 10)
+  end)
 
   -- This one formatter will handle all manual resource gaining / spending
   MessageQueue.registerFormatter("manual_resource_base", function(playerColor, messages)
@@ -900,7 +898,7 @@ local SETUP_LABEL_COLOR = "#202020"
 local SETUP_DISABLED_LABEL_COLOR = "#595959"
 local SETUP_BACKGROUND_COLOR = "#F5F5F5"
 
-function createGlobalXml()
+function createGlobalXml(onReady)
   local uiTable = {}
 
   -- Categories for the main scoreboard column
@@ -1605,7 +1603,7 @@ function createGlobalXml()
     TEST_VARS.hideSplash = true
   end
 
-  -- splash screen creation
+  local splashAsset = "arnak-setup-splash"
   local splashXml = {
     tag = "Panel",
     attributes = {
@@ -1615,11 +1613,21 @@ function createGlobalXml()
       rectAlignment   = "MiddleCenter",
       backgroundColor = "rgba(0,0,0,0.9)",
       padding         = "20 20 20 20",
-      image           =
-      "https://steamusercontent-a.akamaihd.net/ugc/10804150965801777798/4350B9F445190EA9D8AA126C853C66EE4BDA2217/",
       active          = not TEST_VARS.hideSplash
     },
     children = {
+      {
+        tag = "Image",
+        attributes = {
+          image = splashAsset,
+          width = 750,
+          height = 750,
+          color = "#FFFFFFFF",
+          rectAlignment = "MiddleCenter",
+          ignoreLayout = true,
+          raycastTarget = false
+        }
+      },
       {
         tag = "Button",
         attributes = {
@@ -1665,7 +1673,30 @@ If you encounter any broken scripts or missing textures, please report them on t
 
   table.insert(uiTable, splashXml)
 
-  UI.setXmlTable(uiTable)
+  local function showUi()
+    UI.setXmlTable(uiTable)
+    if onReady then
+      Wait.frames(function()
+        Wait.condition(onReady, function() return not UI.loading end, 10, onReady)
+      end, 1)
+    end
+  end
+
+  local assets = UI.getCustomAssets()
+  for _, asset in ipairs(assets) do
+    if asset.name == splashAsset then
+      showUi()
+      return
+    end
+  end
+  table.insert(assets, {
+    name = splashAsset,
+    url = "https://steamusercontent-a.akamaihd.net/ugc/10804150965801777798/4350B9F445190EA9D8AA126C853C66EE4BDA2217/"
+  })
+  UI.setCustomAssets(assets)
+  Wait.frames(function()
+    Wait.condition(showUi, function() return not UI.loading end, 10, showUi)
+  end, 1)
 end
 
 -- Function called by the button to hide the UI
