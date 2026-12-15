@@ -896,6 +896,10 @@ end
 
 -- MARK: START MENU UI
 
+local SETUP_LABEL_COLOR = "#202020"
+local SETUP_DISABLED_LABEL_COLOR = "#595959"
+local SETUP_BACKGROUND_COLOR = "#F5F5F5"
+
 function createGlobalXml()
   local uiTable = {}
 
@@ -1084,7 +1088,7 @@ function createGlobalXml()
       width               = 225,
       cellPadding         = "24 0 12 12",
       cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)",
+      rowBackgroundColor  = SETUP_BACKGROUND_COLOR,
     },
     children = {}
   }
@@ -1097,6 +1101,7 @@ function createGlobalXml()
         attributes = {
           id        = section.title:gsub("%s+", "") .. "Title",
           fontStyle = "Bold",
+          color     = SETUP_LABEL_COLOR,
           alignment = "MiddleLeft",
           text      = section.title
         }
@@ -1111,6 +1116,7 @@ function createGlobalXml()
           onValueChanged = "uiToggle",
           id             = toggle.id,
           text           = toggle.text,
+          textColor      = SETUP_LABEL_COLOR,
           isOn           = toggle.isOn
         }
       })
@@ -1194,7 +1200,7 @@ function createGlobalXml()
       width               = 210,
       cellPadding         = "0 0 12 12",
       cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)"
+      rowBackgroundColor  = SETUP_BACKGROUND_COLOR
     },
     children = {}
   }
@@ -1209,6 +1215,7 @@ function createGlobalXml()
             tag = "Text",
             attributes = {
               fontStyle = "Bold",
+              color     = SETUP_LABEL_COLOR,
               alignment = "MiddleLeft",
               text      = section.title
             }
@@ -1224,6 +1231,7 @@ function createGlobalXml()
           onValueChanged = "uiToggle",
           id             = toggle.id,
           text           = toggle.text,
+          textColor      = SETUP_LABEL_COLOR,
           isOn           = toggle.isOn
         }
       })
@@ -1694,11 +1702,11 @@ function uiToggle(_, value, id)
   if value == "True" or value == "true" or value == true then
     if (id == "board3" or id == "board4") then
       -- grey out research track selection
-      UI.setAttribute("ResearchTrackTitle", "color", "#99999999")
+      UI.setAttribute("ResearchTrackTitle", "color", SETUP_DISABLED_LABEL_COLOR)
       UI.setAttribute("ResearchTrackTitle", "text", "Research Track (disabled)")
     elseif (id == "board1" or id == "board2" or id == "board5") then
       -- enable research track selection
-      UI.setAttribute("ResearchTrackTitle", "color", "Black")
+      UI.setAttribute("ResearchTrackTitle", "color", SETUP_LABEL_COLOR)
       UI.setAttribute("ResearchTrackTitle", "text", "Research Track")
     end
   end
