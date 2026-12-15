@@ -478,7 +478,7 @@ buttonLabels      = {
   confirm = addColorToString("Green", "Confirm"),
   busy    = addColorToString("Red", "Scoring")
 }
-buttonLabelsRival = { ready = 'Rival Turn', busy = addColorToString("Red", "Busy") }
+buttonLabelsRival = { ready = 'End Turn', busy = addColorToString("Red", "Busy") }
 
 waitQueue         = {}
 round             = 0
@@ -3814,9 +3814,8 @@ function getDarkTabletOffset(i)
 end
 
 function refillRowCoroutine()
-  if movingRow then return 1 end
+  while movingRow do coroutine.yield(0) end
   movingRow = true
-  Wait.time(function() movingRow = false end, 0.5)
 
   -- get cards/decks in the row
   local artifacts = {}
@@ -3864,6 +3863,7 @@ function refillRowCoroutine()
     end
     wait(0.2)
   end
+  movingRow = false
   return 1
 end
 
@@ -4243,6 +4243,10 @@ function nextRoundCoroutine()
 
   if options.solo then
     local toPos = solo.deckPositions[1]
+    local decisionCard = soloStatus.decisionCardGuid and getObjectFromGUID(soloStatus.decisionCardGuid)
+    local discard = drawCard(solo.zones.discard, nil, nil, true)
+    if decisionCard and discard and discard.type == 'Deck' then discard.putObject(decisionCard) end
+    soloStatus.decisionCardGuid = nil
     for _, object in ipairs(getObjectFromGUID(solo.zones.discard).getObjects()) do
       if object.type == 'Card' or object.type == 'Deck' then
         object.setRotation(facedown)
@@ -4446,7 +4450,6 @@ function nextRoundCoroutine()
 
   if options.solo then
     soloStatus.firstTurn = true
-    soloStatus.bottomDiscardArrow = nil
     soloStatus.fulfilledObjectives = {}
     soloStatus.pawnsOut = 0
     if #seatedPlayerColors == 2 then rivalTurnCoroutine() end
@@ -5185,23 +5188,44 @@ local function chooseByDecisionArrow(candidates, getX)
   return choice
 end
 
+local function getRivalDrawStack()
+  local stack = drawCard(solo.zones.deck, nil, nil, true)
+  if stack and stack.type == 'Card' and stack.getGUID() == soloStatus.decisionCardGuid then return nil end
+  return stack
+end
+
+local function showFinalDecisionArrow(discard, bottomCard)
+  local position = Vector(solo.deckPositions[1]):setAt('y', tileY + 0.2)
+  if discard.type == 'Deck' then
+    if not discard.takeObject({ guid = bottomCard.guid, position = position, rotation = facedown }) then return end
+  else
+    discard.setRotationSmooth(facedown, false, true)
+    discard.setPositionSmooth(position, false, true)
+  end
+  soloStatus.decisionCardGuid = bottomCard.guid
+  return bottomCard.arrow
+end
+
 function rivalTurnCoroutine()
   rivalBusy = true
   local buttonObject, button = findRivalButton()
   if button then buttonObject.editButton({ index = button.index, label = buttonLabelsRival.busy }) end
-  broadcastToAll("Rival's turn.", 'Red')
-  wait(0.5)
-
-  if not soloStatus.bottomDiscardArrow then
-    local discard = drawCard(solo.zones.discard, nil, nil, true)
-    local usedCards = readRivalStack(discard)
-    local bottomCard = discard and usedCards[discard.is_face_down and #usedCards or 1]
-    soloStatus.bottomDiscardArrow = bottomCard and bottomCard.arrow
+  refillRowCoroutine()
+  local drawStack = getRivalDrawStack()
+  if drawStack then
+    broadcastToAll("Rival's turn.", 'Red')
+    wait(0.5)
   end
-  local drawStack = drawCard(solo.zones.deck, nil, nil, true)
+
   local beforeDraw = readRivalStack(drawStack)
+  local discard, bottomCard
+  if #beforeDraw == 1 then
+    discard = drawCard(solo.zones.discard, nil, nil, true)
+    local usedCards = readRivalStack(discard)
+    bottomCard = discard and usedCards[discard.is_face_down and #usedCards or 1]
+  end
   local deckPos = solo.deckPositions[2]
-  local actionCard = drawCard(solo.zones.deck, faceup, { deckPos[1], tileY + 0.3, deckPos[3] })
+  local actionCard = drawStack and drawCard(solo.zones.deck, faceup, { deckPos[1], tileY + 0.3, deckPos[3] })
   if actionCard == nil then
     broadcastToAll('Rival has no more action cards.')
     wait(1.2)
@@ -5210,6 +5234,8 @@ function rivalTurnCoroutine()
     setupButtonRivalTurn()
     return 1
   end
+  local finalArrow
+  if bottomCard then finalArrow = showFinalDecisionArrow(discard, bottomCard) end
   wait(0.8)
 
   local drawnGuid = actionCard.getGUID()
@@ -5217,15 +5243,12 @@ function rivalTurnCoroutine()
   local nextCard
   if first and first.guid == drawnGuid then
     nextCard = beforeDraw[2]
-    soloStatus.bottomDiscardArrow = soloStatus.bottomDiscardArrow or first.arrow
   elseif last and last.guid == drawnGuid then
     nextCard = beforeDraw[#beforeDraw - 1]
-    soloStatus.bottomDiscardArrow = soloStatus.bottomDiscardArrow or last.arrow
   end
-  soloStatus.bottomDiscardArrow = soloStatus.bottomDiscardArrow or getCardBackArrow(actionCard.getData())
-  local remainingActions = drawCard(solo.zones.deck, nil, nil, true)
-  if not remainingActions then
-    currentDecisionArrow = soloStatus.bottomDiscardArrow
+  local remainingActions = getRivalDrawStack()
+  if #beforeDraw == 1 or not remainingActions then
+    currentDecisionArrow = finalArrow or (bottomCard and bottomCard.arrow)
   elseif nextCard and nextCard.arrow then
     currentDecisionArrow = nextCard.arrow
   else
@@ -5581,7 +5604,7 @@ function rivalTurnCoroutine()
   soloStatus.firstTurn = false
 
   local tent = getTent(seatedPlayerColors[1])
-  if tent == nil or not tent.is_face_down or drawCard(solo.zones.deck, nil, nil, true) == nil then
+  if tent == nil or not tent.is_face_down or not getRivalDrawStack() then
     broadcastToAll(getPlayerName(seatedPlayerColors[1], true) .. "'s turn.", seatedPlayerColors[1])
     rivalBusy = false
     setupButtonRivalTurn()
