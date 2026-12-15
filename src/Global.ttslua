@@ -1821,7 +1821,10 @@ function setupGame()
     wait(0.1)
     setupArtifactsItemsFear()
     wait(0.1)
-    setupResearchTrack()
+    if setupResearchTrack() == false then
+      setupInProgress = false
+      return 1
+    end
     wait(0.1)
     setupPlayerAreas()
     wait(0.1)
@@ -2197,6 +2200,37 @@ function setupMoonstaff()
   end
 end
 
+local function setupDeckPile(deckData, scale, first, last, position, rotation)
+  local cards = {}
+  for i = first, last do
+    cards[#cards + 1] = deckData.ContainedObjects[i]
+  end
+  local pile = DeckLib.generateDeckDataFromCardList(cards, position, rotation, scale)
+  pile.Nickname = deckData.Nickname
+  pile.Tags = deckData.Tags
+  return pile
+end
+
+local function moveSetupCardsToTrack(deck, count, position, rotation)
+  local deckData = deck and deck.getData()
+  local cards = deckData and deckData.ContainedObjects
+  if not cards or #cards < count + 2 then return nil end
+
+  if count == 1 then
+    local card = deck.takeObject({ position = position, rotation = rotation })
+    if card then return deck end
+    return nil
+  end
+
+  local scale = deck.getScale()
+  local trackPile = setupDeckPile(deckData, scale, 1, count, position, rotation)
+  local remainingPile = setupDeckPile(deckData, scale, count + 1, #cards, deck.getPosition(), deck.getRotation())
+  deck.destruct()
+  wait(0.05)
+  spawnObjectData({ data = trackPile })
+  return spawnObjectData({ data = remainingPile })
+end
+
 function setupResearchTrack()
   local trackInfo = RESEARCH_TRACK_DATA[options.researchTrack]
 
@@ -2331,11 +2365,13 @@ function setupResearchTrack()
 
   -- maybe place assistants equal to the number of players
   if trackInfo.assistantPos then
-    local newDecks = decks.assistants.cut(#seatedPlayerColors)
-    wait(0.01)
-    decks.assistants = newDecks[1]
-    newDecks[2].setRotationSmooth({ 0, 90, 0 }, false, true)
-    newDecks[2].setPositionSmooth(trackInfo.assistantPos, false, true)
+    local remaining = moveSetupCardsToTrack(decks.assistants, #seatedPlayerColors, Vector(trackInfo.assistantPos),
+      Vector(0, 90, 0))
+    if not remaining then
+      broadcastToAll('Cannot place assistants on the research track. Please reload the mod.')
+      return false
+    end
+    decks.assistants = remaining
   end
 
   -- maybe get a random artifact with 3 cost (for Monkey Temple)
@@ -2361,11 +2397,12 @@ function setupResearchTrack()
 
   -- maybe place a site 1 location per player
   if trackInfo.site1pos then
-    local newDecks = decks.sites1.cut(#seatedPlayerColors)
-    wait(0.01)
-    decks.sites1 = newDecks[1]
-    newDecks[2].setRotationSmooth(facedown, false, true)
-    newDecks[2].setPositionSmooth(trackInfo.site1pos, false, true)
+    local remaining = moveSetupCardsToTrack(decks.sites1, #seatedPlayerColors, Vector(trackInfo.site1pos), facedown)
+    if not remaining then
+      broadcastToAll('Cannot place Level 1 sites on the research track. Please reload the mod.')
+      return false
+    end
+    decks.sites1 = remaining
   end
 
   -- maybe place idols equal to the number of players
@@ -2704,18 +2741,13 @@ function setupMiscThings()
   local scale = assistantDeck.getScale()
   local piles = {}
   for i, position in ipairs(ASSISTANT_POSITIONS) do
-    local cards = {}
+    local first = (i - 1) * pileSize + 1
     local last = i == #ASSISTANT_POSITIONS and #assistants or i * pileSize
-    for j = (i - 1) * pileSize + 1, last do
-      cards[#cards + 1] = assistants[j]
-    end
-    local pile = DeckLib.generateDeckDataFromCardList(cards, Vector(position), faceup, scale)
-    pile.Nickname = assistantData.Nickname
-    pile.Tags = assistantData.Tags
-    piles[i] = pile
+    piles[i] = setupDeckPile(assistantData, scale, first, last, Vector(position), faceup)
   end
 
   assistantDeck.destruct()
+  wait(0.05)
   for _, pile in ipairs(piles) do
     spawnObjectData({ data = pile })
   end
