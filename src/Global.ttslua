@@ -6111,9 +6111,7 @@ function rivalResearch(id, doNotTakeAssistant)
       -- 5. Handle Assistant removal (following original order: post-movement)
       if (id == 'magnifying' and nextRow.assistant) or (id == 'journal' and nextRow.journalAssistant) then
         wait(1.2)
-        if doNotTakeAssistant then
-          broadcastToAll('Rival does not remove an assistant from the supply board for this action.')
-        else
+        if not doNotTakeAssistant then
           rivalGetAssistant(arrow)
         end
       end
@@ -6194,9 +6192,7 @@ function rivalResearch(id, doNotTakeAssistant)
           end
         end
 
-        if doNotTakeAssistant then
-          broadcastToAll('Rival does not remove an assistant from the supply board for this action.')
-        else
+        if not doNotTakeAssistant then
           rivalGetAssistant(arrow)
         end
       end
