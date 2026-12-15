@@ -1727,19 +1727,31 @@ function menuOptions()
   UI.setAttribute('optionsMenuButtons', 'active', true)
 end
 
+local function incompatibleBaseTrack(board, track)
+  return (board == 1 and track == 2) or (board == 2 and track == 1)
+end
+
 function uiToggle(_, value, id)
   UI.setAttribute(id, 'isOn', value)
 
-  if value == "True" or value == "true" or value == true then
-    if (id == "board3" or id == "board4") then
-      -- grey out research track selection
-      UI.setAttribute("ResearchTrackTitle", "color", SETUP_DISABLED_LABEL_COLOR)
-      UI.setAttribute("ResearchTrackTitle", "text", "Research Track (disabled)")
-    elseif (id == "board1" or id == "board2" or id == "board5") then
-      -- enable research track selection
-      UI.setAttribute("ResearchTrackTitle", "color", SETUP_LABEL_COLOR)
-      UI.setAttribute("ResearchTrackTitle", "text", "Research Track")
-    end
+  local board = tonumber(id:match('^board([1-5])$'))
+  if not board or not (value == "True" or value == "true" or value == true) then return end
+
+  local fixedTrack = board == 3 or board == 4
+  UI.setAttribute("ResearchTrackTitle", "color", fixedTrack and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
+  UI.setAttribute("ResearchTrackTitle", "text", fixedTrack and "Research Track (disabled)" or "Research Track")
+
+  local incompatibleSelection
+  for track = 1, 2 do
+    local trackId = 'research' .. track
+    local incompatible = incompatibleBaseTrack(board, track)
+    UI.setAttribute(trackId, 'interactable', not incompatible)
+    UI.setAttribute(trackId, 'textColor', incompatible and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
+    if incompatible and checkToggle(trackId) then incompatibleSelection = trackId end
+  end
+  if incompatibleSelection then
+    UI.setAttribute(incompatibleSelection, 'isOn', false)
+    UI.setAttribute('research' .. board, 'isOn', true)
   end
 end
 
@@ -1854,7 +1866,6 @@ function getOptionsFromUI()
     options.leaders = 'none'
   end
 
-  options.researchTrack = options.researchTrack or math.random(6)
   options.staff         = checkToggle('staff1') and 1 or 2
   options.timeTracking  = checkToggle('time1')
 end
@@ -2062,7 +2073,24 @@ function detectSeatedPlayers()
     end
   end
   if not options.campaign then
-    options.board = options.board or availableBoards[math.random(#availableBoards)]
+    if not options.board then
+      for i = #availableBoards, 1, -1 do
+        if incompatibleBaseTrack(availableBoards[i], options.researchTrack) then
+          table.remove(availableBoards, i)
+        end
+      end
+      options.board = availableBoards[math.random(#availableBoards)]
+    end
+
+    if incompatibleBaseTrack(options.board, options.researchTrack) then
+      options.researchTrack = options.board
+    elseif not options.researchTrack then
+      local tracks = {}
+      for track = 1, 6 do
+        if not incompatibleBaseTrack(options.board, track) then table.insert(tracks, track) end
+      end
+      options.researchTrack = tracks[math.random(#tracks)]
+    end
   end
 
   if options.solo then
