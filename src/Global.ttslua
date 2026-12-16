@@ -478,7 +478,7 @@ buttonLabels      = {
   confirm = addColorToString("Green", "Confirm"),
   busy    = addColorToString("Red", "Scoring")
 }
-buttonLabelsRival = { ready = 'End Turn', busy = addColorToString("Red", "Busy") }
+buttonLabelsRival = { ready = 'End Turn', rival = 'Rival Turn', busy = addColorToString('Red', 'Rival Turn') }
 
 waitQueue         = {}
 round             = 0
@@ -490,6 +490,74 @@ local currentDecisionArrow
 local soloSetupPending = false
 turn              = nil -- tts bug: the player turn is not set correctly when loading/rewinding
 
+local function isStandardSolo()
+  return options.solo and not options.campaign and #seatedPlayerColors == 2
+end
+
+local componentUiLowered = false
+local componentUiObjects = {}
+
+local function isComponentButton(name)
+  return name == 'rotateWheel' or name == 'attachNorth' or name == 'attachEast' or name == 'attachSouth' or name == 'attachWest'
+    or name:match('^boardButton%d+$') or name:match('^buy%d+$')
+end
+
+local function dimButtonColor(color, opacity)
+  return Color(color[1], color[2], color[3], (color[4] or 1) * opacity)
+end
+
+local function refreshComponentUi(object, originals)
+  for _, button in ipairs(object.getButtons() or {}) do
+    local name = button.click_function or ''
+    if isComponentButton(name) then
+      if componentUiLowered then
+        local original = originals[name] or button
+        originals[name] = original
+        local position = original.position
+        object.editButton({
+          index = button.index,
+          position = { position[1], position[2] - 0.03 / object.getScale().y, position[3] },
+          color = dimButtonColor(original.color, 0.28),
+          font_color = dimButtonColor(original.font_color, 0.4)
+        })
+      elseif originals[name] then
+        local original = originals[name]
+        object.editButton({ index = button.index, position = original.position, color = original.color,
+          font_color = original.font_color })
+        originals[name] = nil
+      end
+    end
+  end
+end
+
+local function registerComponentUi(object)
+  local originals = componentUiObjects[object] or {}
+  componentUiObjects[object] = originals
+  if componentUiLowered then refreshComponentUi(object, originals) end
+end
+
+local function componentUiToggleLabel()
+  return componentUiLowered and 'Show UI' or 'Hide UI'
+end
+
+function toggleComponentUiButton(buttonBlock, clickColor)
+  if not doneLoading or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
+  componentUiLowered = not componentUiLowered
+  for object, originals in pairs(componentUiObjects) do
+    if object.isDestroyed() then
+      componentUiObjects[object] = nil
+    else
+      refreshComponentUi(object, originals)
+    end
+  end
+  for _, button in ipairs(buttonBlock.getButtons() or {}) do
+    if button.click_function == 'toggleComponentUiButton' then
+      buttonBlock.editButton({ index = button.index, label = componentUiToggleLabel() })
+      break
+    end
+  end
+end
+
 -- MARK: GENERAL CODE
 
 function onSave()
@@ -500,6 +568,7 @@ function onSave()
     round              = round,
     soloStatus         = soloStatus,
     soloSetupPending   = soloSetupPending,
+    componentUiLowered = componentUiLowered,
     turn               = turn
   })
 end
@@ -516,6 +585,7 @@ function onLoad(saveState)
     end
     soloSetupPending   = loadedData.soloSetupPending == true
     setupInProgress    = soloSetupPending
+    componentUiLowered = loadedData.componentUiLowered == true
     turn               = loadedData.turn
   end
 
@@ -583,10 +653,26 @@ function onLoad(saveState)
   end)
 end
 
+local function registerMechanicUi(obj)
+  local name = obj.getName()
+  if name ~= 'Mechanic' and name ~= 'Golden Tooth Attacher' then return end
+  Wait.frames(function()
+    if not obj.isDestroyed() then
+      componentUiObjects[obj] = nil
+      registerComponentUi(obj)
+    end
+  end, 2)
+end
+
 function onObjectSpawn(obj)
   if obj.hasTag("NotInteractable") then
     obj.interactable = false
   end
+  registerMechanicUi(obj)
+end
+
+function onObjectStateChange(obj)
+  registerMechanicUi(obj)
 end
 
 function getCardBoardLocation(cardType, state)
@@ -621,6 +707,7 @@ function createBoardButtons(board)
   end
 
   board.clearButtons()
+  componentUiObjects[board] = nil
 
   local data = getBoardData(board)
   boardButtonIndex = 0
@@ -684,6 +771,7 @@ function createBoardButtons(board)
       height         = 600
     })
   end
+  registerComponentUi(board)
 end
 
 function addMarketButton(board, i)
@@ -1171,7 +1259,7 @@ function createGlobalXml(onReady)
       elementHeight = 22,
       group         = false,
       toggles       = {
-        { id = "time1", text = "Track Time", isOn = "True" }
+        { id = "time1", text = "Track Time", isOn = "False" }
       }
     },
     {
@@ -3525,6 +3613,16 @@ function setupButtons()
   local buttonBlock = getObjectFromGUID(BUTTON_BLOCK_GUID)
   buttonBlock.createButton(params)
 
+  buttonBlock.createButton({
+    function_owner = self,
+    label          = componentUiToggleLabel(),
+    click_function = 'toggleComponentUiButton',
+    position       = { 0, 1.2, -1.45 },
+    width          = 1250,
+    height         = 370,
+    font_size      = 220
+  })
+
   -- pause clocks button
   if options.timeTracking then
     params.label          = "Pause Clocks"
@@ -3535,7 +3633,10 @@ function setupButtons()
 
   setupButtonsMisc()
 
-  if options.solo then setupButtonRivalTurn() end
+  if options.solo then
+    if isStandardSolo() then Turns.enable = false end
+    setupButtonRivalTurn(isStandardSolo() and setupInProgress)
+  end
 end
 
 function getRightMostEmptyDarkTabletSpot()
@@ -4019,28 +4120,52 @@ function deliverRewards(playerColor, obj, str)
   return deliveredAll
 end
 
-local function findRivalButton()
-  local buttonObject = getObjectFromGUID(PLAYER_VARS.Red.playAreaZoneGuid)
-  for _, button in ipairs(buttonObject.getButtons() or {}) do
-    if button.click_function == 'rivalTurnButton' then return buttonObject, button end
-  end
-  return buttonObject
+local function getRivalButtonZone(color)
+  return getObjectFromGUID(PLAYER_VARS[color].playAreaZoneGuid)
 end
 
-function setupButtonRivalTurn()
-  local buttonObject, button = findRivalButton()
+local function findRivalButton(color)
+  local zone = getRivalButtonZone(color)
+  if not zone then return end
+  for _, button in ipairs(zone.getButtons() or {}) do
+    if button.click_function == 'rivalTurnButton' then return zone, button end
+  end
+  return zone
+end
+
+function setupButtonRivalTurn(rivalTurn)
+  local human = seatedPlayerColors[1]
+  local color, label = 'Red', buttonLabelsRival.rival
+  if rivalTurn then
+    label = buttonLabelsRival.busy
+  elseif isStandardSolo() then
+    color, label = human, buttonLabelsRival.ready
+  end
+
+  if isStandardSolo() then
+    local otherColor = color == 'Red' and human or 'Red'
+    local otherZone, otherButton = findRivalButton(otherColor)
+    if otherButton then otherZone.removeButton(otherButton.index) end
+  end
+
+  local zone, button = findRivalButton(color)
+  if not zone then return end
   if button then
-    buttonObject.editButton({ index = button.index, label = buttonLabelsRival.ready })
+    zone.editButton({ index = button.index, label = label })
     return
   end
 
-  local scale = buttonObject.getScale()
-  buttonObject.createButton({
+  local scale = zone.getScale()
+  local x = zone.getPosition().x < 0 and 15.5 or -15.5
+  local z = isStandardSolo() and color == human and (scale[3] / 2 + 1.5) or 3.65
+  local position = { x / scale[1], -0.44, z / scale[3] }
+  local buttonScale = { 2 / scale[1], 1 / scale[2], 2 / scale[3] }
+  zone.createButton({
     function_owner = self,
-    label          = buttonLabelsRival.ready,
+    label          = label,
     click_function = 'rivalTurnButton',
-    scale          = { 2 / scale[1], 1 / scale[2], 2 / scale[3] },
-    position       = { 15.5 / scale[1], -0.44, 3.65 / scale[3] },
+    scale          = buttonScale,
+    position       = position,
     width          = 1800,
     height         = 500,
     font_size      = 250
@@ -5206,10 +5331,18 @@ local function showFinalDecisionArrow(discard, bottomCard)
   return bottomCard.arrow
 end
 
+local function finishRivalTurn()
+  local human = seatedPlayerColors[1]
+  setupButtonRivalTurn()
+  if isStandardSolo() then editClockQueue(human, false) end
+  broadcastToAll(getPlayerName(human, true) .. "'s turn.", human)
+  rivalBusy = false
+end
+
 function rivalTurnCoroutine()
   rivalBusy = true
-  local buttonObject, button = findRivalButton()
-  if button then buttonObject.editButton({ index = button.index, label = buttonLabelsRival.busy }) end
+  setupButtonRivalTurn(true)
+  if isStandardSolo() then editClockQueue(seatedPlayerColors[1], true) end
   refillRowCoroutine()
   local drawStack = getRivalDrawStack()
   if drawStack then
@@ -5229,9 +5362,7 @@ function rivalTurnCoroutine()
   if actionCard == nil then
     broadcastToAll('Rival has no more action cards.')
     wait(1.2)
-    broadcastToAll(getPlayerName(seatedPlayerColors[1], true) .. "'s turn.", seatedPlayerColors[1])
-    rivalBusy = false
-    setupButtonRivalTurn()
+    finishRivalTurn()
     return 1
   end
   local finalArrow
@@ -5605,9 +5736,7 @@ function rivalTurnCoroutine()
 
   local tent = getTent(seatedPlayerColors[1])
   if tent == nil or not tent.is_face_down or not getRivalDrawStack() then
-    broadcastToAll(getPlayerName(seatedPlayerColors[1], true) .. "'s turn.", seatedPlayerColors[1])
-    rivalBusy = false
-    setupButtonRivalTurn()
+    finishRivalTurn()
   else
     wait(0.5)
     rivalTurnCoroutine()
@@ -6284,13 +6413,13 @@ function rivalTakeResearchBonus(bonusPos)
 end
 
 function rivalTurnButton(buttonZone, clickColor, alt)
-  if round < 1 or not doneLoading or setupInProgress or rivalBusy
+  if not options.solo or round < 1 or not doneLoading or setupInProgress or rivalBusy
       or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
-  local _, button = findRivalButton()
-  if button and button.label == buttonLabelsRival.ready then
-    rivalBusy = true
-    startLuaCoroutine(Global, 'rivalTurnCoroutine')
-  end
+  local color = isStandardSolo() and seatedPlayerColors[1] or 'Red'
+  local zone = getRivalButtonZone(color)
+  if not zone or buttonZone.getGUID() ~= zone.getGUID() then return end
+  rivalBusy = true
+  startLuaCoroutine(Global, 'rivalTurnCoroutine')
 end
 
 -- MARK: UTIL
