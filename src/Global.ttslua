@@ -411,9 +411,9 @@ SITE_OFFSETS                = {
 
 solo                        = {
   board = 'a30382',
-  boardPosition = { -43.26, 1.53, 18.96 },
+  boardPosition = { -51.26, 1.53, 18.96 },
   objectives = 'd8547e',
-  objectivePosition = { -51, 1.53, -0.80 },
+  objectivePosition = { -59, 1.53, -0.80 },
   zones = {
     deck = '7196a9',
     discard = '0ecbe9',
@@ -423,7 +423,6 @@ solo                        = {
       s    = '7fa25b',
       fa   = '6892c0',
       ftt  = '1caf8d',
-      g    = '6892c0',
       d    = '53c99c',
       t    = '500131',
       r    = 'af87d7',
@@ -434,28 +433,23 @@ solo                        = {
     objectivesDeck = '250afb',
     objectives = { 'd18d8f', 'c9584b', '36d489', '08da31' }
   },
-  pawns = { '47658b', 'bfb9eb', 'b2d015', 'fb9f5d', '9f84c9', 'e5b510' },
-  pawnPositions = { { -28.50, 2.20, 20 }, { -26.50, 2.20, 20 }, { -24.50, 2.20, 20 }, { -28.50, 2.20, 18 }, { -26.50, 2.20, 18 }, { -24.50, 2.20, 18 } },
-  actionDecks = { arch = 'f682fb', other = '52b0e5' },
-  actionCards = {
-    artifact = { '35cf03', '8643d5', '6862ec' },
-    item     = { '0b253e', 'ff70b0', '344897' },
-    site     = { '3e3e03', '0fe862', '79c5eb' },
-    guardian = { 'ee3c46', '4a8a22', '5e9528' },
-    research = { 'd5cc24', 'ea0b21', 'f06250' }
+  overflowIdolPositions = {
+    g = { -59.44, 1.65, 25.23 },
+    o = { -51.42, 1.65, 25.23 }
   },
-  actionCardTypes = { 'artifact', 'item', 'site', 'guardian', 'research' },
-  deckPositions = { { -52.57, 1.65, 17.70 }, { -48.58, 1.60, 17.70 } },
-  setupPositions = { { -52.57, 1.53, 42.48 }, { -48.58, 1.53, 42.48 } },
+  pawns = { '47658b', 'bfb9eb', 'b2d015', 'fb9f5d', '9f84c9', 'e5b510' },
+  pawnPositions = { { -36.50, 2.20, 20 }, { -34.50, 2.20, 20 }, { -32.50, 2.20, 20 }, { -36.50, 2.20, 18 }, { -34.50, 2.20, 18 }, { -32.50, 2.20, 18 } },
+  deckPositions = { { -60.57, 1.65, 17.70 }, { -56.58, 1.60, 17.70 } },
+  setupPositions = { { -60.57, 1.53, 42.48 }, { -56.58, 1.53, 42.48 } },
   acquiredStuffPositions = {
-    idolA            = { -34.85, 1.50, 10.15 },
-    researchBonus    = { -32.16, 2.28, 10.15 },
-    templeTile       = { { -45.60, 1.93, 11 }, { -42, 1.93, 11 }, { -38.40, 1.93, 11 }, { -45.60, 1.93, 9.30 }, { -42, 1.93, 9.30 }, { -38.40, 1.93, 9.30 } },
-    templeTileSilver = { -49.90, 1.93, 10.15 },
-    templeTileGold   = { -54.10, 1.93, 10.15 },
-    guardian         = { -42.25, 2.10, 17.71 },
-    buy              = { -35.12, 2.10, 18.95 },
-    assistant        = { -26.50, 2, 10.15 }
+    idolA            = { -42.85, 1.50, 10.15 },
+    researchBonus    = { -40.16, 2.28, 10.15 },
+    templeTile       = { { -53.60, 1.93, 11 }, { -50, 1.93, 11 }, { -46.40, 1.93, 11 }, { -53.60, 1.93, 9.30 }, { -50, 1.93, 9.30 }, { -46.40, 1.93, 9.30 } },
+    templeTileSilver = { -57.90, 1.93, 10.15 },
+    templeTileGold   = { -62.10, 1.93, 10.15 },
+    guardian         = { -50.25, 2.10, 17.71 },
+    buy              = { -43.12, 2.10, 18.95 },
+    assistant        = { -34.50, 2, 10.15 }
   }
 }
 
@@ -464,7 +458,9 @@ soloStatus                  = {
   fulfilledObjectives = {},
   pawnsOut            = 0,
   magnifying          = { row = 0, path = 0 },
-  journal             = { row = 0, path = 0 }
+  journal             = { row = 0, path = 0 },
+  lantern             = { row = 0, path = 0 },
+  hasLantern          = false
 }
 
 function addColorToString(playerColor, str)
@@ -482,14 +478,85 @@ buttonLabels      = {
   confirm = addColorToString("Green", "Confirm"),
   busy    = addColorToString("Red", "Scoring")
 }
-buttonLabelsRival = { ready = 'Rival Turn', busy = addColorToString("Red", "Busy") }
+buttonLabelsRival = { ready = 'End Turn', rival = 'Rival Turn', busy = addColorToString('Red', 'Rival Turn') }
 
 waitQueue         = {}
 round             = 0
 doneLoading       = false
 setupInProgress   = false
 movingRow         = false
+local rivalBusy   = false
+local currentDecisionArrow
+local soloSetupPending = false
 turn              = nil -- tts bug: the player turn is not set correctly when loading/rewinding
+
+local function isStandardSolo()
+  return options.solo and not options.campaign and #seatedPlayerColors == 2
+end
+
+local componentUiLowered = false
+local componentUiObjects = {}
+
+local function isComponentButton(name)
+  return name == 'rotateWheel' or name == 'attachNorth' or name == 'attachEast' or name == 'attachSouth' or name == 'attachWest'
+    or name:match('^boardButton%d+$') or name:match('^buy%d+$')
+end
+
+local function dimButtonColor(color, opacity)
+  return Color(color[1], color[2], color[3], (color[4] or 1) * opacity)
+end
+
+local function refreshComponentUi(object, originals)
+  for _, button in ipairs(object.getButtons() or {}) do
+    local name = button.click_function or ''
+    if isComponentButton(name) then
+      if componentUiLowered then
+        local original = originals[name] or button
+        originals[name] = original
+        local position = original.position
+        object.editButton({
+          index = button.index,
+          position = { position[1], position[2] - 0.03 / object.getScale().y, position[3] },
+          color = dimButtonColor(original.color, 0.28),
+          font_color = dimButtonColor(original.font_color, 0.4)
+        })
+      elseif originals[name] then
+        local original = originals[name]
+        object.editButton({ index = button.index, position = original.position, color = original.color,
+          font_color = original.font_color })
+        originals[name] = nil
+      end
+    end
+  end
+end
+
+local function registerComponentUi(object)
+  local originals = componentUiObjects[object] or {}
+  componentUiObjects[object] = originals
+  if componentUiLowered then refreshComponentUi(object, originals) end
+end
+
+local function componentUiToggleLabel()
+  return componentUiLowered and 'Show UI' or 'Hide UI'
+end
+
+function toggleComponentUiButton(buttonBlock, clickColor)
+  if not doneLoading or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
+  componentUiLowered = not componentUiLowered
+  for object, originals in pairs(componentUiObjects) do
+    if object.isDestroyed() then
+      componentUiObjects[object] = nil
+    else
+      refreshComponentUi(object, originals)
+    end
+  end
+  for _, button in ipairs(buttonBlock.getButtons() or {}) do
+    if button.click_function == 'toggleComponentUiButton' then
+      buttonBlock.editButton({ index = button.index, label = componentUiToggleLabel() })
+      break
+    end
+  end
+end
 
 -- MARK: GENERAL CODE
 
@@ -500,18 +567,25 @@ function onSave()
     options            = options,
     round              = round,
     soloStatus         = soloStatus,
+    soloSetupPending   = soloSetupPending,
+    componentUiLowered = componentUiLowered,
     turn               = turn
   })
 end
 
 function onLoad(saveState)
-  local loadedData = JSON.decode(saveState)
+  local loadedData = saveState ~= '' and JSON.decode(saveState) or nil
   if loadedData ~= nil and loadedData.seatedPlayerColors ~= nil and loadedData.round > 0 then
     seatedPlayerColors = loadedData.seatedPlayerColors
     startPlayerIndex   = loadedData.startPlayerIndex
     options            = loadedData.options
     round              = loadedData.round
-    soloStatus         = loadedData.soloStatus
+    for field, value in pairs(loadedData.soloStatus or {}) do
+      soloStatus[field] = value
+    end
+    soloSetupPending   = loadedData.soloSetupPending == true
+    setupInProgress    = soloSetupPending
+    componentUiLowered = loadedData.componentUiLowered == true
     turn               = loadedData.turn
   end
 
@@ -519,12 +593,10 @@ function onLoad(saveState)
     onObjectSpawn(obj)
   end
 
-  createGlobalXml()
-
-  Wait.frames(function()
+  createGlobalXml(function()
     if round == 0 then
       menuOptions()
-    elseif round > 0 then
+    else
       drawPlayAreas()
       setupButtons()
       createBoardButtons()
@@ -535,10 +607,13 @@ function onLoad(saveState)
         addTrashMenu(object)
       end
       addAssistantCycleMenu()
+      if soloSetupPending then
+        UI.setAttribute('soloMenu', 'active', true)
+      end
     end
     if turn ~= nil and Turns.enable and Turns.turn_color ~= turn then Turns.turn_color = turn end
     Wait.time(function() doneLoading = true end, 0.5)
-  end, 10)
+  end)
 
   -- This one formatter will handle all manual resource gaining / spending
   MessageQueue.registerFormatter("manual_resource_base", function(playerColor, messages)
@@ -578,10 +653,26 @@ function onLoad(saveState)
   end)
 end
 
+local function registerMechanicUi(obj)
+  local name = obj.getName()
+  if name ~= 'Mechanic' and name ~= 'Golden Tooth Attacher' then return end
+  Wait.frames(function()
+    if not obj.isDestroyed() then
+      componentUiObjects[obj] = nil
+      registerComponentUi(obj)
+    end
+  end, 2)
+end
+
 function onObjectSpawn(obj)
   if obj.hasTag("NotInteractable") then
     obj.interactable = false
   end
+  registerMechanicUi(obj)
+end
+
+function onObjectStateChange(obj)
+  registerMechanicUi(obj)
 end
 
 function getCardBoardLocation(cardType, state)
@@ -616,6 +707,7 @@ function createBoardButtons(board)
   end
 
   board.clearButtons()
+  componentUiObjects[board] = nil
 
   local data = getBoardData(board)
   boardButtonIndex = 0
@@ -679,6 +771,7 @@ function createBoardButtons(board)
       height         = 600
     })
   end
+  registerComponentUi(board)
 end
 
 function addMarketButton(board, i)
@@ -889,7 +982,11 @@ end
 
 -- MARK: START MENU UI
 
-function createGlobalXml()
+local SETUP_LABEL_COLOR = "#202020"
+local SETUP_DISABLED_LABEL_COLOR = "#595959"
+local SETUP_BACKGROUND_COLOR = "#F5F5F5"
+
+function createGlobalXml(onReady)
   local uiTable = {}
 
   -- Categories for the main scoreboard column
@@ -1077,7 +1174,7 @@ function createGlobalXml()
       width               = 225,
       cellPadding         = "24 0 12 12",
       cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)",
+      rowBackgroundColor  = SETUP_BACKGROUND_COLOR,
     },
     children = {}
   }
@@ -1090,6 +1187,7 @@ function createGlobalXml()
         attributes = {
           id        = section.title:gsub("%s+", "") .. "Title",
           fontStyle = "Bold",
+          color     = SETUP_LABEL_COLOR,
           alignment = "MiddleLeft",
           text      = section.title
         }
@@ -1104,6 +1202,7 @@ function createGlobalXml()
           onValueChanged = "uiToggle",
           id             = toggle.id,
           text           = toggle.text,
+          textColor      = SETUP_LABEL_COLOR,
           isOn           = toggle.isOn
         }
       })
@@ -1136,11 +1235,12 @@ function createGlobalXml()
   local rightOptions = {
     {
       title   = "Moon Staff",
-      height  = 95,
+      height  = 115,
       group   = true,
       toggles = {
         { id = "staff1", text = "Blue" },
-        { id = "staff2", text = "Red", isOn = "True" },
+        { id = "staff2", text = "Red" },
+        { id = "staff3", text = "Random", isOn = "True" }
       }
     },
     {
@@ -1154,12 +1254,12 @@ function createGlobalXml()
       }
     },
     {
-      title   = "Time Tracking",
-      height  = 95,
-      group   = true,
-      toggles = {
-        { id = "time1", text = "Enabled", isOn = "True" },
-        { id = "time2", text = "Disabled" }
+      title         = "Table Options",
+      height        = 75,
+      elementHeight = 22,
+      group         = false,
+      toggles       = {
+        { id = "time1", text = "Track Time", isOn = "False" }
       }
     },
     {
@@ -1187,7 +1287,7 @@ function createGlobalXml()
       width               = 210,
       cellPadding         = "0 0 12 12",
       cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)"
+      rowBackgroundColor  = SETUP_BACKGROUND_COLOR
     },
     children = {}
   }
@@ -1197,13 +1297,16 @@ function createGlobalXml()
       tag = (section.group and "ToggleGroup" or "VerticalLayout"),
       children = {
         tag = "VerticalLayout",
+        attributes = { childForceExpandHeight = section.elementHeight == nil },
         children = {
           {
             tag = "Text",
             attributes = {
               fontStyle = "Bold",
+              color     = SETUP_LABEL_COLOR,
               alignment = "MiddleLeft",
-              text      = section.title
+              text      = section.title,
+              preferredHeight = section.elementHeight
             }
           }
         }
@@ -1217,7 +1320,9 @@ function createGlobalXml()
           onValueChanged = "uiToggle",
           id             = toggle.id,
           text           = toggle.text,
-          isOn           = toggle.isOn
+          textColor       = SETUP_LABEL_COLOR,
+          isOn            = toggle.isOn,
+          preferredHeight = section.elementHeight
         }
       })
     end
@@ -1410,7 +1515,7 @@ function createGlobalXml()
       width               = 270,
       columnWidths        = "20 230 20",
       cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)"
+      rowBackgroundColor  = SETUP_BACKGROUND_COLOR
     },
     children   = {
       { tag = "Row", attributes = { preferredheight = 10 }, children = { { tag = "Cell" }, { tag = "Cell" }, { tag = "Cell" } } },
@@ -1426,6 +1531,7 @@ function createGlobalXml()
               attributes = {
                 fontStyle = "Bold",
                 alignment = "MiddleCenter",
+                color     = SETUP_LABEL_COLOR,
                 text      = "Choose Rival Strength"
               }
             }
@@ -1448,6 +1554,7 @@ function createGlobalXml()
             attributes = {
               id        = item.id .. "Text",
               alignment = "MiddleLeft",
+              color     = SETUP_LABEL_COLOR,
               text      = item.text
             }
           }
@@ -1499,6 +1606,7 @@ function createGlobalXml()
           attributes = {
             id        = "rivalDifficulty",
             alignment = "MiddleLeft",
+            color     = SETUP_LABEL_COLOR,
             text      = "Difficulty: 0"
           }
         }
@@ -1520,6 +1628,7 @@ function createGlobalXml()
           attributes = {
             id        = "objectiveText",
             alignment = "MiddleLeft",
+            color     = SETUP_LABEL_COLOR,
             text      = "Objectives: 3"
           }
         }
@@ -1590,7 +1699,7 @@ function createGlobalXml()
     TEST_VARS.hideSplash = true
   end
 
-  -- splash screen creation
+  local splashAsset = "arnak-setup-splash"
   local splashXml = {
     tag = "Panel",
     attributes = {
@@ -1600,11 +1709,21 @@ function createGlobalXml()
       rectAlignment   = "MiddleCenter",
       backgroundColor = "rgba(0,0,0,0.9)",
       padding         = "20 20 20 20",
-      image           =
-      "https://steamusercontent-a.akamaihd.net/ugc/10804150965801777798/4350B9F445190EA9D8AA126C853C66EE4BDA2217/",
       active          = not TEST_VARS.hideSplash
     },
     children = {
+      {
+        tag = "Image",
+        attributes = {
+          image = splashAsset,
+          width = 750,
+          height = 750,
+          color = "#FFFFFFFF",
+          rectAlignment = "MiddleCenter",
+          ignoreLayout = true,
+          raycastTarget = false
+        }
+      },
       {
         tag = "Button",
         attributes = {
@@ -1638,9 +1757,7 @@ function createGlobalXml()
               text          =
               [[This mod includes the 'Expedition Leaders', 'The Missing Expedition', 'Twisted Paths' and 'Surprise Shipment' expansions as well as promo cards.
 
-If you encounter any broken scripts or missing textures, please report them on the Steam Workshop page or contact 'Chr1Z' on Discord.
-
-Note: Solo mode is NOT working yet!]],
+If you encounter any broken scripts or missing textures, please report them on the Steam Workshop page or contact 'Chr1Z' on Discord.]],
               textAlignment = "LowerLeft",
               textColor     = "Black"
             }
@@ -1652,7 +1769,30 @@ Note: Solo mode is NOT working yet!]],
 
   table.insert(uiTable, splashXml)
 
-  UI.setXmlTable(uiTable)
+  local function showUi()
+    UI.setXmlTable(uiTable)
+    if onReady then
+      Wait.frames(function()
+        Wait.condition(onReady, function() return not UI.loading end, 10, onReady)
+      end, 1)
+    end
+  end
+
+  local assets = UI.getCustomAssets()
+  for _, asset in ipairs(assets) do
+    if asset.name == splashAsset then
+      showUi()
+      return
+    end
+  end
+  table.insert(assets, {
+    name = splashAsset,
+    url = "https://steamusercontent-a.akamaihd.net/ugc/10804150965801777798/4350B9F445190EA9D8AA126C853C66EE4BDA2217/"
+  })
+  UI.setCustomAssets(assets)
+  Wait.frames(function()
+    Wait.condition(showUi, function() return not UI.loading end, 10, showUi)
+  end, 1)
 end
 
 -- Function called by the button to hide the UI
@@ -1683,19 +1823,32 @@ function menuOptions()
   UI.setAttribute('optionsMenuButtons', 'active', true)
 end
 
+local function incompatibleBaseTrack(board, track)
+  return (board == 1 and track == 2) or (board == 2 and track == 1)
+end
+
 function uiToggle(_, value, id)
   UI.setAttribute(id, 'isOn', value)
 
-  if value == "True" or value == "true" or value == true then
-    if (id == "board3" or id == "board4") then
-      -- grey out research track selection
-      UI.setAttribute("ResearchTrackTitle", "color", "#99999999")
-      UI.setAttribute("ResearchTrackTitle", "text", "Research Track (disabled)")
-    elseif (id == "board1" or id == "board2" or id == "board5") then
-      -- enable research track selection
-      UI.setAttribute("ResearchTrackTitle", "color", "Black")
-      UI.setAttribute("ResearchTrackTitle", "text", "Research Track")
-    end
+  local board = tonumber(id:match('^board([1-5])$'))
+  if not board or not (value == "True" or value == "true" or value == true) then return end
+
+  local fixedTrack = board == 3 or board == 4
+  UI.setAttribute("ResearchTrackTitle", "color", fixedTrack and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
+  UI.setAttribute("ResearchTrackTitle", "text", fixedTrack and "Research Track (disabled)" or "Research Track")
+
+  local incompatibleSelection
+  for _, track in ipairs({ 1, 2, 3, 4, 5, 6, 9 }) do
+    local trackId = 'research' .. track
+    local incompatible = incompatibleBaseTrack(board, track)
+    local disabled = fixedTrack or incompatible
+    UI.setAttribute(trackId, 'interactable', not disabled)
+    UI.setAttribute(trackId, 'textColor', disabled and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
+    if incompatible and checkToggle(trackId) then incompatibleSelection = trackId end
+  end
+  if incompatibleSelection then
+    UI.setAttribute(incompatibleSelection, 'isOn', false)
+    UI.setAttribute('research' .. board, 'isOn', true)
   end
 end
 
@@ -1718,8 +1871,8 @@ function uiSlider(_, value, id)
 end
 
 function checkToggle(id, tbl)
-  local value = false
-  if UI.getAttribute(id, 'isOn') == 'True' then value = true end
+  local setting = UI.getAttribute(id, 'isOn')
+  local value = setting == true or (type(setting) == 'string' and setting:lower() == 'true')
   if tbl ~= nil then tbl[id] = value end
   return value
 end
@@ -1732,14 +1885,14 @@ function setupGame()
   decks           = {}
   boards          = {}
 
-  if options.campaign == true then
-    detectSeatedPlayers()
-    wait(0.1)
-    if #seatedPlayerColors == 0 then return 1 end
-    if #seatedPlayerColors > 3 then
-      broadcastToAll("Campaign mode cannot be played with more than 2 players, please reload the mod and try again.")
-      return 1
-    end
+  if not options.campaign then getOptionsFromUI() end
+  if not detectSeatedPlayers() then
+    setupInProgress = false
+    menuOptions()
+    return 1
+  end
+
+  if options.campaign then
     setupArtifactsItemsFear()
     wait(0.1)
     setupPlayerAreas()
@@ -1750,11 +1903,6 @@ function setupGame()
     wait(0.1)
     setupCampaignMisc()
   else
-    getOptionsFromUI()
-    wait(0.1)
-    detectSeatedPlayers()
-    wait(0.1)
-    if #seatedPlayerColors == 0 then return 1 end
     optionOverride()
     wait(0.1)
     setupDecks()
@@ -1765,7 +1913,10 @@ function setupGame()
     wait(0.1)
     setupArtifactsItemsFear()
     wait(0.1)
-    setupResearchTrack()
+    if setupResearchTrack() == false then
+      setupInProgress = false
+      return 1
+    end
     wait(0.1)
     setupPlayerAreas()
     wait(0.1)
@@ -1815,10 +1966,12 @@ function getOptionsFromUI()
     options.leaders = 'none'
   end
 
-  options.board         = options.board or math.random(4)
-  options.researchTrack = options.researchTrack or math.random(6)
-  options.staff         = checkToggle('staff1') and 1 or 2
-  options.timeTracking  = checkToggle('time1')
+  if checkToggle('staff3') then
+    options.staff = math.random(2)
+  else
+    options.staff = checkToggle('staff2') and 2 or 1
+  end
+  options.timeTracking = checkToggle('time1')
 end
 
 function optionOverride()
@@ -1844,52 +1997,207 @@ function optionOverride()
   end
 end
 
+local ARROW_BACKS = {
+  ['7B93DEF933403B0A515E85A9C36CF16B7AB4744E'] = 'right',
+  ['D767A9A68080C40F851D505175201EECC70D359F'] = 'left'
+}
+
+local function getCardBackArrow(card, deck)
+  if not card then return end
+  for _, tag in ipairs(card.Tags or {}) do
+    if tag == 'arrow-left' then return 'left' end
+    if tag == 'arrow-right' then return 'right' end
+  end
+
+  if not card.CardID then return end
+  local sheetId = math.floor(card.CardID / 100)
+  local cardSheets = card.CustomDeck or {}
+  local deckSheets = deck or {}
+  local sheet = cardSheets[tostring(sheetId)] or cardSheets[sheetId]
+    or deckSheets[tostring(sheetId)] or deckSheets[sheetId]
+  local backUrl = sheet and sheet.BackURL and sheet.BackURL:upper()
+  if not backUrl then return end
+  for imageId, arrow in pairs(ARROW_BACKS) do
+    if backUrl:find(imageId, 1, true) then return arrow end
+  end
+end
+
+local SOLO_ACTION_TYPES = { 'artifact', 'item', 'site', 'guardian', 'research' }
+local SOLO_ACTION_COLORS = { 'green', 'red', 'purple' }
+local SOLO_ARCHAEOLOGIST_RESOURCES = { c = true, s = true, t = true, a = true, j = true }
+local SOLO_BOARD_ACTIONS = { [3] = 'spider', [4] = 'owl' }
+
+local function findSoloActions(bag)
+  if not bag then return nil, 'Cannot find the Solo Components bag.' end
+
+  local actions = { colored = {}, temple = {}, arrows = {} }
+  for _, action in ipairs(SOLO_ACTION_TYPES) do actions.colored[action] = {} end
+  local archaeologists = {}
+
+  for _, object in ipairs(bag.getData().ContainedObjects or {}) do
+    if object.Name == 'Deck' or object.Name == 'DeckCustom' then
+      for _, card in ipairs(object.ContainedObjects or {}) do
+        local action, notes = card.Description, card.GMNotes
+        actions.arrows[card.GUID] = getCardBackArrow(card, object.CustomDeck)
+        if action == 'arch' and SOLO_ARCHAEOLOGIST_RESOURCES[notes] then
+          if actions.archaeologistDeck and actions.archaeologistDeck ~= object.GUID then
+            return nil, 'Keep the five archaeologist action cards in one deck.'
+          end
+          actions.archaeologistDeck = object.GUID
+          archaeologists[notes] = true
+        elseif actions.colored[action] and (notes == 'green' or notes == 'red' or notes == 'purple') then
+          if actions.coloredDeck and actions.coloredDeck ~= object.GUID then
+            return nil, 'Keep the colored rival action cards in one deck.'
+          end
+          actions.coloredDeck = object.GUID
+          actions.colored[action][notes] = card.GUID
+        elseif action == 'spider' or action == 'owl' then
+          actions.temple[action] = { guid = card.GUID, deck = object.GUID }
+        end
+      end
+    elseif object.Description == 'spider' or object.Description == 'owl' then
+      actions.temple[object.Description] = { guid = object.GUID }
+      actions.arrows[object.GUID] = getCardBackArrow(object)
+    end
+  end
+
+  for resource in pairs(SOLO_ARCHAEOLOGIST_RESOURCES) do
+    if not archaeologists[resource] then
+      return nil, 'Missing the archaeologist action card for resource ' .. resource .. '.'
+    end
+  end
+  for _, action in ipairs(SOLO_ACTION_TYPES) do
+    for _, color in ipairs(SOLO_ACTION_COLORS) do
+      if not actions.colored[action][color] then
+        return nil, 'Missing the ' .. color .. ' rival action card for ' .. action .. '.'
+      end
+    end
+  end
+  for _, card in pairs(actions.temple) do
+    if card.deck == actions.archaeologistDeck or card.deck == actions.coloredDeck then
+      return nil, 'Keep Spider and Owl loose or in a separate stack in the Solo Components bag.'
+    end
+  end
+  return actions
+end
+
 function detectSeatedPlayers()
   local allColors = { 'Red', 'Blue', 'Green', 'Yellow' }
   seatedPlayerColors = {}
   local absentColors = {}
 
-  if TEST_VARS.defineSeated then
-    seatedPlayers = TEST_VARS.seatedPlayers
-  else
+  seatedPlayers = TEST_VARS.defineSeated and TEST_VARS.seatedPlayers or getSeatedPlayers()
+  local occupied = {}
+  for _, color in ipairs(seatedPlayers) do occupied[color] = true end
+
+  if not TEST_VARS.defineSeated and occupied.Red and not (occupied.Blue or occupied.Green or occupied.Yellow) then
+    local redBoard = options.leaders == 'choose' and PlayermatApi.getPlayermats('Red')
+    local chosenLeader = redBoard and redBoard.getStateId()
+    Player.Red.changeColor('Blue')
+
+    local deadline = Time.time + 2
+    while Time.time < deadline and (not Player.Blue.seated or Player.Red.seated) do
+      coroutine.yield(0)
+    end
+    if not Player.Blue.seated or Player.Red.seated then
+      broadcastToAll('Unable to move the Solo player to Blue. Choose Blue and try setup again.')
+      return false
+    end
+
+    local blueBoard = chosenLeader and chosenLeader > 0 and chosenLeader < 9 and PlayermatApi.getPlayermats('Blue')
+    if blueBoard and blueBoard.getStateId() ~= chosenLeader then
+      blueBoard.setState(chosenLeader)
+      wait(0.1)
+    end
     seatedPlayers = getSeatedPlayers()
+    occupied.Red, occupied.Blue = nil, true
+    broadcastToAll('Solo player moved to Blue. The rival will use Red.')
   end
 
   options.playerBoards = {}
-  local leaders = { false, false, false, false, false, false, false, false }
+  local leaders = {}
   for _, color in ipairs(allColors) do
-    local seated = false
-    for _, seatedPlayerColor in ipairs(seatedPlayers) do
-      if seatedPlayerColor == color then
-        seated = true
-        table.insert(seatedPlayerColors, color)
-        local playerBoard = PlayermatApi.getPlayermats(color)
-        local stateId = playerBoard.getStateId()
-        options.playerBoards[color] = stateId
-        if stateId ~= 9 then
-          if leaders[stateId] then
-            broadcastToAll('Duplicate expedition leaders were chosen.')
-            return
-          end
-          leaders[stateId] = true
-        end
+    if occupied[color] then
+      table.insert(seatedPlayerColors, color)
+      local playerBoard = PlayermatApi.getPlayermats(color)
+      if not playerBoard then
+        broadcastToAll('Cannot find the player board for ' .. color .. '.')
+        return false
       end
+      local stateId = playerBoard.getStateId()
+      options.playerBoards[color] = stateId
+      if options.leaders == 'choose' and stateId ~= 9 then
+        if leaders[stateId] then
+          broadcastToAll('Duplicate expedition leaders were chosen.')
+          return false
+        end
+        leaders[stateId] = true
+      end
+    else
+      table.insert(absentColors, color)
     end
-    if not seated then table.insert(absentColors, color) end
   end
 
   if #seatedPlayerColors == 0 then
     broadcastToAll('All players must select colors before setup.')
-    menuOptions()
-    return
-  elseif #seatedPlayerColors == 1 or options.campaign == true then
+    return false
+  end
+
+  if options.campaign and #seatedPlayerColors > 2 then
+    broadcastToAll('Campaign mode supports one or two players.')
+    return false
+  end
+
+  options.solo = #seatedPlayerColors == 1 or options.campaign
+  if options.solo then
     for _, seatedPlayer in ipairs(seatedPlayerColors) do
       if seatedPlayer == 'Red' then
         broadcastToAll('Rival plays as red. Choose a different color.')
-        return
+        return false
       end
     end
-    options.solo = true
+  end
+
+  local availableBoards = { 1, 2, 3, 4 }
+  if options.solo then
+    local actions, errorMessage = findSoloActions(getObjectFromGUID(BAG_GUIDS.solo))
+    if not actions then
+      broadcastToAll(errorMessage)
+      return false
+    end
+
+    availableBoards = { 1, 2 }
+    for board = 3, 4 do
+      if actions.temple[SOLO_BOARD_ACTIONS[board]] then table.insert(availableBoards, board) end
+    end
+    local templeAction = SOLO_BOARD_ACTIONS[options.board]
+    if not options.campaign and templeAction and not actions.temple[templeAction] then
+      broadcastToAll('The Solo Components bag is missing the ' .. templeAction .. ' rival action card.')
+      return false
+    end
+  end
+  if not options.campaign then
+    if not options.board then
+      for i = #availableBoards, 1, -1 do
+        if incompatibleBaseTrack(availableBoards[i], options.researchTrack) then
+          table.remove(availableBoards, i)
+        end
+      end
+      options.board = availableBoards[math.random(#availableBoards)]
+    end
+
+    if incompatibleBaseTrack(options.board, options.researchTrack) then
+      options.researchTrack = options.board
+    elseif not options.researchTrack then
+      local tracks = {}
+      for track = 1, 6 do
+        if not incompatibleBaseTrack(options.board, track) then table.insert(tracks, track) end
+      end
+      options.researchTrack = tracks[math.random(#tracks)]
+    end
+  end
+
+  if options.solo then
     table.insert(seatedPlayerColors, 'Red')
     table.remove(absentColors, 1)
   end
@@ -1907,6 +2215,7 @@ function detectSeatedPlayers()
       if token ~= nil then token.destruct() end
     end
   end
+  return true
 end
 
 function setupBoard()
@@ -1981,6 +2290,37 @@ function setupMoonstaff()
   if staff.getStateId() ~= options.staff then
     staff.setState(options.staff)
   end
+end
+
+local function setupDeckPile(deckData, scale, first, last, position, rotation)
+  local cards = {}
+  for i = first, last do
+    cards[#cards + 1] = deckData.ContainedObjects[i]
+  end
+  local pile = DeckLib.generateDeckDataFromCardList(cards, position, rotation, scale)
+  pile.Nickname = deckData.Nickname
+  pile.Tags = deckData.Tags
+  return pile
+end
+
+local function moveSetupCardsToTrack(deck, count, position, rotation)
+  local deckData = deck and deck.getData()
+  local cards = deckData and deckData.ContainedObjects
+  if not cards or #cards < count + 2 then return nil end
+
+  if count == 1 then
+    local card = deck.takeObject({ position = position, rotation = rotation })
+    if card then return deck end
+    return nil
+  end
+
+  local scale = deck.getScale()
+  local trackPile = setupDeckPile(deckData, scale, 1, count, position, rotation)
+  local remainingPile = setupDeckPile(deckData, scale, count + 1, #cards, deck.getPosition(), deck.getRotation())
+  deck.destruct()
+  wait(0.05)
+  spawnObjectData({ data = trackPile })
+  return spawnObjectData({ data = remainingPile })
 end
 
 function setupResearchTrack()
@@ -2117,11 +2457,13 @@ function setupResearchTrack()
 
   -- maybe place assistants equal to the number of players
   if trackInfo.assistantPos then
-    local newDecks = decks.assistants.cut(#seatedPlayerColors)
-    wait(0.01)
-    decks.assistants = newDecks[1]
-    newDecks[2].setRotationSmooth({ 0, 90, 0 }, false, true)
-    newDecks[2].setPositionSmooth(trackInfo.assistantPos, false, true)
+    local remaining = moveSetupCardsToTrack(decks.assistants, #seatedPlayerColors, Vector(trackInfo.assistantPos),
+      Vector(0, 90, 0))
+    if not remaining then
+      broadcastToAll('Cannot place assistants on the research track. Please reload the mod.')
+      return false
+    end
+    decks.assistants = remaining
   end
 
   -- maybe get a random artifact with 3 cost (for Monkey Temple)
@@ -2147,11 +2489,12 @@ function setupResearchTrack()
 
   -- maybe place a site 1 location per player
   if trackInfo.site1pos then
-    local newDecks = decks.sites1.cut(#seatedPlayerColors)
-    wait(0.01)
-    decks.sites1 = newDecks[1]
-    newDecks[2].setRotationSmooth(facedown, false, true)
-    newDecks[2].setPositionSmooth(trackInfo.site1pos, false, true)
+    local remaining = moveSetupCardsToTrack(decks.sites1, #seatedPlayerColors, Vector(trackInfo.site1pos), facedown)
+    if not remaining then
+      broadcastToAll('Cannot place Level 1 sites on the research track. Please reload the mod.')
+      return false
+    end
+    decks.sites1 = remaining
   end
 
   -- maybe place idols equal to the number of players
@@ -2476,38 +2819,30 @@ function setupMiscThings()
     end
   end
 
-  -- place assistants
-  local totalAssistantCount = 12
-  if options.expansions.expeditionLeaders then
-    totalAssistantCount = totalAssistantCount + 3
+  -- Build the three piles from the shuffled deck after any track-specific cards were removed.
+  local assistantDeck = decks.assistants
+  local assistantData = assistantDeck and assistantDeck.getData()
+  local assistants = assistantData and assistantData.ContainedObjects
+  if not assistants or #assistants < 6 then
+    broadcastToAll('Cannot find enough assistants to set up the market. Please reload the mod.')
+    setupInProgress = false
+    return
   end
 
-  if options.expansions.missingExpedition then
-    totalAssistantCount = totalAssistantCount + 4
+  local pileSize = math.floor(#assistants / 3 + 0.5)
+  local scale = assistantDeck.getScale()
+  local piles = {}
+  for i, position in ipairs(ASSISTANT_POSITIONS) do
+    local first = (i - 1) * pileSize + 1
+    local last = i == #ASSISTANT_POSITIONS and #assistants or i * pileSize
+    piles[i] = setupDeckPile(assistantData, scale, first, last, Vector(position), faceup)
   end
 
-  if options.expansions.twistedPaths then
-    totalAssistantCount = totalAssistantCount + 8
+  assistantDeck.destruct()
+  wait(0.05)
+  for _, pile in ipairs(piles) do
+    spawnObjectData({ data = pile })
   end
-
-  -- snake temple has one assistant per player in a special spot
-  if options.researchTrack == 2 then
-    totalAssistantCount = totalAssistantCount - #seatedPlayers
-  end
-
-  -- divide by number of stacks (3) and round down
-  local stackCount = math.floor(totalAssistantCount / 3 + 0.5)
-  local newDecks = decks.assistants.cut(stackCount)
-  wait(0.01)
-  newDecks[2].setRotationSmooth(faceup, false, true)
-  newDecks[2].setPositionSmooth(ASSISTANT_POSITIONS[1], false, true)
-
-  local moreNewDecks = newDecks[1].cut(stackCount)
-  wait(0.01)
-  moreNewDecks[2].setRotationSmooth(faceup, false, true)
-  moreNewDecks[2].setPositionSmooth(ASSISTANT_POSITIONS[2], false, true)
-  moreNewDecks[1].setRotationSmooth(faceup, false, true)
-  moreNewDecks[1].setPositionSmooth(ASSISTANT_POSITIONS[3], false, true)
 
   -- fill market
   wait(0.4)
@@ -2527,23 +2862,43 @@ function setupMiscThings()
   end
 
   if options.solo then
+    soloSetupPending = true
     UI.setAttribute('soloMenu', 'active', true)
   else
-    for _, playerColor in ipairs(seatedPlayerColors) do
-      if options.playerBoards[playerColor] == 3 then
-        decks[playerColor].takeObject({ guid = SPECIAL_DELIVERY_GUID }).deal(1, playerColor)
-        decks[playerColor].deal(4, playerColor)
-      else
-        decks[playerColor].deal(5, playerColor)
-      end
-      if options.playerBoards[playerColor] == 6 then decks.fear.deal(1, playerColor) end
-      getTent(playerColor).unlock()
-    end
+    for _, playerColor in ipairs(seatedPlayerColors) do dealStartingHand(playerColor) end
     broadcastToAll('Starting Round 1')
     Turns.turn_color = firstPlayerColor
     Turns.enable = true
     setupInProgress = false
   end
+end
+
+function dealStartingHand(playerColor)
+  local deck = decks and decks[playerColor]
+  if not deck then
+    deck = SearchLib.atPosition(PlayermatApi.getZonePosition(playerColor, "Deck"), "isDeck")[1]
+  end
+  if not deck then
+    broadcastToAll('Cannot find the starting deck for ' .. playerColor .. '.')
+    return
+  end
+
+  local cardsToDeal = 5
+  if options.playerBoards[playerColor] == 3 then
+    local delivery = deck.takeObject({ guid = SPECIAL_DELIVERY_GUID })
+    if delivery then
+      delivery.deal(1, playerColor)
+      cardsToDeal = 4
+    end
+  end
+  deck.deal(cardsToDeal, playerColor)
+
+  if options.playerBoards[playerColor] == 6 then
+    local fear = drawCardFromPosition(getCardBoardLocation("Fear"))
+    if fear then fear.deal(1, playerColor) end
+  end
+  local tent = getTent(playerColor)
+  if tent then tent.unlock() end
 end
 
 function onClick_getFearCard(_, playerColor)
@@ -2552,6 +2907,7 @@ end
 
 -- Create buttons that are used for both standard play and campaign play
 function setupButtonsMisc()
+
   -- take fear button
   local buttonBlock = getObjectFromGUID(BUTTON_BLOCK_GUID)
   local params = {
@@ -2776,18 +3132,19 @@ function setupCampaignMisc()
   end
 
   local soloBag = getObjectFromGUID(BAG_GUIDS.solo)
+  local actions = findSoloActions(soloBag)
   -- Place the bot player base action deck
   soloBag.takeObject({
     position = { -59.79, 1.50, -0.04 },
     rotation = { 0, 180, 0 },
-    guid     = solo.actionDecks[1],
+    guid     = actions.archaeologistDeck,
   })
 
   -- Place the bot player advanced (green,red,purple) action deck
   soloBag.takeObject({
     position          = { -55.79, 1.50, -0.04 },
     rotation          = { 0, 180, 0 },
-    guid              = solo.actionDecks[2],
+    guid              = actions.coloredDeck,
     callback_function = function(x)
       -- Iterate through the advanced deck and seperate out the different colors to be their own decks
       for _, card in ipairs(x.getObjects()) do
@@ -3076,9 +3433,11 @@ function setupStartingResources()
 end
 
 function menuStart(_, value, _)
+  if not doneLoading or setupInProgress or round > 0 then return end
   uiOff()
   closeSplashScreen()
   local menuChoice = tonumber(value)
+  if menuChoice == 2 then options.campaign = false end
   if menuChoice == 1 then
     -- If the player chose campaign set a variety of options then show the manual leader choosing UI
     options.campaign                     = true
@@ -3096,24 +3455,69 @@ function menuStart(_, value, _)
     UI.setAttribute('continueMenu', 'active', true)
     UI.setAttribute('continueMenuButtons', 'active', true)
   else
+    setupInProgress = true
     startLuaCoroutine(Global, "setupGame")
   end
 end
 
 function menuStartSolo()
-  local red          = tonumber(UI.getAttribute('redSlider', 'value'))
-  local purple       = tonumber(UI.getAttribute('purpleSlider', 'value'))
-  local actionCounts = { 5 - red - purple, red, purple }
+  startSolo(
+    tonumber(UI.getAttribute('redSlider', 'value')) or 0,
+    tonumber(UI.getAttribute('purpleSlider', 'value')) or 0,
+    tonumber(UI.getAttribute('objectiveSlider', 'value')) or 3
+  )
+end
+
+local function takeTempleAction(bag, entry, actionDeck)
+  local source = bag
+  if entry.deck then
+    source = bag.takeObject({
+      guid = entry.deck,
+      position = Vector(solo.setupPositions[2]) + Vector(4, 0, 0),
+      rotation = facedown,
+      smooth = false
+    })
+    repeat coroutine.yield(0) until not source.spawning
+  end
+
+  local card = source.takeObject({ guid = entry.guid, smooth = false })
+  local remainder = source.remainder
+  repeat coroutine.yield(0) until not card.spawning and (not remainder or not remainder.spawning)
+  actionDeck.putObject(card)
+  if source ~= bag then bag.putObject(remainder or source) end
+end
+
+function startSolo(red, purple, objectives)
+  if not soloSetupPending then return end
   if red + purple > 5 then
     broadcastToAll('Cannot use more than five red and purple action cards combined.')
     return
   end
+  local bag = getObjectFromGUID(BAG_GUIDS.solo)
+  local actions, errorMessage = findSoloActions(bag)
+  if not actions then
+    broadcastToAll(errorMessage)
+    return
+  end
+  local templeAction = SOLO_BOARD_ACTIONS[options.board]
+  local templeCard = actions.temple[templeAction]
+  if templeAction and not templeCard then
+    broadcastToAll('The Solo Components bag is missing the ' .. templeAction .. ' rival action card.')
+    return
+  end
 
-  options.objectives = tonumber(UI.getAttribute('objectiveSlider', 'value'))
+  soloSetupPending = false
+  soloStatus.actionArrows = actions.arrows
+  local actionCounts = { 5 - red - purple, red, purple }
+
+  local difficulty = red + purple * 2
+  broadcastToAll('Starting solo mode: Difficulty Level ' .. difficulty .. '/10')
+  broadcastToAll('(Green ' .. actionCounts[1] .. ' cards, Red ' .. red .. ' cards, Purple ' .. purple .. ' cards)')
+
+  options.objectives = objectives
   uiOff()
 
   function menuStartSoloCoroutine()
-    local bag = getObjectFromGUID(BAG_GUIDS.solo)
     if options.objectives > 0 then
       bag.takeObject({
         guid = solo.objectives,
@@ -3121,25 +3525,23 @@ function menuStartSolo()
         rotation = facedown
       })
     end
-    local index = 0
-    for _, guid in pairs(solo.actionDecks) do
-      index = index + 1
-      bag.takeObject({ guid = guid, position = solo.setupPositions[index], rotation = facedown })
-    end
-    wait(0.4)
+    local actionDeck = bag.takeObject({ guid = actions.archaeologistDeck, position = solo.setupPositions[1], rotation = facedown })
+    local otherActionCards = bag.takeObject({ guid = actions.coloredDeck, position = solo.setupPositions[2], rotation = facedown })
+    repeat coroutine.yield(0) until not actionDeck.spawning and not otherActionCards.spawning
 
-    local actionDeck = getObjectFromGUID(solo.actionDecks.arch)
-    local otherActionCards = getObjectFromGUID(solo.actionDecks.other)
+    local actionTypes = { table.unpack(SOLO_ACTION_TYPES) }
     for i = 3, 1, -1 do
-      if actionCounts[i] > 0 then
-        for j = 1, actionCounts[i] do
-          local rand = math.random(1, #solo.actionCardTypes)
-          local actionType = solo.actionCardTypes[rand]
-          actionDeck.putObject(otherActionCards.takeObject({ guid = solo.actionCards[actionType][i] }))
-          table.remove(solo.actionCardTypes, rand)
-        end
+      for _ = 1, actionCounts[i] do
+        local actionType = table.remove(actionTypes, math.random(#actionTypes))
+        local guid = actions.colored[actionType][SOLO_ACTION_COLORS[i]]
+        local card = otherActionCards.takeObject({ guid = guid, smooth = false })
+        repeat coroutine.yield(0) until not card.spawning
+        actionDeck.putObject(card)
       end
     end
+
+    if templeCard then takeTempleAction(bag, templeCard, actionDeck) end
+
     wait(1.4)
     actionDeck.setRotationSmooth(facedown, false, true)
     actionDeck.setPositionSmooth(solo.deckPositions[1], false, true)
@@ -3148,34 +3550,7 @@ function menuStartSolo()
     actionDeck.shuffle()
     if options.objectives > 0 then getObjectFromGUID(solo.objectives).shuffle() end
     for _, playerColor in ipairs(seatedPlayerColors) do
-      if playerColor ~= 'Red' then
-        local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
-        for _, object in ipairs(SearchLib.atPosition(deckPos, "isDeck")) do
-          object.shuffle()
-          break
-        end
-      end
-    end
-    wait(0.5)
-
-    for _, playerColor in ipairs(seatedPlayerColors) do
-      if playerColor ~= 'Red' then
-        local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
-        local deck = SearchLib.atPosition(deckPos, "isDeck")[1]
-
-        if options.playerBoards[playerColor] == 3 then
-          deck.takeObject({ guid = SPECIAL_DELIVERY_GUID }).deal(1, playerColor)
-          deck.deal(4, playerColor)
-        else
-          deck.deal(5, playerColor)
-        end
-
-        if options.playerBoards[playerColor] == 6 then
-          drawCardFromPosition(getCardBoardLocation("Fear")).deal(1, playerColor)
-        end
-
-        getTent(playerColor).unlock()
-      end
+      if playerColor ~= 'Red' then dealStartingHand(playerColor) end
     end
     broadcastToAll('Starting Round 1')
     setupInProgress = false
@@ -3225,6 +3600,16 @@ function setupButtons()
   local buttonBlock = getObjectFromGUID(BUTTON_BLOCK_GUID)
   buttonBlock.createButton(params)
 
+  buttonBlock.createButton({
+    function_owner = self,
+    label          = componentUiToggleLabel(),
+    click_function = 'toggleComponentUiButton',
+    position       = { 0, 1.2, -1.45 },
+    width          = 1250,
+    height         = 370,
+    font_size      = 220
+  })
+
   -- pause clocks button
   if options.timeTracking then
     params.label          = "Pause Clocks"
@@ -3235,7 +3620,10 @@ function setupButtons()
 
   setupButtonsMisc()
 
-  if options.solo then setupButtonRivalTurn() end
+  if options.solo then
+    if isStandardSolo() then Turns.enable = false end
+    setupButtonRivalTurn(isStandardSolo() and setupInProgress)
+  end
 end
 
 function getRightMostEmptyDarkTabletSpot()
@@ -3514,9 +3902,8 @@ function getDarkTabletOffset(i)
 end
 
 function refillRowCoroutine()
-  if movingRow then return 1 end
+  while movingRow do coroutine.yield(0) end
   movingRow = true
-  Wait.time(function() movingRow = false end, 0.5)
 
   -- get cards/decks in the row
   local artifacts = {}
@@ -3564,6 +3951,7 @@ function refillRowCoroutine()
     end
     wait(0.2)
   end
+  movingRow = false
   return 1
 end
 
@@ -3719,24 +4107,56 @@ function deliverRewards(playerColor, obj, str)
   return deliveredAll
 end
 
-function setupButtonRivalTurn()
-  local buttonZone = getObjectFromGUID(PLAYER_VARS.Red.playAreaZoneGuid)
-  local scale = buttonZone.getScale()
-  if buttonZone.getButtons() == nil or #buttonZone.getButtons() == 0 then
-    local params = {
-      function_owner = self,
-      label          = buttonLabelsRival.ready,
-      click_function = 'rivalTurnButton',
-      scale          = { 2 / scale[1], 1 / scale[2], 2 / scale[3] },
-      position       = { 15.5 / scale[1], -0.44, 3.65 / scale[3] },
-      width          = 1800,
-      height         = 500,
-      font_size      = 250
-    }
-    buttonZone.createButton(params)
-  else
-    buttonZone.editButton({ index = 0, label = buttonLabelsRival.ready })
+local function getRivalButtonZone(color)
+  return getObjectFromGUID(PLAYER_VARS[color].playAreaZoneGuid)
+end
+
+local function findRivalButton(color)
+  local zone = getRivalButtonZone(color)
+  if not zone then return end
+  for _, button in ipairs(zone.getButtons() or {}) do
+    if button.click_function == 'rivalTurnButton' then return zone, button end
   end
+  return zone
+end
+
+function setupButtonRivalTurn(rivalTurn)
+  local human = seatedPlayerColors[1]
+  local color, label = 'Red', buttonLabelsRival.rival
+  if rivalTurn then
+    label = buttonLabelsRival.busy
+  elseif isStandardSolo() then
+    color, label = human, buttonLabelsRival.ready
+  end
+
+  if isStandardSolo() then
+    local otherColor = color == 'Red' and human or 'Red'
+    local otherZone, otherButton = findRivalButton(otherColor)
+    if otherButton then otherZone.removeButton(otherButton.index) end
+  end
+
+  local zone, button = findRivalButton(color)
+  if not zone then return end
+  if button then
+    zone.editButton({ index = button.index, label = label })
+    return
+  end
+
+  local scale = zone.getScale()
+  local x = zone.getPosition().x < 0 and 15.5 or -15.5
+  local z = isStandardSolo() and color == human and (scale[3] / 2 + 1.5) or 3.65
+  local position = { x / scale[1], -0.44, z / scale[3] }
+  local buttonScale = { 2 / scale[1], 1 / scale[2], 2 / scale[3] }
+  zone.createButton({
+    function_owner = self,
+    label          = label,
+    click_function = 'rivalTurnButton',
+    scale          = buttonScale,
+    position       = position,
+    width          = 1800,
+    height         = 500,
+    font_size      = 250
+  })
 end
 
 -- MARK: ROUNDS
@@ -3935,6 +4355,10 @@ function nextRoundCoroutine()
 
   if options.solo then
     local toPos = solo.deckPositions[1]
+    local decisionCard = soloStatus.decisionCardGuid and getObjectFromGUID(soloStatus.decisionCardGuid)
+    local discard = drawCard(solo.zones.discard, nil, nil, true)
+    if decisionCard and discard and discard.type == 'Deck' then discard.putObject(decisionCard) end
+    soloStatus.decisionCardGuid = nil
     for _, object in ipairs(getObjectFromGUID(solo.zones.discard).getObjects()) do
       if object.type == 'Card' or object.type == 'Deck' then
         object.setRotation(facedown)
@@ -4147,19 +4571,8 @@ function nextRoundCoroutine()
 end
 
 function nextRoundButton(obj, clickColor, alt)
-  local soloMenuActive = UI.getAttribute('soloMenu', 'active')
-  if soloMenuActive == "false" or soloMenuActive == "False" then
-    soloMenuActive = false
-  elseif soloMenuActive == "true" or soloMenuActive == "True" then
-    soloMenuActive = true
-  end
-
-  if (not isSeated(clickColor) and clickColor ~= 'Black') or movingRow or setupInProgress or soloMenuActive then return end
-
-  if options.solo then
-    local button = getObjectFromGUID(PLAYER_VARS.Red.playAreaZoneGuid).getButtons()[1]
-    if button.label == buttonLabelsRival.busy then return end
-  end
+  if not doneLoading or round < 1 or round >= 5 or movingRow or setupInProgress
+      or rivalBusy or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
 
   -- check for hand cards and prompt to continue
   local emptyHands = true
@@ -4172,12 +4585,16 @@ function nextRoundButton(obj, clickColor, alt)
     end
   end
 
-  if emptyHands then
+  local function beginRound()
+    if setupInProgress or rivalBusy then return end
+    setupInProgress = true
     startLuaCoroutine(Global, 'nextRoundCoroutine')
+  end
+  if emptyHands then
+    beginRound()
   else
     local dialogColor = findRealPlayerColor(clickColor)
-    Player[dialogColor].showConfirmDialog("Some players have cards in their hand. Continue?",
-      function() startLuaCoroutine(Global, 'nextRoundCoroutine') end)
+    Player[dialogColor].showConfirmDialog("Some players have cards in their hand. Continue?", beginRound)
   end
 end
 
@@ -4195,7 +4612,7 @@ end
 -- MARK: SCORING
 
 function calculateScoresButton(buttonZone, clickColor, alt)
-  if not doneLoading or not isSeated(clickColor) and clickColor ~= 'Black' then return end
+  if not doneLoading or setupInProgress or rivalBusy or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
   local button = buttonZone.getButtons()[1]
   if button.label == buttonLabels.ready1 or button.label == buttonLabels.ready2 then
     broadcastToAll('Are you sure you want to calculate scores?')
@@ -4318,7 +4735,7 @@ end
 function calculateScores()
   resolveFearFromGuardians()
   local winners          = {}
-  local top              = { score = 0, templeOrder = 9, research = 0 }
+  local top              = { score = -math.huge, templeOrder = 9, research = 0 }
   local tiebreaker       = false
   local trackInfo        = RESEARCH_TRACK_DATA[options.researchTrack]
 
@@ -4511,7 +4928,7 @@ function calculateScores()
 
     UI.setAttribute('total' .. playerColor, "text", total)
     UI.setAttribute('name' .. playerColor, "text", getPlayerName(playerColor, true))
-    UI.setAttribute('leader' .. playerColor, "text", PLAYERMAT_STATE_TO_LEADER[options.playerBoards[playerColor]])
+    UI.setAttribute('leader' .. playerColor, "text", PLAYERMAT_STATE_TO_LEADER[options.playerBoards[playerColor]] or '')
 
     if total > top.score then
       tiebreaker = false
@@ -4550,18 +4967,18 @@ function calculateScores()
   end
 
   local buttonBlock = getObjectFromGUID(BUTTON_BLOCK_GUID)
-  if not buttonBlock.getButtons() or #buttonBlock.getButtons() < 3 then
-    local params = {
-      function_owner = self,
-      label          = 'Toggle Scoreboard',
-      click_function = 'toggleScoreboardButton',
-      position       = { 0, 1.5, 0 },
-      width          = 2400,
-      height         = 500,
-      font_size      = 250
-    }
-    buttonBlock.createButton(params)
+  for _, button in ipairs(buttonBlock.getButtons() or {}) do
+    if button.click_function == 'toggleScoreboardButton' then return end
   end
+  buttonBlock.createButton({
+    function_owner = self,
+    label          = 'Toggle Scoreboard',
+    click_function = 'toggleScoreboardButton',
+    position       = { 0, 1.5, 0 },
+    width          = 2400,
+    height         = 500,
+    font_size      = 250
+  })
 end
 
 -- score empty idol slots
@@ -4795,245 +5212,362 @@ function rivalBuy(action, buyHighestPoints)
     endIndex = 6
   end
 
-  local highest = 0
-  local highestCards = {}
-  local lowest = 5
-  local lowestCards = {}
+  local bestPoints
+  local candidates = {}
   for i = startIndex, endIndex do
-    local card   = SearchLib.atPosition(getMarketPos(i), "isCard")[1]
-    local points = JSON.decode(card.getGMNotes()).points
-    if points > highest then
-      highest = points
-      highestCards = { card }
-    elseif points == highest then
-      table.insert(highestCards, card)
-    end
-
-    if points < lowest then
-      lowest = points
-      lowestCards = { card }
-    elseif points == lowest then
-      table.insert(lowestCards, card)
-    end
-  end
-
-  if buyHighestPoints then
-    broadcastToAll('Rival buys an ' .. action .. ' with highest point value.')
-    highestCards[math.random(1, #highestCards)].setPositionSmooth(solo.acquiredStuffPositions.buy, false, false)
-  else
-    broadcastToAll('Rival buys an ' .. action .. ' with lowest point value.')
-    lowestCards[math.random(1, #lowestCards)].setPositionSmooth(solo.acquiredStuffPositions.buy, false, false)
-  end
-end
-
-function rivalCheckSiteForResource(siteInfo, resource, campsite)
-  -- TODO: Fix this
-  --[[
-  function rivalCheckSiteForOpenPawnPos(pawnSpaceGuid)
-    local pawnZone = getObjectFromGUID(pawnSpaceGuid)
-    local zonePos = pawnZone.getPosition()
-    for _, object in ipairs(pawnZone.getObjects()) do
-      if object.hasTag('pawn') then return nil end
-    end
-    return { zonePos[1], pawnY, zonePos[3] }
-  end
-
-  if campsite then
-    if string.find(getObjectFromGUID(siteInfo.guid).getGMNotes(), resource) ~= nil then
-      return rivalCheckSiteForOpenPawnPos(siteInfo.pawnSpaces[1])
-    end
-  else
-    if siteInfo.discovered then
-      for _, object in ipairs(getObjectFromGUID(siteInfo.guid).getObjects()) do
-        if object.hasTag('site1') or object.hasTag('site2') then
-          if string.find(object.getGMNotes(), resource) ~= nil then
-            return rivalCheckSiteForOpenPawnPos(siteInfo.pawnSpaces[1])
-          end
-          break
-        end
+    local card = SearchLib.atPosition(getMarketPos(i), "isCard")[1]
+    if card then
+      local points = getVpValue(card.getGMNotes())
+      if bestPoints == nil or (buyHighestPoints and points > bestPoints)
+          or (not buyHighestPoints and points < bestPoints) then
+        bestPoints = points
+        candidates = { card }
+      elseif points == bestPoints then
+        table.insert(candidates, card)
       end
     end
   end
-  ]]
 
-  return nil
+  if #candidates == 0 then
+    broadcastToAll('The rival has no ' .. action .. ' available to buy.')
+    return false
+  end
+  local preference = buyHighestPoints and 'highest' or 'lowest'
+  broadcastToAll('Rival buys an ' .. action .. ' with ' .. preference .. ' point value.')
+  local index = 1
+  if #candidates > 1 and getDecisionArrow() == 'right' then index = #candidates end
+  candidates[index].setPositionSmooth(solo.acquiredStuffPositions.buy, false, false)
+  return true
 end
 
 function rivalMovePawn(toPos)
   local pawnNo = soloStatus.pawnsOut + 1
-  local pawn = getObjectFromGUID(solo.pawns[pawnNo])
+  local pawnGuid = solo.pawns[pawnNo]
+  if not pawnGuid then return false end
+  local pawn = getObjectFromGUID(pawnGuid)
   if pawn == nil then
     broadcastToAll('Error: unable to locate rival pawn ' .. pawnNo .. '.')
     return false
   end
+
   pawn.setRotationSmooth(faceup, false, true)
   pawn.setPositionSmooth(toPos, false, false)
   soloStatus.pawnsOut = pawnNo
   return true
 end
 
+local function readRivalStack(stack)
+  if not stack then return {} end
+  local data = stack.getData()
+  local known = soloStatus.actionArrows or {}
+  if stack.type == 'Card' then
+    local guid = stack.getGUID()
+    return { { guid = guid, arrow = known[guid] or getCardBackArrow(data) } }
+  end
+
+  local cardsByGuid = {}
+  for _, card in ipairs(data.ContainedObjects or {}) do cardsByGuid[card.GUID] = card end
+
+  local stackCards = {}
+  for index, card in ipairs(stack.getObjects()) do
+    local details = cardsByGuid[card.guid]
+    local cardId = (data.DeckIDs or {})[index]
+    local fallback = cardId and { CardID = cardId }
+    stackCards[index] = {
+      guid = card.guid,
+      arrow = known[card.guid] or getCardBackArrow(details or fallback, data.CustomDeck)
+    }
+  end
+  return stackCards
+end
+
+function getDecisionArrow()
+  if not currentDecisionArrow then
+    currentDecisionArrow = math.random(1, 2) == 1 and 'left' or 'right'
+  end
+  return currentDecisionArrow
+end
+
+local function chooseByDecisionArrow(candidates, getX)
+  local left = getDecisionArrow() == 'left'
+  local choice, chosenX
+  for _, candidate in ipairs(candidates) do
+    local x = getX(candidate)
+    if not choice or (left and x < chosenX) or (not left and x > chosenX) then
+      choice, chosenX = candidate, x
+    end
+  end
+  return choice
+end
+
+local function getRivalDrawStack()
+  local stack = drawCard(solo.zones.deck, nil, nil, true)
+  if stack and stack.type == 'Card' and stack.getGUID() == soloStatus.decisionCardGuid then return nil end
+  return stack
+end
+
+local function showFinalDecisionArrow(discard, bottomCard)
+  local position = Vector(solo.deckPositions[1]):setAt('y', tileY + 0.2)
+  if discard.type == 'Deck' then
+    if not discard.takeObject({ guid = bottomCard.guid, position = position, rotation = facedown }) then return end
+  else
+    discard.setRotationSmooth(facedown, false, true)
+    discard.setPositionSmooth(position, false, true)
+  end
+  soloStatus.decisionCardGuid = bottomCard.guid
+  return bottomCard.arrow
+end
+
+local function finishRivalTurn()
+  local human = seatedPlayerColors[1]
+  setupButtonRivalTurn()
+  if isStandardSolo() then editClockQueue(human, false) end
+  broadcastToAll(getPlayerName(human, true) .. "'s turn.", human)
+  rivalBusy = false
+end
+
 function rivalTurnCoroutine()
-  getObjectFromGUID(PLAYER_VARS.Red.playAreaZoneGuid).editButton({ index = 0, label = buttonLabelsRival.busy })
-  broadcastToAll("Rival's turn.", 'Red')
-  wait(0.5)
+  rivalBusy = true
+  setupButtonRivalTurn(true)
+  if isStandardSolo() then editClockQueue(seatedPlayerColors[1], true) end
+  refillRowCoroutine()
+  local drawStack = getRivalDrawStack()
+  if drawStack then
+    broadcastToAll("Rival's turn.", 'Red')
+    wait(0.5)
+  end
+
+  local beforeDraw = readRivalStack(drawStack)
+  local discard, bottomCard
+  if #beforeDraw == 1 then
+    discard = drawCard(solo.zones.discard, nil, nil, true)
+    local usedCards = readRivalStack(discard)
+    bottomCard = discard and usedCards[discard.is_face_down and #usedCards or 1]
+  end
   local deckPos = solo.deckPositions[2]
-  local actionCard = drawCard(solo.zones.deck, faceup, { deckPos[1], tileY + 0.3, deckPos[3] })
-  if actionCard == nil or actionCard.getDescription() == nil or actionCard.getDescription() == '' then
+  local actionCard = drawStack and drawCard(solo.zones.deck, faceup, { deckPos[1], tileY + 0.3, deckPos[3] })
+  if actionCard == nil then
     broadcastToAll('Rival has no more action cards.')
     wait(1.2)
-    broadcastToAll(getPlayerName(seatedPlayerColors[1], true) .. "'s turn.", seatedPlayerColors[1])
-    setupButtonRivalTurn()
+    finishRivalTurn()
     return 1
+  end
+  local finalArrow
+  if bottomCard then finalArrow = showFinalDecisionArrow(discard, bottomCard) end
+  wait(0.8)
+
+  local drawnGuid = actionCard.getGUID()
+  local first, last = beforeDraw[1], beforeDraw[#beforeDraw]
+  local nextCard
+  if first and first.guid == drawnGuid then
+    nextCard = beforeDraw[2]
+  elseif last and last.guid == drawnGuid then
+    nextCard = beforeDraw[#beforeDraw - 1]
+  end
+  local remainingActions = getRivalDrawStack()
+  if #beforeDraw == 1 or not remainingActions then
+    currentDecisionArrow = finalArrow or (bottomCard and bottomCard.arrow)
+  elseif nextCard and nextCard.arrow then
+    currentDecisionArrow = nextCard.arrow
+  else
+    local remainingCards = readRivalStack(remainingActions)
+    local topCard = remainingCards[remainingActions.is_face_down and 1 or #remainingCards]
+    currentDecisionArrow = topCard and topCard.arrow
   end
 
   local action = actionCard.getDescription()
   local gmNotes = actionCard.getGMNotes()
   if action == 'artifact' or action == 'item' then
     refillRowCoroutine()
-    if gmNotes == 'green' then
-      rivalBuy(action, false)
-    else
-      rivalBuy(action, true)
-    end
-    soloStatus.fulfilledObjectives[action] = true
+    if rivalBuy(action, gmNotes ~= 'green') then soloStatus.fulfilledObjectives[action] = true end
+
     if gmNotes == 'purple' then
       wait(1.5)
-      local secondAction = 'item'
-      if action == 'item' then secondAction = 'artifact' end
-
-      rivalBuy(secondAction, false)
-      soloStatus.fulfilledObjectives[secondAction] = true
+      if action == 'artifact' then
+        broadcastToAll('Rival buys an additional item with the lowest score.')
+        if rivalBuy('item', false) then soloStatus.fulfilledObjectives.item = true end
+      elseif action == 'item' then
+        broadcastToAll('Rival buys an additional artifact with the lowest score.')
+        if rivalBuy('artifact', false) then soloStatus.fulfilledObjectives.artifact = true end
+      end
     end
-    wait(1.2)
+    wait(1.5)
     refillRowCoroutine()
   elseif action == 'arch' then
-    local placedPawn = false
+    local placedPawn   = false
     local resourceText = { t = 'a tablet', a = 'an arrowhead', j = 'a jewel', c = 'a coin', s = 'a compass' }
+    local boardData    = getBoardData()
 
-    -- TODO: Fix this
-    --[[
-    for i = 1, 4 do
-      local possiblePawnPos = {}
-      local campsite = false
-      if i == 4 then campsite = true end
-      for _, siteInfo in ipairs(siteLevels[i]) do
-        local pos = rivalCheckSiteForResource(siteInfo, gmNotes, campsite)
-        if pos ~= nil then table.insert(possiblePawnPos, pos) end
-      end
+    -- Prefer the highest row with an available site.
+    local searchLayers = {
+      { data = boardData.lvl2, offset = SITE_OFFSETS.spotLvl2 },
+      { data = boardData.lvl1, offset = SITE_OFFSETS.spotLvl1, first = 5 },
+      { data = boardData.lvl1, offset = SITE_OFFSETS.spotLvl1, last = 4 },
+      { data = boardData.camp, offsets = { SITE_OFFSETS.spotLeft, SITE_OFFSETS.spotRight } }
+    }
 
-      if #possiblePawnPos > 0 then
-        broadcastToAll('Rival digs at a site that offers ' .. resourceText[gmNotes] .. '.')
-        wait(0.5)
-        rivalMovePawn(possiblePawnPos[math.random(1, #possiblePawnPos)])
-        if soloStatus.pawnsOut > 2 then soloStatus.fulfilledObjectives.arch = true end
-        placedPawn = true
-        break
-      end
-    end
-    if not placedPawn then broadcastToAll('No available site that offers ' .. resourceText[gmNotes] .. '.') end
-    ]]
-  elseif action == 'site' then
-    if gmNotes == 'green' and round == 5 then
-      broadcastToAll('Rival does not take this action in round 5.')
-    else
-      local startIndex = 2
-      local endIndex   = 3
-      local level      = 1
-      if round > 3 then
-        startIndex = 1
-        endIndex   = 1
-        level      = 2
-      end
+    for _, layer in ipairs(searchLayers) do
+      local candidates = {}
 
-      -- TODO: Fix this
-      --[[
+      for index = layer.first or 1, layer.last or #layer.data do
+        local siteData = layer.data[index]
+        local providesResource = false
+        local validPawnPos = nil
 
-      local possibleSiteInfos = {}
-      for i = startIndex, endIndex do
-        for _, siteInfo in ipairs(siteLevels[i]) do
-          if not siteInfo.discovered then
-            table.insert(possibleSiteInfos, siteInfo)
-          else
-            -- sites can become undiscovered so check for site card
-            local discovered = false
-            for _, object in ipairs(getObjectFromGUID(siteInfo.guid).getObjects()) do
-              if object.hasTag('site1') or object.hasTag('site2') then
-                discovered = true
-                break
-              end
+        -- 1. Check if it provides the resource
+        if layer.offset then
+          local siteTiles = SearchLib.atPosition(siteData.pos, "isSite")
+          for _, tile in ipairs(siteTiles) do
+            local notes = tile.getGMNotes()
+            if not tile.is_face_down and notes and string.find(notes, gmNotes) then
+              providesResource = true
+              break
             end
-            if not discovered then table.insert(possibleSiteInfos, siteInfo) end
           end
+        else -- 'camp'
+          if siteData.reward and (string.find(siteData.reward, gmNotes) or (gmNotes == 'j' and string.find(siteData.reward, '*', 1, true))) then
+            providesResource = true
+          end
+        end
+
+        -- 2. Check if unoccupied (must confirm an empty slot exists first)
+        if providesResource then
+          for _, offset in ipairs(layer.offsets or { layer.offset }) do
+            local p = siteData.pos + offset
+            if #SearchLib.atPosition(p, "isPawnOrBlocked") == 0 then
+              validPawnPos = p
+              break
+            end
+          end
+        end
+
+        if providesResource and validPawnPos then
+          table.insert(candidates, { site = siteData, pawnPos = validPawnPos })
         end
       end
 
-      if #possibleSiteInfos > 0 then
-        local siteInfo = possibleSiteInfos[math.random(1, #possibleSiteInfos)]
-        broadcastToAll('Rival discovers a random level ' .. level .. ' site.')
+      -- 3. If there are unoccupied sites in the same row
+      if #candidates > 0 then
+        local target = chooseByDecisionArrow(candidates, function(candidate) return candidate.site.pos.x end)
+        placedPawn = rivalMovePawn(target.pawnPos)
+        -- Stop searching lower rows
+        break
+      end
+    end
+
+    if placedPawn then
+      broadcastToAll('Rival is excavating at a site providing ' .. (resourceText[gmNotes] or 'specific resources') .. '.')
+      if soloStatus.pawnsOut > 2 then soloStatus.fulfilledObjectives.arch = true end
+    else
+      broadcastToAll('Rival could not find an available site providing ' ..
+        (resourceText[gmNotes] or 'specific resources') .. '-> skipping this action.')
+    end
+  elseif action == 'site' then
+    if gmNotes == 'purple' then
+      broadcastToAll('At the end of the game, each idol the rival has is worth an additional point.')
+    end
+
+    if gmNotes == 'green' and round == 5 then
+      broadcastToAll('Rival does not take this action in round 5.')
+    else
+      local boardData = getBoardData()
+      local targetLevel = (round > 3) and 2 or 1
+      local targetLayer = (targetLevel == 2) and boardData.lvl2 or boardData.lvl1
+      local pawnOffset = (targetLevel == 2) and SITE_OFFSETS.spotLvl2 or SITE_OFFSETS.spotLvl1
+      local possibleSites = {}
+
+      for index, siteData in ipairs(targetLayer) do
+        if targetLevel == 1 and index == 5 and #possibleSites > 0 then break end
+        if #SearchLib.atPosition(siteData.pos, "isSite") == 0
+            and #SearchLib.atPosition(siteData.pos + pawnOffset, "isPawnOrBlocked") == 0 then
+          table.insert(possibleSites, siteData)
+        end
+      end
+
+      if #possibleSites > 0 then
+        local siteInfo = chooseByDecisionArrow(possibleSites, function(site) return site.pos.x end)
+        broadcastToAll('Rival discovers a Level ' .. targetLevel .. ' site.')
         wait(0.5)
 
-        local toPos = getObjectFromGUID(siteInfo.pawnSpaces[1]).getPosition()
-        local success = rivalMovePawn({ toPos[1], pawnY, toPos[3] })
-        if soloStatus.pawnsOut > 2 then soloStatus.fulfilledObjectives.arch = true end
+        local pawnPos = siteInfo.pos + pawnOffset
+        local success = rivalMovePawn(pawnPos)
 
         if success then
+          if soloStatus.pawnsOut > 2 then soloStatus.fulfilledObjectives.arch = true end
           wait(1.2)
-          local siteZone = getObjectFromGUID(siteInfo.guid)
-          for _, object in ipairs(siteZone.getObjects()) do
+          local foundIdols = {}
+          if (targetLevel == 2) or siteInfo.doubleIdol then
+            local idolsL = SearchLib.atPosition(siteInfo.pos + SITE_OFFSETS.idolLeft, "isIdol")
+            local idolsR = SearchLib.atPosition(siteInfo.pos + SITE_OFFSETS.idolRight, "isIdol")
+            for _, obj in ipairs(idolsL) do table.insert(foundIdols, obj) end
+            for _, obj in ipairs(idolsR) do table.insert(foundIdols, obj) end
+          else
+            local idolsM = SearchLib.atPosition(siteInfo.pos + SITE_OFFSETS.idolMiddle, "isIdol")
+            for _, obj in ipairs(idolsM) do table.insert(foundIdols, obj) end
+          end
+          local dupeZonePos = getObjectFromGUID(solo.zones.idol.dupe).getPosition()
+          local dupes = SearchLib.atPosition(dupeZonePos, "isIdol")
+          local dupeY = tileY + #dupes * 0.4
+          for _, object in ipairs(foundIdols) do
             if object.hasTag('idol') then
-              local dupeZonePos = getObjectFromGUID(solo.zones.idol.dupe).getPosition()
-              local dupePos = { dupeZonePos[1], tileY + 0.4, dupeZonePos[3] }
+              local dupePos = { dupeZonePos[1], dupeY, dupeZonePos[3] }
               if object.is_face_down then
-                object.setRotationSmooth({ 0, 90, 180 }, false, true)
+                -- Face down -> Flip and move to the Duplicate Zone
+                object.setRotationSmooth(facedown, false, true)
                 object.setPositionSmooth(dupePos, false, false)
+                dupeY = dupeY + 0.4
               else
                 local idolReward = object.getGMNotes()
-                local isDupe = false
-
-                -- look for same type of idol to determine where this goes
-                local idolZone = nil
-                local idolPos = nil
-                idolZone = getObjectFromGUID(solo.zones.idol[idolReward])
-                idolPos = idolZone.getPosition()
-
-                for _, obj in ipairs(idolZone.getObjects()) do
-                  if obj.hasTag('idol') then
-                    isDupe = true
-                    break
-                  end
-                end
-                if isDupe then
-                  object.setRotationSmooth({ 0, 90, 0 }, false, true)
+                local zoneGuid = solo.zones.idol[idolReward]
+                local idolZone = zoneGuid and getObjectFromGUID(zoneGuid)
+                local idolPos = idolZone and idolZone.getPosition() or solo.overflowIdolPositions[idolReward]
+                if not idolPos or #SearchLib.atPosition(idolPos, "isIdol") > 0 then
+                  object.setRotationSmooth(facedown, false, true)
                   object.setPositionSmooth(dupePos, false, false)
+                  dupeY = dupeY + 0.4
                 else
                   object.setRotationSmooth(faceup, false, true)
-                  object.setPositionSmooth({ idolPos[1], tileY, idolPos[3] }, false, false)
+                  object.setPositionSmooth({ idolPos[1], idolPos[2], idolPos[3] }, false, false)
                 end
               end
               wait(0.5)
             end
           end
 
-          local alt = true
+          -- Placement of tiles and awakening of guardians
+          local wakeGuardian = false
           if (gmNotes == 'green' or gmNotes == 'purple') and (round == 1 or round == 3 or round == 5) then
-            alt = false
+            wakeGuardian = true
           elseif gmNotes == 'red' and (round == 2 or round == 4) then
-            alt = false
+            wakeGuardian = true
           end
-          discoverButton(siteZone, 'Red', alt)
+
+          local siteTile = placeCardFromZone(DECK_ZONE_GUIDS["sites" .. targetLevel], siteInfo.pos:setAt("y", 1.6),
+            faceup)
+          if siteTile then
+            siteTile.setLock(true)
+            wait(0.5)
+          else
+            broadcastToAll('Rival is unable to place site tile.')
+          end
+          wait(0.5)
           soloStatus.fulfilledObjectives.site = true
-          if not alt then wait(0.5) end
+
+          if wakeGuardian then
+            broadcastToAll('Rival awakens a guardian.')
+            placeGuardian('Red', siteInfo.pos + SITE_OFFSETS.guardian, true)
+            wait(0.5)
+          end
         end
       else
-        broadcastToAll('No available site to discover.')
+        broadcastToAll('Rival has no discoverable sites.')
       end
-
-      ]]
     end
   elseif action == 'guardian' then
     if gmNotes == 'green' and round == 5 then
       broadcastToAll('Rival does not take this action in round 5.')
     else
+      local somethingDefeated = false
       if options.researchTrack == 4 and soloStatus.magnifying.row == 5 then
         -- overcome lizard temple guardian first
         local searchResult = SearchLib.atPosition(RESEARCH_TRACK_DATA[4].guardianPos, "isGuardian")
@@ -5043,77 +5577,96 @@ function rivalTurnCoroutine()
           searchResult[1].setRotation(faceup)
           searchResult[1].setPositionSmooth(solo.acquiredStuffPositions.guardian, false, false)
           soloStatus.fulfilledObjectives.guardian = true
+          somethingDefeated = true
         end
       end
 
-      if not soloStatus.fulfilledObjectives.guardian then
+      if not somethingDefeated then
         -- overcome a guardian on the main board
+        local boardData = getBoardData()
 
-        -- TODO: Repair this
-        --[[
-        for i, siteLevel in ipairs(siteLevels) do
-          local possibleGuardians = {}
-          for _, siteInfo in ipairs(siteLevel) do
-            if i == 4 or siteInfo.discovered then
-              -- check for guardian
-              local guardian = nil
-              for _, object in ipairs(getObjectFromGUID(siteInfo.guid).getObjects()) do
-                if object.hasTag('guardian') then
-                  guardian = object
-                  break
-                end
-              end
-              if guardian ~= nil then
+        local searchLayers = {
+          { data = boardData.lvl2, offset = SITE_OFFSETS.spotLvl2 },
+          { data = boardData.lvl1, offset = SITE_OFFSETS.spotLvl1, first = 5 },
+          { data = boardData.lvl1, offset = SITE_OFFSETS.spotLvl1, last = 4 }
+        }
 
-                for _, object in ipairs(getObjectFromGUID(siteInfo.pawnSpaces[1]).getObjects()) do
-                  if object.hasTag('pawn') then
-                    if object.getDescription() == 'Red' then table.insert(possibleGuardians, guardian) end
-                    break
-                  end
+        local guardianToDefeat = nil
+
+        for _, layer in ipairs(searchLayers) do
+          local layerGuardians = {}
+          for i = layer.first or 1, layer.last or #layer.data do
+            local siteData  = layer.data[i]
+            local pawnPos   = siteData.pos + layer.offset
+            local rivalPawn = SearchLib.atPosition(pawnPos,
+              function(obj) return obj.hasTag('pawn') and obj.getDescription() == 'Red' end)
+
+            if #rivalPawn > 0 then
+              local guardians = SearchLib.atPosition(siteData.pos + SITE_OFFSETS.guardian, "isGuardian")
+              for _, guardian in ipairs(guardians) do
+                if not guardian.is_face_down then
+                  table.insert(layerGuardians, guardian)
                 end
               end
             end
           end
 
-          if #possibleGuardians > 0 then
-            local guardian = possibleGuardians[math.random(1, #possibleGuardians)]
-            broadcastToAll('Rival overcomes a guardian.')
-            wait(0.5)
-            guardian.setRotation(faceup)
-            guardian.setPositionSmooth(solo.acquiredStuffPositions.guardian, false, false)
-            soloStatus.fulfilledObjectives.guardian = true
+          if #layerGuardians > 0 then
+            guardianToDefeat = chooseByDecisionArrow(layerGuardians, function(guardian) return guardian.getPosition().x end)
             break
           end
         end
 
-        ]]
+        if guardianToDefeat then
+          broadcastToAll('Rival defeated a guardian.')
+          wait(0.5)
+          guardianToDefeat.setRotation(faceup)
+          guardianToDefeat.setPositionSmooth(solo.acquiredStuffPositions.guardian, false, false)
+          soloStatus.fulfilledObjectives.guardian = true
+          somethingDefeated = true
+        end
       end
 
-      if not soloStatus.fulfilledObjectives.guardian then
-        -- research with magnifying
-        broadcastToAll('No guardians to overcome.')
+      if not somethingDefeated then
+        broadcastToAll('Rival cannot find a guardian to defeat -> performing research instead.')
         wait(1)
-        soloStatus.fulfilledObjectives.research = rivalResearch('magnifying', true)
+        if rivalResearch('magnifying', true) then soloStatus.fulfilledObjectives.research = true end
       end
 
       if gmNotes == 'purple' then
-        -- research with journal
+        -- Regardless of whether a guardian was defeated, the second part of the Purple action will use the Notebook for research.
+        broadcastToAll('Purple Guardian Action: Performing extra research using the Notebook.')
         wait(1.5)
-        if soloStatus.journal.row > soloStatus.magnifying.row or soloStatus.journal.row == 0 and soloStatus.magnifying.row > 0 then
-          rivalResearch('journal', true)
-        end
+        rivalResearch('journal', true)
       end
     end
   elseif action == 'research' then
     if gmNotes == 'green' and round == 5 then
       broadcastToAll('Rival does not take this action in round 5.')
     else
-      soloStatus.fulfilledObjectives.research = rivalResearch('magnifying')
-      if gmNotes == 'purple' and round == 5 then
-        wait(1.5)
-        rivalResearch('magnifying')
+      if gmNotes == 'purple' then
+        if round == 5 then
+          if rivalResearch('magnifying', true) then soloStatus.fulfilledObjectives.research = true end
+          broadcastToAll('Rival performs Purple Research Action: Round 5 bonus move – advance Magnifying Glass 1 space.')
+          wait(1.5)
+          local additionalResearch = rivalResearch('magnifying', true)
+          if additionalResearch then
+            soloStatus.fulfilledObjectives.research = true
+          end
+        else
+          if rivalResearch('magnifying', true) then soloStatus.fulfilledObjectives.research = true end
+        end
+      else
+        if rivalResearch('magnifying', true) then soloStatus.fulfilledObjectives.research = true end
       end
+
+      local arrow = getDecisionArrow()
+      rivalGetAssistant(arrow)
     end
+  elseif action == 'spider' then
+    rivalHandleSpiderTempleAction()
+  elseif action == 'owl' then
+    rivalHandleOwlTempleAction()
   end
   wait(1.2)
 
@@ -5169,20 +5722,329 @@ function rivalTurnCoroutine()
   soloStatus.firstTurn = false
 
   local tent = getTent(seatedPlayerColors[1])
-  if tent == nil or not tent.is_face_down or drawCard(solo.zones.deck, nil, nil, true) == nil then
-    broadcastToAll(getPlayerName(seatedPlayerColors[1], true) .. "'s turn.", seatedPlayerColors[1])
-    setupButtonRivalTurn()
+  if tent == nil or not tent.is_face_down or not getRivalDrawStack() then
+    finishRivalTurn()
   else
+    wait(0.5)
     rivalTurnCoroutine()
   end
   return 1
 end
 
+function rivalHandleSpiderTempleAction()
+  if round == 1 then
+    broadcastToAll('Round ' .. round .. ': Spider Temple action is not performed.')
+  elseif round == 2 then
+    broadcastToAll('Round ' .. round .. ': Rival performs "Place Artifact and Activate Altar".')
+    rivalPlaceArtifactAndActivateAltar()
+  elseif round == 3 then
+    broadcastToAll('Round ' .. round .. ': Rival performs "Activate Altar".')
+    rivalActivateAltar()
+  elseif round == 4 or round == 5 then
+    broadcastToAll('Round ' .. round .. ': Rival performs "Activate Altar" and "Place Artifact and Activate Altar".')
+    rivalActivateAltar()
+    wait(1)
+    rivalPlaceArtifactAndActivateAltar()
+  end
+end
+
+-- Helper Method: Try to place a Dark Tablet at a specific Altar position (Spider Temple exclusive)
+function tryPlaceDarkTablet(altar)
+  local trackData = RESEARCH_TRACK_DATA[7]
+  local offset    = trackData.altarOffsets[2] -- Rival uses the Red position
+  local targetPos = altar.position + offset
+
+  -- Check if the position is already full with 3 tablets (resources)
+  if #SearchLib.atPosition(targetPos, "isResource") >= 3 then
+    broadcastToAll('Rival position is already full (3 Tablets).')
+    return false
+  end
+
+  -- special handling for Dark Tablets from the Spider Temple
+  for i = 1, 7 do
+    local bucketPos = getDarkTabletBucketPos(i)
+    local searchResult = SearchLib.inArea(bucketPos, nil, DARK_TABLET_DATA.bucketSize, "isResource")
+    if #searchResult > 0 then
+      searchResult[1].setPositionSmooth(targetPos)
+      broadcastToAll("Rival used a dark tablet from slot no. " .. i .. ".")
+
+      if #searchResult == 1 then
+        printToAll("Dark Tablet VP updated to " .. DARK_TABLET_DATA.bucketVp[i], "White")
+      end
+      return true
+    end
+  end
+
+  return false
+end
+
+function rivalActivateAltar()
+  broadcastToAll('Rival is attempting to activate an Altar...')
+  local trackData = RESEARCH_TRACK_DATA[7]
+  local altars    = trackData.altarData
+  local bestAltar = nil
+
+  -- Filter for altars with relics and find the one at the highest position (smallest rowIndex)
+  for _, altar in ipairs(altars) do
+    local cards = SearchLib.atPosition(altar.position, "isCard")
+    local hasArtifact = false
+    for _, c in ipairs(cards) do
+      if getMetaData(c).type == "Artifact" then
+        hasArtifact = true
+        break
+      end
+    end
+
+    if hasArtifact then
+      if not bestAltar or altar.rowindex < bestAltar.rowindex then
+        bestAltar = altar
+      end
+    end
+  end
+
+  if bestAltar then
+    broadcastToAll('Rival found an altar.')
+    if tryPlaceDarkTablet(bestAltar) then
+      wait(0.5)
+      broadcastToAll('Rival successfully placed a dark tablet.')
+    else
+      broadcastToAll('Rival could not place a dark tablet.')
+    end
+    broadcastToAll('Rival uses an artifact (regardless of dark tablet placement success).')
+  else
+    broadcastToAll('Rival cannot find an altar.')
+  end
+end
+
+function rivalPlaceArtifactAndActivateAltar()
+  local targetAltar
+  for _, altar in ipairs(RESEARCH_TRACK_DATA[7].altarData) do
+    if #SearchLib.atPosition(altar.position, "isCardOrDeck") == 0
+        and (not targetAltar or altar.rowindex > targetAltar.rowindex) then
+      targetAltar = altar
+    end
+  end
+
+  if not targetAltar then
+    broadcastToAll('The rival has no empty altar.')
+    return
+  end
+
+  local magnifyingGlass = getResearchToken('magnifying', 'Red')
+  if not magnifyingGlass then
+    broadcastToAll("The rival's magnifying glass could not be located.")
+    return
+  end
+
+  -- Spider Temple branches can share a height while having different row indices.
+  if magnifyingGlass.getPosition().z <= targetAltar.position.z then
+    broadcastToAll("The rival's magnifying glass has yet to pass the lowest empty altar. The artifact stays in the market.")
+    return
+  end
+
+  local arrow = getDecisionArrow()
+  local startIndex = arrow == 'left' and 1 or round
+  local endIndex = arrow == 'left' and round or 1
+  local step = arrow == 'left' and 1 or -1
+  local card
+  for i = startIndex, endIndex, step do
+    card = drawCardFromPosition(getMarketPos(i))
+    if card then break end
+  end
+
+  if not card then
+    broadcastToAll('The rival has no artifact available in the market.')
+    return
+  end
+
+  card.setPositionSmooth(targetAltar.position:setAt("y", 1.6), false, false)
+  card.setRotationSmooth(faceup, false, true)
+  wait(1.0)
+  broadcastToAll('Rival placed an artifact on the lowest empty altar.')
+  while movingRow do coroutine.yield(0) end
+  refillRowCoroutine()
+  tryPlaceDarkTablet(targetAltar)
+end
+
+-- Owl Temple Action Tile Processing
+function rivalHandleOwlTempleAction()
+  broadcastToAll('Rival performs the Owl Temple action.')
+  wait(0.5)
+  local arrow = getDecisionArrow()
+  local selectedTile = rivalGetLowestTempleTiles(arrow)
+  if selectedTile == nil then
+    broadcastToAll('No Temple Tiles available on the Research Track.')
+    return
+  end
+
+  local tileValue = tonumber(selectedTile.getDescription()) or 0
+
+  if tileValue == 1 then
+    broadcastToAll('Rival takes a 1-point Temple Tile and advances the magnifying glass 1 space.')
+    selectedTile.setPositionSmooth(solo.acquiredStuffPositions.templeTile[math.random(1, 6)], false, false)
+    wait(1)
+    rivalResearch('magnifying', true)
+  elseif tileValue == 5 then
+    broadcastToAll('Rival takes a 5-point Temple Tile.')
+    selectedTile.setPositionSmooth(solo.acquiredStuffPositions.templeTileSilver, false, false)
+  elseif tileValue == 10 then
+    -- 10-point tile marking mechanism: Check if there is a Compass marker at this position
+    local tilePos       = selectedTile.getPosition()
+    local searchCompass = SearchLib.atPosition(tilePos, "isResource")
+    local compassToken  = nil
+
+    for _, obj in ipairs(searchCompass) do
+      -- Check for Compass
+      if obj.getGMNotes() == "s" then
+        compassToken = obj
+        break
+      end
+    end
+
+    if compassToken then
+      -- Already marked: Take the tile and discard the Compass marker
+      broadcastToAll('Rival takes the marked 10-point Temple Tile.')
+      selectedTile.setPositionSmooth(solo.acquiredStuffPositions.templeTileGold, false, false)
+      local compassBag = getObjectFromGUID(BAG_GUIDS.resources.s)
+      if compassBag then
+        compassBag.putObject(compassToken)
+      end
+    else
+      -- Unmarked: Draw a Compass from the bag to mark the tile, and advance magnifying glass 2 spaces
+      broadcastToAll('Rival marks the 10-point Temple Tile with a Compass and advances magnifying glass 2 spaces.')
+      local compassBag = getObjectFromGUID(BAG_GUIDS.resources.s)
+      if compassBag then
+        compassBag.takeObject({
+          position = Vector(tilePos.x, tilePos.y + 0.2, tilePos.z),
+          rotation = faceup,
+          smooth   = true
+        })
+      end
+      wait(0.5)
+      rivalResearch('magnifying', true)
+      wait(0.5)
+      rivalResearch('magnifying', true)
+    end
+  end
+end
+
+function rivalGetLowestTempleTiles(arrow)
+  broadcastToAll('Searching for the lowest Temple Tile on the Research Track.')
+  local trackData = RESEARCH_TRACK_DATA[8]
+  if not trackData or not trackData.rows then return nil end
+
+  -- 1. Iterate through all rows, from end to beginning (physically lowest position)
+  for r = #trackData.rows, 1, -1 do
+    local row = trackData.rows[r]
+    if row.paths then
+      local pStart = (arrow == 'left') and 1 or #row.paths
+      local pEnd   = (arrow == 'left') and #row.paths or 1
+      local pStep  = (arrow == 'left') and 1 or -1
+
+      -- 2. Iterate through path items
+      for p = pStart, pEnd, pStep do
+        local path = row.paths[p]
+        if path then
+          -- Check bonusPos array
+          if path.bonusPos then
+            local bStart = (arrow == 'left') and 1 or #path.bonusPos
+            local bEnd = (arrow == 'left') and #path.bonusPos or 1
+            local bStep = (arrow == 'left') and 1 or -1
+            for b = bStart, bEnd, bStep do
+              local res = SearchLib.atPosition(Vector(path.bonusPos[b]), "isTempleTile")
+              if #res > 0 then
+                table.sort(res, function(g, h) return g[2] > h[2] end)
+                return res[1]
+              end
+            end
+          end
+
+          -- Check single bonus position (pos)
+          if path.bonus then
+            if path.bonus == true and path.pos then
+              local res = SearchLib.atPosition(Vector(path.pos), "isTempleTile")
+              if #res > 0 then
+                table.sort(res, function(g, h) return g[2] > h[2] end)
+                return res[1]
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return nil
+end
+
+function rivalGetAssistant(arrow)
+  local most = 0
+  local possibleZones = {}
+  for _, guid in ipairs(ASSISTANT_ZONES) do
+    local zone = getObjectFromGUID(guid)
+    local obj = drawCard(zone, nil, nil, true)
+    if obj ~= nil then
+      local quantity = 0
+      if obj.type == 'Card' then
+        quantity = 1
+      elseif obj.type == 'Deck' then
+        quantity = obj.getQuantity()
+      end
+
+      if quantity > most then
+        most = quantity
+        possibleZones = { zone }
+      elseif quantity == most then
+        table.insert(possibleZones, zone)
+      end
+    end
+  end
+  if #possibleZones > 0 then
+    broadcastToAll('Rival removes an assistant.')
+    local targetIndex = 1
+    if arrow ~= 'left' then targetIndex = #possibleZones end
+    drawCard(possibleZones[targetIndex], faceup, solo.acquiredStuffPositions.assistant)
+  end
+end
+
 function rivalResearch(id, doNotTakeAssistant)
   local tokenName = id
-  if id == 'magnifying' then tokenName = tokenName .. ' glass' end
+  if id == 'magnifying' then
+    if soloStatus.hasLantern then
+      tokenName = 'lantern'
+      id = 'lantern'
+    else
+      tokenName = tokenName .. ' glass'
+    end
+  end
   broadcastToAll('Rival researches with its ' .. tokenName .. '.')
   wait(0.5)
+
+  local topRow = (id ~= 'magnifying' and options.researchTrack ~= 8) and 2 or 1
+  if soloStatus[id].row == topRow then
+    broadcastToAll(tokenName .. ' has reached the top of the research track.')
+    return false
+  end
+
+  -- Implementation of Notebook movement limits (Rule: Notebook cannot surpass Magnifying Glass/Lantern)
+  if id == 'journal' then
+    local mRow = (soloStatus.magnifying.row == 0) and 99 or soloStatus.magnifying.row
+    local limitRow = mRow
+    -- In Owl Temple mode when the Lantern is active, the limit is the higher of the Magnifying Glass and Lantern (minimum Row index)
+    if options.researchTrack == 8 and soloStatus.hasLantern then
+      local lRow = (soloStatus.lantern and soloStatus.lantern.row) or 0
+      if lRow == 0 then lRow = 99 end
+      limitRow = math.min(mRow, lRow)
+    end
+
+    local jRow = (soloStatus.journal.row == 0) and 99 or soloStatus.journal.row
+    -- Smaller Row numbers represent higher positions on the track. If Notebook Row <= Limit Row, it cannot move up further.
+    if jRow <= limitRow then
+      broadcastToAll(
+        'Notebook has reached its movement limit (cannot surpass Magnifying Glass or Lantern), action cancelled.')
+      return false
+    end
+  end
 
   local token = getResearchToken(id, "Red")
   if token == nil then
@@ -5190,6 +6052,101 @@ function rivalResearch(id, doNotTakeAssistant)
     return false
   end
   local trackInfo = RESEARCH_TRACK_DATA[options.researchTrack]
+
+  -- Current Decision Arrow
+  local arrow = getDecisionArrow()
+
+  -- Owl Temple Secret Passage logic interception
+  -- If conditions are met, the Magnifying Glass in the Owl Temple will prioritize entering an unoccupied secret passage.
+  if options.researchTrack == 8 and id == 'magnifying' and not soloStatus.hasLantern then
+    local currentRowIndex = soloStatus[id].row
+    -- Only check if the current path point has a secret passage if already on the track (row > 0)
+    if currentRowIndex > 0 then
+      local currentPathIndex = soloStatus[id].path
+      local currentPath = trackInfo.rows[currentRowIndex].paths and
+          trackInfo.rows[currentRowIndex].paths[currentPathIndex]
+
+      -- Support for multiple secret passages (array format)
+      local gateways = currentPath and currentPath.secretGateways
+      if gateways then
+        -- Standardize to array for processing
+        local gatewayList = gateways.direction and { gateways } or gateways
+
+        -- 1. Filter passages matching the current decision arrow direction
+        local matchingGateways = {}
+        for _, g in ipairs(gatewayList) do
+          if g.direction == arrow then table.insert(matchingGateways, g) end
+        end
+
+        if #matchingGateways > 0 then
+          local selectedGateway = nil
+
+          -- 2. Filter for passages not currently occupied by a Magnifying Glass
+          local unoccupiedGateways = {}
+          for _, g in ipairs(matchingGateways) do
+            local isOccupied = false
+            for _, obj in ipairs(SearchLib.atPosition(Vector(g.pos))) do
+              if string.find(obj.getName() or "", "Magnifying") then
+                isOccupied = true
+                break
+              end
+            end
+            if not isOccupied then table.insert(unoccupiedGateways, g) end
+          end
+
+          -- 3. Randomly pick an unoccupied passage
+          if #unoccupiedGateways > 0 then
+            selectedGateway = unoccupiedGateways[math.random(1, #unoccupiedGateways)]
+            -- A. State Toggle: Subsequent research will now move the Lantern
+            soloStatus.hasLantern = true
+
+            -- B. Handle reward positions (supports single position or multiple bonusPos)
+            local finalToPos = selectedGateway.pos
+            local bonusTile = nil
+            if selectedGateway.bonusPos then
+              local bonusPositions = {}
+              for _, bp in ipairs(selectedGateway.bonusPos) do table.insert(bonusPositions, bp) end
+              for i = 1, #bonusPositions do
+                local bIdx = math.random(1, #bonusPositions)
+                local bPos = bonusPositions[bIdx]
+                for _, object in ipairs(getResearchObjects()) do
+                  if object.getDescription() == '' and not object.is_face_down then
+                    if positionIsClose(object.getPosition(), bPos) then
+                      bonusTile = object
+                      finalToPos = bPos
+                      break
+                    end
+                  end
+                end
+                if bonusTile then break else table.remove(bonusPositions, bIdx) end
+              end
+            end
+
+            -- C. Handle Passage Rewards
+            if bonusTile then
+              wait(1.2)
+              broadcastToAll('Rival removes a research bonus tile.')
+              bonusTile.setRotation(facedown)
+              bonusTile.setPositionSmooth(solo.acquiredStuffPositions.researchBonus, false, false)
+            elseif selectedGateway.bonus then
+              rivalTakeResearchBonus(finalToPos) -- Includes internal wait(1.2)
+            end
+
+            -- D. Execute Movement
+            token.setRotationSmooth(faceup, false, true)
+            token.setPositionSmooth({ finalToPos[1], finalToPos[2] + 0.4, finalToPos[3] }, false, false)
+            soloStatus.fulfilledObjectives.research = true
+            broadcastToAll('Rival discovered a secret passage!')
+            -- E. Handle Assistant removal
+            if selectedGateway.assistant and not doNotTakeAssistant then
+              rivalGetAssistant(arrow)
+            end
+            return true
+          end
+        end
+      end
+    end
+  end
 
   if options.researchTrack == 3 and soloStatus[id].row == 7 and id == 'magnifying' then
     local toPos = trackInfo.artifactPos
@@ -5200,37 +6157,16 @@ function rivalResearch(id, doNotTakeAssistant)
     return true
   end
 
-  if id == 'magnifying' and soloStatus[id].row == 1 or id == 'journal' and soloStatus[id].row == 2 then
-    wait(1.2)
-    function moveSilver(index)
-      for _, templeTilePosition in ipairs(trackInfo.templeTileData[2].positions) do
-        local searchResult = SearchLib.atPosition(templeTilePosition, "isTempleTile")
-        if #searchResult > 0 then
-          broadcastToAll('Rival takes a silver temple tile.')
-          searchResult[1].setRotation(faceup)
-          searchResult[1].setPositionSmooth(solo.acquiredStuffPositions.templeTileSilver, false, false)
-          return true
-        end
-      end
-      return false
-    end
+  local tokenMoved = false
 
-    local rand = math.random(4, 5)
-    local silverFound = moveSilver(rand)
-    if not silverFound then
-      if rand == 4 then
-        silverFound = moveSilver(5)
-      else
-        silverFound = moveSilver(4)
-      end
-    end
-    if not silverFound then broadcastToAll('No silver temple tiles found.') end
-    return false
-  elseif id == 'magnifying' and soloStatus[id].row == 2 then
+  -- Special: Move Magnifying Glass to top row for tracks other than Owl Temple
+  if not tokenMoved and id == 'magnifying' and soloStatus[id].row == 2 and options.researchTrack ~= 8 then
     for i, pos in ipairs(trackInfo.templePositions) do
       local occupied = false
       for _, obj in ipairs(SearchLib.atPosition(pos)) do
-        if string.find(obj.getName(), 'Magnifying') ~= nil then occupied = true end
+        local objName = obj.getName()
+        -- Occupancy check based on token type (id)
+        if id == 'magnifying' and string.find(objName, 'Magnifying') ~= nil then occupied = true end
       end
 
       if not occupied then
@@ -5238,114 +6174,196 @@ function rivalResearch(id, doNotTakeAssistant)
         token.setPositionSmooth(pos, false, false)
         soloStatus[id].row = 1
         soloStatus[id].path = 1
+        tokenMoved = true
+        soloStatus.fulfilledObjectives.research = true
+        wait(0.5)
         break
       end
     end
-    rivalTakeResearchBonus(trackInfo.rows[1].bonusPos)
-    return true
+
+    if not tokenMoved then
+      broadcastToAll('Rival cannot move the magnifying glass to the top.')
+      return false
+    end
   end
 
-  local nextRowIndex = nil
-  local forwardPaths = nil
-  if soloStatus[id].row == 0 then
-    nextRowIndex = #trackInfo.rows
-    forwardPaths = {}
-    for i, _ in ipairs(trackInfo.rows[nextRowIndex].paths) do
-      table.insert(forwardPaths, i)
-    end
-  else
-    nextRowIndex = soloStatus[id].row - 1
-    forwardPaths = trackInfo.rows[soloStatus[id].row].paths[soloStatus[id].path].forward
-  end
-
-  local nextRow       = trackInfo.rows[nextRowIndex]
-  local nextPathIndex = forwardPaths[math.random(1, #forwardPaths)]
-  local nextPath      = nextRow.paths[nextPathIndex]
-  local toPos         = nextPath.pos
-
-  if toPos ~= nil then
-    token.setRotationSmooth(faceup, false, true)
-    token.setPositionSmooth({ toPos[1], toPos[2] + 0.4, toPos[3] }, false, false)
-    soloStatus[id].row = nextRowIndex
-    soloStatus[id].path = nextPathIndex
-    if nextPath.bonus then rivalTakeResearchBonus(toPos) end
-  else
-    -- the next path has multiple bonus tiles; pick one and move to its spot
-    local bonusTile = nil
-    local bonusPositions = {} -- duplicate of nextPath.bonusPos for removing values
-    for _, pos in ipairs(nextPath.bonusPos) do
-      table.insert(bonusPositions, pos)
-    end
-
-    for i = 1, #bonusPositions do
-      local bonusIndex = math.random(1, #bonusPositions)
-      local bonusPos = bonusPositions[bonusIndex]
-      for _, object in ipairs(getResearchObjects()) do
-        if object.getDescription() == '' and not object.is_face_down then
-          if positionIsClose(object.getPosition(), bonusPos) then
-            bonusTile = object
-            toPos = bonusPos
-            break
-          end
-        end
-      end
-      if bonusTile == nil then
-        table.remove(bonusPositions, bonusIndex)
+  if not tokenMoved then
+    -- Intercept remaining movement logic
+    -- Special handling for the Spider Temple
+    if options.researchTrack == 7 then
+      local currentRowIndex = soloStatus[id].row
+      local nextRowIndex = 0
+      -- 1. Determine next row index (Branching)
+      if currentRowIndex == 0 then
+        nextRowIndex = #trackInfo.rows
       else
-        break
+        -- 'forwards' is now at the Row level
+        local possibleNextRows = trackInfo.rows[currentRowIndex].forwards or {}
+        nextRowIndex = chooseByDecisionArrow(possibleNextRows, function(row)
+          return trackInfo.rows[row].bucketData.pos[1]
+        end)
+        if not nextRowIndex then return false end
       end
-    end
 
-    if toPos == nil then toPos = nextPath.bonusPos[1] end
-    token.setRotationSmooth(faceup, false, true)
-    token.setPositionSmooth({ toPos[1], toPos[2] + 0.4, toPos[3] }, false, false)
-    soloStatus[id].row = nextRowIndex
-    soloStatus[id].path = nextPathIndex
-    if bonusTile ~= nil then
-      wait(1.2)
-      broadcastToAll('Rival removes a research bonus tile.')
-      bonusTile.setRotation(facedown)
-      bonusTile.setPositionSmooth(solo.acquiredStuffPositions.researchBonus, false, false)
-    end
-  end
+      local nextRow = trackInfo.rows[nextRowIndex]
+      local toPos = nextRow.bucketData.pos
+      local bonusTile = nil
 
-  if id == 'magnifying' and nextRow.assistant then
-    wait(1.2)
-    if options.researchTrack == 2 and soloStatus[id].row == 5 then
-      local card = drawCardFromPosition(trackInfo.assistantPos, solo.acquiredStuffPositions.assistant, faceup)
-      if card ~= nil then
-        broadcastToAll('Rival rescues an assistant from the research track.')
-        wait(1.2)
-      end
-    end
+      -- 2. Determine movement coordinates (handles single pos, multiple bonus pos, or area centers)
+      if nextRow.bonus then
+      elseif nextRow.bonusPos then
+        local bonusPositions = {}
+        for _, pos in ipairs(nextRow.bonusPos) do table.insert(bonusPositions, pos) end
+        if #bonusPositions > 0 then
+          local startIdx = (arrow == 'left') and 1 or #bonusPositions
+          local endIdx   = (arrow == 'left') and #bonusPositions or 1
+          local step     = (arrow == 'left') and 1 or -1
 
-    if doNotTakeAssistant then
-      broadcastToAll('Rival does not remove an assistant from the supply board for this action.')
-    else
-      local most = 0
-      local possibleZones = {}
-      for _, guid in ipairs(ASSISTANT_ZONES) do
-        local zone = getObjectFromGUID(guid)
-        local obj = drawCard(zone, nil, nil, true)
-        if obj ~= nil then
-          local quantity = 0
-          if obj.type == 'Card' then
-            quantity = 1
-          elseif obj.type == 'Deck' then
-            quantity = obj.getQuantity()
-          end
-
-          if quantity > most then
-            most = quantity
-            possibleZones = { zone }
-          elseif quantity == most then
-            table.insert(possibleZones, zone)
+          for i = startIdx, endIdx, step do
+            local possibleBonus = SearchLib.atPosition(Vector(bonusPositions[i]), "isResearchTile")
+            if possibleBonus then
+              for _, tile in ipairs(possibleBonus) do
+                if not tile.is_face_down then
+                  bonusTile = tile
+                  toPos = bonusPositions[i]
+                  break
+                end
+              end
+              if bonusTile then
+                break
+              end
+            end
           end
         end
       end
-      if #possibleZones > 0 then
-        broadcastToAll('Rival removes an assistant.')
-        drawCard(possibleZones[math.random(1, #possibleZones)], faceup, solo.acquiredStuffPositions.assistant)
+
+      -- 3. Handle research bonus removal
+      rivalTakeResearchBonus(toPos)
+
+      -- 4. Execute move and status update
+      token.setRotationSmooth(faceup, false, true)
+      token.setPositionSmooth({ toPos[1], toPos[2] + 0.4, toPos[3] }, false, false)
+      soloStatus[id].row = nextRowIndex
+      soloStatus[id].path = 1
+      soloStatus.fulfilledObjectives.research = true
+
+      -- 5. Handle Assistant removal (following original order: post-movement)
+      if (id == 'magnifying' and nextRow.assistant) or (id == 'journal' and nextRow.journalAssistant) then
+        wait(1.2)
+        if not doNotTakeAssistant then
+          rivalGetAssistant(arrow)
+        end
+      end
+    else
+      local nextRowIndex = nil
+      local forwardPaths = nil
+      if soloStatus[id].row == 0 then
+        nextRowIndex = #trackInfo.rows
+        forwardPaths = {}
+        for i, _ in ipairs(trackInfo.rows[nextRowIndex].paths) do
+          table.insert(forwardPaths, i)
+        end
+      else
+        nextRowIndex = soloStatus[id].row - 1
+        forwardPaths = trackInfo.rows[soloStatus[id].row].paths[soloStatus[id].path].forward
+      end
+
+      local nextRow = trackInfo.rows[nextRowIndex]
+      local function pathPosition(path)
+        return path.pos or chooseByDecisionArrow(path.bonusPos or {}, function(pos) return pos[1] end)
+      end
+
+      local nextPathIndex = chooseByDecisionArrow(forwardPaths, function(pathIndex)
+        return pathPosition(nextRow.paths[pathIndex])[1]
+      end)
+      if not nextPathIndex then return false end
+
+      local nextPath = nextRow.paths[nextPathIndex]
+      local toPos = pathPosition(nextPath)
+      local bonusTile = nil
+
+      -- Decide whether to move to pos or bonusPos based on bonus availability
+      if nextPath.bonus then
+      elseif nextPath.bonusPos then
+        local bonusPositions = {}
+        for _, pos in ipairs(nextPath.bonusPos) do table.insert(bonusPositions, pos) end
+        if #bonusPositions > 0 then
+          local startIdx = (arrow == 'left') and 1 or #bonusPositions
+          local endIdx   = (arrow == 'left') and #bonusPositions or 1
+          local step     = (arrow == 'left') and 1 or -1
+
+          for i = startIdx, endIdx, step do
+            local possibleBonus = SearchLib.atPosition(Vector(bonusPositions[i]), "isResearchTile")
+            if possibleBonus then
+              for _, tile in ipairs(possibleBonus) do
+                if not tile.is_face_down then
+                  bonusTile = tile
+                  toPos = bonusPositions[i]
+                  break
+                end
+              end
+              if bonusTile then
+                break
+              end
+            end
+          end
+        end
+      end
+
+      -- Attempt to remove bonus
+      rivalTakeResearchBonus(toPos)
+
+      -- Move and update status
+      token.setRotationSmooth(faceup, false, true)
+      token.setPositionSmooth({ toPos[1], toPos[2] + 0.4, toPos[3] }, false, false)
+      soloStatus[id].row = nextRowIndex
+      soloStatus[id].path = nextPathIndex
+
+      -- Assistant reward determination
+
+      if (id == 'magnifying' and nextRow.assistant) or (id == 'lantern' and nextRow.lanternAssistant) then
+        wait(1.2)
+        if options.researchTrack == 2 and soloStatus[id].row == 5 then
+          local card = drawCardFromPosition(trackInfo.assistantPos, solo.acquiredStuffPositions.assistant, faceup)
+          if card ~= nil then
+            broadcastToAll('Rival rescues an assistant from the research track.')
+            wait(1.2)
+          end
+        end
+
+        if not doNotTakeAssistant then
+          rivalGetAssistant(arrow)
+        end
+      end
+    end
+  end
+
+  -- Top-level reward interception (Only magnifying glass moving to top gets a reward once)
+  if tokenMoved and (id == 'magnifying') and (soloStatus[id].row == 1) then
+    -- Claim Silver Temple Tile
+    local positions = {}
+    if trackInfo.templeTileData and trackInfo.templeTileData[2] then
+      for _, p in ipairs(trackInfo.templeTileData[2].positions) do
+        table.insert(positions, p)
+      end
+    end
+
+    -- Owl Temple specific rule: only use the first two positions
+    if options.researchTrack == 8 then
+      while #positions > 2 do table.remove(positions) end
+    end
+
+    local startIdx = (arrow == 'left') and 1 or #positions
+    local endIdx = (arrow == 'left') and #positions or 1
+    local step = (arrow == 'left') and 1 or -1
+
+    for i = startIdx, endIdx, step do
+      local searchResult = SearchLib.atPosition(Vector(positions[i]), "isTempleTile")
+      if #searchResult > 0 then
+        broadcastToAll('Rival takes a silver temple tile.')
+        searchResult[1].setRotation(faceup)
+        searchResult[1].setPositionSmooth(solo.acquiredStuffPositions.templeTileSilver, false, false)
+        break
       end
     end
   end
@@ -5382,9 +6400,13 @@ function rivalTakeResearchBonus(bonusPos)
 end
 
 function rivalTurnButton(buttonZone, clickColor, alt)
-  if round < 1 or not doneLoading or setupInProgress or not isSeated(clickColor) and clickColor ~= 'Black' then return end
-  local button = buttonZone.getButtons()[1]
-  if button.label == buttonLabelsRival.ready then startLuaCoroutine(Global, 'rivalTurnCoroutine') end
+  if not options.solo or round < 1 or not doneLoading or setupInProgress or rivalBusy
+      or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
+  local color = isStandardSolo() and seatedPlayerColors[1] or 'Red'
+  local zone = getRivalButtonZone(color)
+  if not zone or buttonZone.getGUID() ~= zone.getGUID() then return end
+  rivalBusy = true
+  startLuaCoroutine(Global, 'rivalTurnCoroutine')
 end
 
 -- MARK: UTIL
@@ -5446,11 +6468,11 @@ end
 
 function drawCard(zone, rotation, position, checkOnly)
   -- allow providing a zone GUID or an object reference
-  if zone.type == nil then
+  if type(zone) == "string" then
     zone = getObjectFromGUID(zone)
   end
 
-  if zone.type ~= "Scripting" then
+  if not zone or zone.type ~= "Scripting" then
     log("Invalid zone!")
     return
   end
@@ -5472,7 +6494,7 @@ function drawCard(zone, rotation, position, checkOnly)
 end
 
 function getPlayerName(playerColor, excludeHexColor)
-  local name = Player[playerColor].steam_name or playerColor
+  local name = (options.solo and playerColor == 'Red') and 'Rival' or (Player[playerColor].steam_name or playerColor)
   if not excludeHexColor then
     return addColorToString(playerColor, name)
   end
