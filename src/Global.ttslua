@@ -164,6 +164,11 @@ STARTER_DECK_DATA           = {
   Journalist = { "2005", "2006", "2007", "2008" }
 }
 
+local BASIC_LEADERS = {
+  Prospector = { exploration = 2, funding = 3, items = { "0130", "0136" } },
+  Traveler   = { exploration = 1, funding = 4, items = { "0111", "0108" } },
+}
+
 RESOURCE_LABELS             = {
   t = 'tablet',
   a = 'arrowhead',
@@ -1389,7 +1394,7 @@ function createGlobalXml(onReady)
       id                  = "continueMenu",
       active              = false,
       rectAlignment       = "LowerRight",
-      offsetXY            = "0 80",
+      offsetXY            = "0 190",
       height              = 192,
       width               = 290,
       columnWidths        = "25 135 130",
@@ -1410,7 +1415,7 @@ function createGlobalXml(onReady)
               attributes = {
                 alignment = "MiddleCenter",
                 text =
-                "Click 'Continue' after all players have selected different expedition leaders.\n\nTo select a leader, right-click your player board and select a state:\n\t"
+                "Choose Prospector or Traveler below, or right-click your player board and choose a state. Then click Continue.\n"
               }
             }
           }
@@ -1448,6 +1453,9 @@ function createGlobalXml(onReady)
 
   --- Continue Menu Buttons Table
   local continueMenuButtonsData = {
+    { onClick = "selectBasicLeader(Prospector)", color = "#295775", text = "Prospector" },
+    { onClick = "selectBasicLeader(Traveler)", color = "#295775", text = "Traveler" },
+    { onClick = "selectBasicLeader(Board)", color = "#295775", text = "Use Board Selection" },
     {
       onClick = "menuStart(4)",
       color   = "Green",
@@ -1466,7 +1474,7 @@ function createGlobalXml(onReady)
       id                  = "continueMenuButtons",
       active              = false,
       rectAlignment       = "LowerRight",
-      height              = 80,
+      height              = 190,
       width               = 290,
       cellBackgroundColor = "clear",
       rowBackgroundColor  = "rgba(1, 1, 1, 0.85)"
@@ -1477,7 +1485,7 @@ function createGlobalXml(onReady)
   for _, buttonData in ipairs(continueMenuButtonsData) do
     table.insert(continueMenuButtons.children, {
       tag = "Row",
-      attributes = { preferredheight = 40 },
+      attributes = { preferredheight = 38 },
       children = {
         {
           tag = "Cell",
@@ -1699,7 +1707,7 @@ function createGlobalXml(onReady)
     TEST_VARS.hideSplash = true
   end
 
-  local splashAsset = "arnak-setup-splash"
+  local splashAsset = "arnak-solo-splash"
   local splashXml = {
     tag = "Panel",
     attributes = {
@@ -1741,25 +1749,28 @@ function createGlobalXml(onReady)
         tag = "Panel",
         attributes = {
           ignoreLayout = true,
-          offsetXY     = "0 -250",
+          offsetXY     = "0 -285",
           width        = 700,
-          height       = 200,
+          height       = 138,
           color        = "#FFFFFF55"
         },
         children = {
           {
             tag = "Text",
             attributes = {
-              fontSize      = 20,
-              fontStyle     = "Bold",
-              font          =
-              "https://steamusercontent-a.akamaihd.net/ugc/11580651411710945045/C51521EBDE5474EBF3788016FF6D11C30E5D5634/",
-              text          =
-              [[This mod includes the 'Expedition Leaders', 'The Missing Expedition', 'Twisted Paths' and 'Surprise Shipment' expansions as well as promo cards.
+              width              = 652,
+              height             = 118,
+              rectAlignment      = "MiddleCenter",
+              alignment          = "MiddleLeft",
+              fontSize           = 17,
+              color              = "#202020",
+              horizontalOverflow = "Wrap",
+              verticalOverflow   = "Truncate",
+              text               = [[Includes Expedition Leaders, The Missing Expedition,
+Twisted Paths, Surprise Shipment, and promo cards.
 
-If you encounter any broken scripts or missing textures, please report them on the Steam Workshop page or contact 'Chr1Z' on Discord.]],
-              textAlignment = "LowerLeft",
-              textColor     = "Black"
+Original scripted mod by jkk.
+Complete edition by Chr1Z and Zenith.]]
             }
           }
         }
@@ -1787,7 +1798,7 @@ If you encounter any broken scripts or missing textures, please report them on t
   end
   table.insert(assets, {
     name = splashAsset,
-    url = "https://steamusercontent-a.akamaihd.net/ugc/10804150965801777798/4350B9F445190EA9D8AA126C853C66EE4BDA2217/"
+    url = "https://steamusercontent-a.akamaihd.net/ugc/13096551624794766537/6416EC140C05C9F0FCB4FEAFA9CF2F228F0D7109/"
   })
   UI.setCustomAssets(assets)
   Wait.frames(function()
@@ -2081,7 +2092,54 @@ local function findSoloActions(bag)
   return actions
 end
 
+local SEATING_REQUIRED = 'All players must select colors before setup.'
+
+local function seatPlayersForSetup()
+  if TEST_VARS.defineSeated then return true end
+
+  local players = Player.getPlayers()
+  if #players == 0 or #players > #COLOR_LIST then
+    broadcastToAll(SEATING_REQUIRED)
+    return false
+  end
+  if options.campaign and #players > 2 then
+    broadcastToAll('Campaign mode supports one or two players.')
+    return false
+  end
+
+  local occupied = {}
+  for _, color in ipairs(getSeatedPlayers()) do occupied[color] = true end
+
+  local openColors = {}
+  for _, color in ipairs(COLOR_LIST) do
+    local reservedForRival = color == 'Red' and (#players == 1 or options.campaign)
+    if not occupied[color] and not reservedForRival then
+      openColors[#openColors + 1] = color
+    end
+  end
+
+  for _, player in ipairs(players) do
+    if not PLAYER_VARS[player.color] then
+      local color = table.remove(openColors, 1)
+      if not color or Player[color].seated then
+        broadcastToAll(SEATING_REQUIRED)
+        return false
+      end
+      player.changeColor(color)
+      local deadline = Time.time + 2
+      while not Player[color].seated and Time.time < deadline do coroutine.yield(0) end
+      if not Player[color].seated then
+        broadcastToAll(SEATING_REQUIRED)
+        return false
+      end
+    end
+  end
+  return true
+end
+
 function detectSeatedPlayers()
+  if not seatPlayersForSetup() then return false end
+
   local allColors = { 'Red', 'Blue', 'Green', 'Yellow' }
   seatedPlayerColors = {}
   local absentColors = {}
@@ -2139,7 +2197,7 @@ function detectSeatedPlayers()
   end
 
   if #seatedPlayerColors == 0 then
-    broadcastToAll('All players must select colors before setup.')
+    broadcastToAll(SEATING_REQUIRED)
     return false
   end
 
@@ -2526,6 +2584,14 @@ function setupResearchTrack()
 end
 
 function setupArtifactsItemsFear()
+  local reservedItems = {}
+  for _, color in ipairs(seatedPlayerColors) do
+    local name = options.basicLeaders and options.basicLeaders[color]
+    local leader = BASIC_LEADERS[name]
+    if leader then
+      for _, cardId in ipairs(leader.items) do reservedItems[cardId] = true end
+    end
+  end
   for _, cardType in ipairs({ "Artifact", "Item" }) do
     local cardList = {}
     -- always add base game cards
@@ -2557,6 +2623,12 @@ function setupArtifactsItemsFear()
 
       result = AllCardsBag.call("getCardsByExpansionAndType", { expansion = "Promo 2", type = cardType })
       addCardsToList(cardList, result)
+    end
+
+    if cardType == "Item" then
+      for i = #cardList, 1, -1 do
+        if reservedItems[cardList[i]] then table.remove(cardList, i) end
+      end
     end
 
     local deck = AllCardsBag.call("spawnCardList", {
@@ -2618,7 +2690,7 @@ function setupPlayerAreas()
   if options.leaders == 'choose' then
     for _, playerColor in ipairs(seatedPlayerColors) do
       local stateId = PlayermatApi.getPlayermats(playerColor).getStateId()
-      if stateId ~= 9 then
+      if stateId ~= 9 and not (options.basicLeaders and options.basicLeaders[playerColor]) then
         -- remove leader from pool
         for i, id in ipairs(availableLeaders) do
           if id == stateId then
@@ -2663,7 +2735,10 @@ function setupPlayerAreas()
       end
 
       -- if random leader selection is enabled OR they choose to randomize during leader picking
-      if options.leaders == 'random' or (options.leaders == 'choose' and playerBoard.getStateId() == 9) then
+      if options.basicLeaders and options.basicLeaders[playerColor] then
+        options.playerBoards[playerColor] = 9
+        if playerBoard.getStateId() ~= 9 then playerBoard.setState(9) end
+      elseif options.leaders == 'random' or (options.leaders == 'choose' and playerBoard.getStateId() == 9) then
         local leaderId = 9
         if #availableLeaders ~= 0 then
           local rand = math.random(1, #availableLeaders)
@@ -3207,7 +3282,13 @@ function setupStartingResources()
         if overview then
           overview.destruct()
         end
-        cardList = STARTER_DECK_DATA[playerColor]
+        local cards = STARTER_DECK_DATA[playerColor]
+        local leader = options.basicLeaders and BASIC_LEADERS[options.basicLeaders[playerColor]]
+        if leader then
+          cardList = { cards[leader.exploration], cards[leader.funding], leader.items[1], leader.items[2] }
+        else
+          cardList = cards
+        end
       else
         local refIndex = playerBoardState * 2 - 2
         for i = 1, 2 do
@@ -3377,12 +3458,12 @@ function setupStartingResources()
       end
 
       -- add two fear cards to the deck
-      table.insert(cardList, "0000")
-      table.insert(cardList, "0000")
+      local startingDeck = { "0000", "0000" }
+      addCardsToList(startingDeck, cardList)
 
       -- spawn the deck
       decks[playerColor] = AllCardsBag.call("spawnCardList", {
-        cardList = cardList,
+        cardList = startingDeck,
         rotation = facedown,
         position = deckPos
       })
@@ -3432,11 +3513,45 @@ function setupStartingResources()
   end
 end
 
+function selectBasicLeader(player, choice)
+  if not doneLoading or setupInProgress or round > 0 or not player or not PLAYER_VARS[player.color] then return end
+  local color = player.color
+  local selections = options.basicLeaders
+  if not selections then return end
+  if choice == 'Board' then
+    selections[color] = nil
+    broadcastToColor('Using your player board selection.', color)
+    return
+  end
+  if not BASIC_LEADERS[choice] then return end
+  for otherColor, name in pairs(selections) do
+    if otherColor ~= color and Player[otherColor].seated and name == choice then
+      broadcastToColor(choice .. ' has already been selected.', color)
+      return
+    end
+  end
+  selections[color] = choice
+  broadcastToColor('Selected ' .. choice .. '.', color)
+end
+
+function prepareLeaderSelectionCoroutine()
+  local seated = seatPlayersForSetup()
+  setupInProgress = false
+  if seated then
+    UI.setAttribute('continueMenu', 'active', true)
+    UI.setAttribute('continueMenuButtons', 'active', true)
+  else
+    menuOptions()
+  end
+  return 1
+end
+
 function menuStart(_, value, _)
   if not doneLoading or setupInProgress or round > 0 then return end
   uiOff()
   closeSplashScreen()
   local menuChoice = tonumber(value)
+  if menuChoice == 1 or menuChoice == 2 then options.basicLeaders = {} end
   if menuChoice == 2 then options.campaign = false end
   if menuChoice == 1 then
     -- If the player chose campaign set a variety of options then show the manual leader choosing UI
@@ -3448,15 +3563,13 @@ function menuStart(_, value, _)
     options.expansions.twistedPaths      = true
     options.expansions.surpriseShipment  = true
     options.expansions.promos            = true
-    UI.setAttribute('continueMenu', 'active', true)
-    UI.setAttribute('continueMenuButtons', 'active', true)
-  elseif menuChoice == 2 and checkToggle('leaders2') then
-    -- Only show the manual choice menu if player chose that during setup options
-    UI.setAttribute('continueMenu', 'active', true)
-    UI.setAttribute('continueMenuButtons', 'active', true)
+  end
+
+  setupInProgress = true
+  if menuChoice == 1 or (menuChoice == 2 and checkToggle('leaders2')) then
+    startLuaCoroutine(Global, 'prepareLeaderSelectionCoroutine')
   else
-    setupInProgress = true
-    startLuaCoroutine(Global, "setupGame")
+    startLuaCoroutine(Global, 'setupGame')
   end
 end
 
@@ -4137,15 +4250,15 @@ function setupButtonRivalTurn(rivalTurn)
 
   local zone, button = findRivalButton(color)
   if not zone then return end
+  local scale = zone.getScale()
+  local x = zone.getPosition().x < 0 and 15.5 or -15.5
+  local z = scale[3] / 2 + 1.5
+  local position = { x / scale[1], -0.44, z / scale[3] }
   if button then
-    zone.editButton({ index = button.index, label = label })
+    zone.editButton({ index = button.index, label = label, position = position })
     return
   end
 
-  local scale = zone.getScale()
-  local x = zone.getPosition().x < 0 and 15.5 or -15.5
-  local z = isStandardSolo() and color == human and (scale[3] / 2 + 1.5) or 3.65
-  local position = { x / scale[1], -0.44, z / scale[3] }
   local buttonScale = { 2 / scale[1], 1 / scale[2], 2 / scale[3] }
   zone.createButton({
     function_owner = self,

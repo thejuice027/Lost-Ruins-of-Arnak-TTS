@@ -866,7 +866,7 @@ return {
         assistant  = true,
         magnifying = 1,
         journal    = 0,
-        paths      = { { pos = { 13.05, 1.63, -20.30 }, forward = { 1, 2 }, bonus = true }, { pos = { 23.37, 1.63, -20.19 }, forward = { 1 }, bonus = true } }
+        paths      = { { pos = { 13.05, 1.63, -20.30 }, forward = { 1, 2 }, bonus = true }, { pos = { 23.37, 1.63, -20.19 }, forward = { 2 }, bonus = true } }
       }
     },
     templeTileData = {
