@@ -6021,9 +6021,9 @@ function rivalTurnCoroutine()
     else
       local somethingDefeated = false
       if options.researchTrack == 4 and soloStatus.magnifying.row == 5 then
-        -- overcome lizard temple guardian first
+        -- The temple guardian takes priority even while face down.
         local searchResult = SearchLib.atPosition(RESEARCH_TRACK_DATA[4].guardianPos, "isGuardian")
-        if #searchResult > 0 and not searchResult[1].is_face_down then
+        if #searchResult > 0 then
           broadcastToAll('Rival overcomes the Lizard Temple guardian.')
           wait(0.5)
           searchResult[1].setRotation(faceup)
