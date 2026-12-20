@@ -164,6 +164,9 @@ STARTER_DECK_DATA           = {
   Journalist = { "2005", "2006", "2007", "2008" }
 }
 
+local leaderDraftOffers, leaderDraftPicks, leaderDraftMatInteraction = {}, {}, {}
+local leaderDraftOrder, leaderDraftIndex, leaderDraftTurnSettings = {}, nil, nil
+
 local BASIC_LEADERS = {
   Prospector = { exploration = 2, funding = 3, items = { "0130", "0136" } },
   Traveler   = { exploration = 1, funding = 4, items = { "0111", "0108" } },
@@ -1155,7 +1158,7 @@ function createGlobalXml(onReady)
     },
     {
       title   = "Research Track",
-      height  = 269,
+      height  = 271,
       toggles = {
         { id = "research1", text = "Bird Temple" },
         { id = "research2", text = "Snake Temple" },
@@ -1240,7 +1243,7 @@ function createGlobalXml(onReady)
   local rightOptions = {
     {
       title   = "Moon Staff",
-      height  = 115,
+      height  = 103,
       group   = true,
       toggles = {
         { id = "staff1", text = "Blue" },
@@ -1250,11 +1253,12 @@ function createGlobalXml(onReady)
     },
     {
       title   = "Leader Selection",
-      height  = 115,
+      height  = 140,
       group   = true,
       toggles = {
         { id = "leaders1", text = "Random", isOn = "True" },
         { id = "leaders2", text = "Manual" },
+        { id = "leaders4", text = "Draw 2, Pick 1" },
         { id = "leaders3", text = "None" }
       }
     },
@@ -1268,8 +1272,8 @@ function createGlobalXml(onReady)
       }
     },
     {
-      title   = "Expansion Selection",
-      height  = 160,
+      title   = "Card Expansions",
+      height  = 153,
       group   = false,
       toggles = {
         { id = "expeditionLeaders", text = "Expedition Leaders",     isOn = "True" },
@@ -1345,7 +1349,7 @@ function createGlobalXml(onReady)
   end
 
   -- Final empty row in optionsMenuRight
-  table.insert(optionsMenuRight.children, { tag = "Row", attributes = { preferredheight = 60 } })
+  table.insert(optionsMenuRight.children, { tag = "Row", attributes = { preferredheight = 54 } })
 
   table.insert(uiTable, optionsMenuRight)
 
@@ -1394,10 +1398,10 @@ function createGlobalXml(onReady)
       id                  = "continueMenu",
       active              = false,
       rectAlignment       = "LowerRight",
-      offsetXY            = "0 190",
-      height              = 192,
+      offsetXY            = "0 80",
+      height              = 243,
       width               = 290,
-      columnWidths        = "25 135 130",
+      columnWidths        = "12 139 139",
       cellPadding         = "10 10 0 0",
       cellBackgroundColor = "clear",
       rowBackgroundColor  = "rgba(1, 1, 1, 0.85)",
@@ -1415,7 +1419,7 @@ function createGlobalXml(onReady)
               attributes = {
                 alignment = "MiddleCenter",
                 text =
-                "Choose Prospector or Traveler below, or right-click your player board and choose a state. Then click Continue.\n"
+                "Click 'Continue' after all players have selected different expedition leaders.\n\nTo select a leader, right-click your player board and select a state:"
               }
             }
           }
@@ -1423,7 +1427,7 @@ function createGlobalXml(onReady)
       },
       {
         tag = "Row",
-        attributes = { preferredheight = 77 },
+        attributes = { preferredheight = 128 },
         children = {
           { tag = "Cell" },
           {
@@ -1432,7 +1436,7 @@ function createGlobalXml(onReady)
               tag = "Text",
               attributes = {
                 alignment = "UpperLeft",
-                text = "\t1 - Captain\n\t2 - Falconer\n\t3 - Baroness\n\t4 - Professor\n\t5 - Explorer\n\t"
+                text = "1 - Captain\n2 - Falconer\n3 - Baroness\n4 - Professor\n5 - Explorer\n6 - Mystic"
               }
             }
           },
@@ -1442,7 +1446,7 @@ function createGlobalXml(onReady)
               tag = "Text",
               attributes = {
                 alignment = "UpperLeft",
-                text = "\t6 - Mystic\n\t7 - Journalist\n\t8 - Mechanic\n\t9 - Random\n\t"
+                text = "7 - Journalist\n8 - Mechanic\n9 - Prospector\n10 - Traveler\n11 - Base"
               }
             }
           }
@@ -1453,9 +1457,6 @@ function createGlobalXml(onReady)
 
   --- Continue Menu Buttons Table
   local continueMenuButtonsData = {
-    { onClick = "selectBasicLeader(Prospector)", color = "#295775", text = "Prospector" },
-    { onClick = "selectBasicLeader(Traveler)", color = "#295775", text = "Traveler" },
-    { onClick = "selectBasicLeader(Board)", color = "#295775", text = "Use Board Selection" },
     {
       onClick = "menuStart(4)",
       color   = "Green",
@@ -1474,7 +1475,7 @@ function createGlobalXml(onReady)
       id                  = "continueMenuButtons",
       active              = false,
       rectAlignment       = "LowerRight",
-      height              = 190,
+      height              = 80,
       width               = 290,
       cellBackgroundColor = "clear",
       rowBackgroundColor  = "rgba(1, 1, 1, 0.85)"
@@ -1485,7 +1486,7 @@ function createGlobalXml(onReady)
   for _, buttonData in ipairs(continueMenuButtonsData) do
     table.insert(continueMenuButtons.children, {
       tag = "Row",
-      attributes = { preferredheight = 38 },
+      attributes = { preferredheight = 40 },
       children = {
         {
           tag = "Cell",
@@ -1506,6 +1507,47 @@ function createGlobalXml(onReady)
   end
 
   table.insert(uiTable, continueMenuButtons)
+
+  for _, color in ipairs(COLOR_LIST) do
+    local buttons = {
+      { tag = "Text", attributes = { id = "leaderDraftTitle" .. color, text = "Choose your leader", color = "#202020", fontStyle = "Bold" } },
+    }
+    for i = 1, 2 do
+      table.insert(buttons, { tag = "Button", attributes = {
+        id = "leaderDraft" .. color .. i,
+        onClick = "pickDraftLeader(" .. i .. ")",
+        color = "#295775", textColor = "white",
+      } })
+    end
+    table.insert(buttons, { tag = "Button", attributes = {
+      onClick = "advanceLeaderDraft", text = "Continue", color = "#247322", textColor = "white",
+    } })
+    table.insert(buttons, { tag = "Button", attributes = {
+      onClick = "menuOptions", text = "Back", color = "#8C2525", textColor = "white",
+    } })
+    table.insert(uiTable, { tag = "Panel", attributes = {
+      id = "leaderDraft" .. color, active = false, visibility = color,
+      rectAlignment = "LowerRight", width = 290, height = 215, color = "#F4F4F4",
+    }, children = {
+      { tag = "VerticalLayout", attributes = { padding = "8 8 8 8", spacing = 4 }, children = buttons },
+    } })
+  end
+
+  table.insert(uiTable, {
+    tag = "Panel", attributes = {
+      id = "openingHotseatCover", active = false, color = "#000000",
+      rectAlignment = "Stretch", width = "100%", height = "100%",
+    }, children = {
+      { tag = "Text", attributes = {
+        id = "openingHotseatTitle", text = "", width = 640, height = 62,
+        offsetXY = "0 44", fontSize = 34, fontStyle = "Bold", color = "#F7F8FA",
+      } },
+      { tag = "Button", attributes = {
+        id = "openingHotseatReady", text = "Ready", onClick = "confirmOpeningHotseat",
+        offsetXY = "0 -28", width = 156, height = 48, fontSize = 20, fontStyle = "Bold",
+      } },
+    },
+  })
 
   --- Solo Menu Table
   local soloMenuSliders = {
@@ -1812,6 +1854,21 @@ function closeSplashScreen()
 end
 
 function uiOff()
+  if leaderDraftTurnSettings then
+    local settings = leaderDraftTurnSettings
+    leaderDraftTurnSettings = nil
+    if settings.type == 2 then Turns.order = settings.order end
+    Turns.type = settings.type
+    Turns.reverse_order = settings.reverse_order
+    Turns.skip_empty_hands = settings.skip_empty_hands
+    Turns.enable = settings.enable
+  end
+  leaderDraftOrder, leaderDraftIndex = {}, nil
+  for color, wasInteractable in pairs(leaderDraftMatInteraction) do
+    local board = PlayermatApi.getPlayermats(color)
+    if board then board.interactable = wasInteractable end
+  end
+  leaderDraftMatInteraction = {}
   UI.setAttribute('optionsMenuTop', 'active', false)
   UI.setAttribute('optionsMenuLeft', 'active', false)
   UI.setAttribute('optionsMenuRight', 'active', false)
@@ -1819,6 +1876,7 @@ function uiOff()
   UI.setAttribute('continueMenu', 'active', false)
   UI.setAttribute('continueMenuButtons', 'active', false)
   UI.setAttribute('soloMenu', 'active', false)
+  for _, color in ipairs(COLOR_LIST) do UI.setAttribute('leaderDraft' .. color, 'active', false) end
 end
 
 function menuClose()
@@ -1827,7 +1885,9 @@ function menuClose()
 end
 
 function menuOptions()
+  if options.leaders == 'draft' then leaderDraftOffers, leaderDraftPicks = {}, {} end
   uiOff()
+  if round == 0 then Turns.enable = false end
   UI.setAttribute('optionsMenuTop', 'active', true)
   UI.setAttribute('optionsMenuLeft', 'active', true)
   UI.setAttribute('optionsMenuRight', 'active', true)
@@ -1973,6 +2033,8 @@ function getOptionsFromUI()
     options.leaders = 'random'
   elseif checkToggle('leaders2') then
     options.leaders = 'choose'
+  elseif checkToggle('leaders4') then
+    options.leaders = 'draft'
   else
     options.leaders = 'none'
   end
@@ -2162,7 +2224,7 @@ function detectSeatedPlayers()
       return false
     end
 
-    local blueBoard = chosenLeader and chosenLeader > 0 and chosenLeader < 9 and PlayermatApi.getPlayermats('Blue')
+    local blueBoard = chosenLeader and chosenLeader > 0 and chosenLeader <= 11 and PlayermatApi.getPlayermats('Blue')
     if blueBoard and blueBoard.getStateId() ~= chosenLeader then
       blueBoard.setState(chosenLeader)
       wait(0.1)
@@ -2173,6 +2235,7 @@ function detectSeatedPlayers()
   end
 
   options.playerBoards = {}
+  options.basicLeaders = {}
   local leaders = {}
   for _, color in ipairs(allColors) do
     if occupied[color] then
@@ -2184,12 +2247,15 @@ function detectSeatedPlayers()
       end
       local stateId = playerBoard.getStateId()
       options.playerBoards[color] = stateId
-      if options.leaders == 'choose' and stateId ~= 9 then
+      if options.leaders == 'choose' and stateId ~= 11 then
         if leaders[stateId] then
           broadcastToAll('Duplicate expedition leaders were chosen.')
           return false
         end
         leaders[stateId] = true
+        -- Reserve starting items before building the market. Both use the Base deck.
+        if stateId == 9 then options.basicLeaders[color] = "Prospector" end
+        if stateId == 10 then options.basicLeaders[color] = "Traveler" end
       end
     else
       table.insert(absentColors, color)
@@ -2668,8 +2734,7 @@ function addCardsToList(list, cards)
   end
 end
 
-function setupPlayerAreas()
-  -- determine available states
+local function regularLeaderPool()
   local availableLeaders = {}
 
   -- first 6 states come from the first expansion
@@ -2686,21 +2751,22 @@ function setupPlayerAreas()
     end
   end
 
-  -- track manual leader selection
-  if options.leaders == 'choose' then
-    for _, playerColor in ipairs(seatedPlayerColors) do
-      local stateId = PlayermatApi.getPlayermats(playerColor).getStateId()
-      if stateId ~= 9 and not (options.basicLeaders and options.basicLeaders[playerColor]) then
-        -- remove leader from pool
-        for i, id in ipairs(availableLeaders) do
-          if id == stateId then
-            table.remove(availableLeaders, i)
-            break
-          end
-        end
-      end
+  return availableLeaders
+end
+
+-- Deck setup uses 9 for the Base layout, independent of the board menu order.
+local function selectBaseBoard(board)
+  if board.getName() == "Base" then return end
+  for _, state in ipairs(board.getStates()) do
+    if state.name == "Base" then
+      board.setState(state.id)
+      return
     end
   end
+end
+
+function setupPlayerAreas()
+  local availableLeaders = regularLeaderPool()
 
   local bag = getObjectFromGUID(BAG_GUIDS.miscTokens)
   local clockData
@@ -2734,11 +2800,13 @@ function setupPlayerAreas()
         return 1
       end
 
-      -- if random leader selection is enabled OR they choose to randomize during leader picking
-      if options.basicLeaders and options.basicLeaders[playerColor] then
+      if options.leaders == 'draft' then
+        local leaderId = leaderDraftPicks[playerColor]
+        options.playerBoards[playerColor] = leaderId
+        if playerBoard.getStateId() ~= leaderId then playerBoard.setState(leaderId) end
+      elseif options.basicLeaders and options.basicLeaders[playerColor] then
         options.playerBoards[playerColor] = 9
-        if playerBoard.getStateId() ~= 9 then playerBoard.setState(9) end
-      elseif options.leaders == 'random' or (options.leaders == 'choose' and playerBoard.getStateId() == 9) then
+      elseif options.leaders == 'random' then
         local leaderId = 9
         if #availableLeaders ~= 0 then
           local rand = math.random(1, #availableLeaders)
@@ -2753,12 +2821,17 @@ function setupPlayerAreas()
           end
         end
         options.playerBoards[playerColor] = leaderId
-        if playerBoard.getStateId() ~= leaderId then playerBoard.setState(leaderId) end
+        if leaderId == 9 then
+          selectBaseBoard(playerBoard)
+        elseif playerBoard.getStateId() ~= leaderId then
+          playerBoard.setState(leaderId)
+        end
       elseif options.leaders == "none" then
         options.playerBoards[playerColor] = 9
-        if playerBoard.getStateId() ~= 9 then playerBoard.setState(9) end
+        selectBaseBoard(playerBoard)
       else
-        options.playerBoards[playerColor] = playerBoard.getStateId()
+        local state = playerBoard.getStateId()
+        options.playerBoards[playerColor] = state == 11 and 9 or state
       end
 
       -- maybe spawn clocks
@@ -2858,6 +2931,46 @@ function setupDecks()
   end
 end
 
+local hotseatCoverSteamId, hotseatCoverForSetup, openingHotseatReady
+local acknowledgedOpeningSeat
+local hotseatSeatColors = { Blue = "#2184F5", Red = "#DE4444", Green = "#46AB40", Yellow = "#F4D541" }
+
+function confirmOpeningHotseat(player)
+  if not player or not hotseatCoverSteamId or player.steam_id ~= hotseatCoverSteamId then return end
+  hotseatCoverSteamId = nil
+  if hotseatCoverForSetup then
+    openingHotseatReady = true
+  else
+    UI.setAttribute('openingHotseatCover', 'active', false)
+  end
+end
+
+local function showHotseatCover(incomingColor, forSetup)
+  local steamId = Player[incomingColor].steam_id
+  if not steamId or steamId == '' or steamId == '0' then return false end
+  local seats = {}
+  for _, color in ipairs(getSeatedPlayers()) do
+    if Player[color].steam_id == steamId then seats[#seats + 1] = color end
+  end
+  if #seats < 2 then return false end
+
+  hotseatCoverSteamId, hotseatCoverForSetup = steamId, forSetup
+  UI.setAttribute('openingHotseatCover', 'visibility', table.concat(seats, '|'))
+  UI.setAttribute('openingHotseatTitle', 'text', getPlayerName(incomingColor, true) .. "'s turn")
+  UI.setAttribute('openingHotseatReady', 'color', hotseatSeatColors[incomingColor] or '#E0E4EB')
+  UI.setAttribute('openingHotseatReady', 'textColor', '#111827')
+  UI.setAttribute('openingHotseatCover', 'active', true)
+  return true
+end
+
+local function waitForOpeningHotseat()
+  openingHotseatReady = false
+  if not showHotseatCover(firstPlayerColor, true) then return false end
+  while not openingHotseatReady do coroutine.yield(0) end
+  acknowledgedOpeningSeat = firstPlayerColor
+  return true
+end
+
 function setupMiscThings()
   -- remove or shuffle bonus encounter cards
   for i = 1, 5 do
@@ -2940,11 +3053,13 @@ function setupMiscThings()
     soloSetupPending = true
     UI.setAttribute('soloMenu', 'active', true)
   else
+    local hotseatCovered = waitForOpeningHotseat()
     for _, playerColor in ipairs(seatedPlayerColors) do dealStartingHand(playerColor) end
     broadcastToAll('Starting Round 1')
     Turns.turn_color = firstPlayerColor
     Turns.enable = true
     setupInProgress = false
+    if hotseatCovered then UI.setAttribute('openingHotseatCover', 'active', false) end
   end
 end
 
@@ -3193,6 +3308,7 @@ function setupCampaignMisc()
     firstPlayerColor = seatedPlayerColors[startPlayerIndex]
   until firstPlayerColor ~= 'Red'
 
+  local hotseatCovered = waitForOpeningHotseat()
   for _, playerColor in ipairs(seatedPlayerColors) do
     if playerColor ~= 'Red' then
       if options.playerBoards[playerColor] == 3 then
@@ -3244,6 +3360,7 @@ function setupCampaignMisc()
   Turns.enable     = true
   setupInProgress  = false
   round            = 1
+  if hotseatCovered then UI.setAttribute('openingHotseatCover', 'active', false) end
 end
 
 function setupStartingResources()
@@ -3513,31 +3630,213 @@ function setupStartingResources()
   end
 end
 
-function selectBasicLeader(player, choice)
-  if not doneLoading or setupInProgress or round > 0 or not player or not PLAYER_VARS[player.color] then return end
-  local color = player.color
-  local selections = options.basicLeaders
-  if not selections then return end
-  if choice == 'Board' then
-    selections[color] = nil
-    broadcastToColor('Using your player board selection.', color)
-    return
-  end
-  if not BASIC_LEADERS[choice] then return end
-  for otherColor, name in pairs(selections) do
-    if otherColor ~= color and Player[otherColor].seated and name == choice then
-      broadcastToColor(choice .. ' has already been selected.', color)
-      return
+local function addBasicLeaderStates(board)
+  local current = board.getStateId()
+  local data = board.getData()
+  -- The active state is the missing index in the saved state table.
+  local states = data.States
+  if states[10] or current > 9 then
+    local last = current == 11 and data or states[11]
+    if last.Nickname == "Base" then return board end
+    -- Upgrade boards saved with Base, Prospector, Traveler in slots 9-11.
+    states[9], states[10], states[11] = states[10], states[11], states[9]
+  else
+    local base = current == 9 and data or states[9]
+    states[11] = states[9]
+    for id, name in ipairs({"Prospector", "Traveler"}) do
+      local state = {}
+      for k, v in pairs(base) do
+        if k ~= "States" and k ~= "GUID" then state[k] = v end
+      end
+      state.Nickname = name
+      state.GUID = (id == 1 and "a" or "b") .. base.GUID:sub(2)
+      states[id + 8] = state
     end
   end
-  selections[color] = choice
-  broadcastToColor('Selected ' .. choice .. '.', color)
+  if current == 9 then current = 11
+  elseif current > 9 then current = current - 1 end
+  local replacement = spawnObjectData({data = data})
+  if not replacement or replacement.getStateId() ~= current or #replacement.getStates() ~= 10 then
+    if replacement then replacement.destruct() end
+    return nil
+  end
+  board.destruct()
+  return replacement
+end
+
+local function draftIsReady(colors)
+  local count = 0
+  for _ in pairs(leaderDraftOffers) do count = count + 1 end
+  if count ~= #colors then return false end
+  for _, color in ipairs(colors) do
+    local offer = leaderDraftOffers[color]
+    local pick = leaderDraftPicks[color]
+    if not offer or (pick ~= offer[1] and pick ~= offer[2]) then return false end
+  end
+  return count > 0
+end
+
+local function showCurrentDraftSeat()
+  local order, index = leaderDraftOrder, leaderDraftIndex
+  local color = order[index]
+  if #order > 1 and Turns.turn_color ~= color then
+    Turns.turn_color = color
+    Wait.frames(function()
+      if leaderDraftOrder == order and leaderDraftIndex == index and Turns.turn_color ~= color then
+        Turns.turn_color = color
+      end
+    end, 2)
+  end
+  local visibility = { color }
+  local steamId = Player[color].steam_id
+  if steamId and steamId ~= '' and steamId ~= '0' then
+    for _, seat in ipairs(leaderDraftOrder) do
+      if seat ~= color and Player[seat].steam_id == steamId then
+        visibility[#visibility + 1] = seat
+      end
+    end
+  end
+  UI.setAttribute('leaderDraftTitle' .. color, 'text', getPlayerName(color, true) .. ': choose your leader')
+  UI.setAttribute('leaderDraft' .. color, 'visibility', table.concat(visibility, '|'))
+  UI.setAttribute('leaderDraft' .. color, 'active', true)
+end
+
+local function currentDraftSeat(player)
+  local color = leaderDraftOrder[leaderDraftIndex]
+  if not player or not color then return end
+  if player.color == color then return color end
+  local steamId = Player[color].steam_id
+  if steamId and steamId ~= '' and steamId ~= '0' and player.steam_id == steamId then
+    return color
+  end
+end
+
+function prepareLeaderDraftCoroutine()
+  if not seatPlayersForSetup() then
+    setupInProgress = false
+    menuOptions()
+    return 1
+  end
+  local colors = getSeatedPlayers()
+  if #colors == 1 and colors[1] == 'Red' then
+    Player.Red.changeColor('Blue')
+    local deadline = Time.time + 2
+    while Time.time < deadline and (not Player.Blue.seated or Player.Red.seated) do coroutine.yield(0) end
+    colors = getSeatedPlayers()
+    if #colors ~= 1 or colors[1] ~= 'Blue' then
+      broadcastToAll('Unable to move the Solo player to Blue. Choose Blue and try setup again.')
+      setupInProgress = false
+      menuOptions()
+      return 1
+    end
+  end
+  local pool = regularLeaderPool()
+  if #colors == 0 or #pool < 2 * #colors then
+    broadcastToAll('Draw 2, Pick 1 needs ' .. (2 * #colors) .. ' regular leaders. Enable more leader expansions or choose another selection mode.')
+    setupInProgress = false
+    menuOptions()
+    return 1
+  end
+  for _, color in ipairs(colors) do
+    local offer = {}
+    for i = 1, 2 do
+      offer[i] = table.remove(pool, math.random(#pool))
+      local id = 'leaderDraft' .. color .. i
+      UI.setAttribute(id, 'text', PLAYERMAT_STATE_TO_LEADER[offer[i]])
+      UI.setAttribute(id, 'color', '#295775')
+    end
+    leaderDraftOffers[color] = offer
+    local board = PlayermatApi.getPlayermats(color)
+    if board then
+      leaderDraftMatInteraction[color] = board.interactable
+      board.interactable = false
+    end
+  end
+  local draftSeats = {}
+  local queued = {}
+  for _, color in ipairs(Turns.getTurnOrder()) do
+    if leaderDraftOffers[color] and not queued[color] then
+      draftSeats[#draftSeats + 1] = color
+      queued[color] = true
+    end
+  end
+  for _, color in ipairs(colors) do
+    if not queued[color] then draftSeats[#draftSeats + 1] = color end
+  end
+  local first = 1
+  for i, color in ipairs(draftSeats) do
+    if color == Turns.turn_color then first = i end
+  end
+  for offset = 0, #draftSeats - 1 do
+    leaderDraftOrder[#leaderDraftOrder + 1] = draftSeats[(first + offset - 1) % #draftSeats + 1]
+  end
+  leaderDraftIndex = 1
+  if #leaderDraftOrder > 1 then
+    leaderDraftTurnSettings = {
+      type = Turns.type,
+      order = Turns.order,
+      reverse_order = Turns.reverse_order,
+      skip_empty_hands = Turns.skip_empty_hands,
+      enable = Turns.enable,
+    }
+    Turns.type = 2
+    Turns.order = leaderDraftOrder
+    Turns.reverse_order = false
+    Turns.skip_empty_hands = false
+    Turns.enable = true
+  end
+  showCurrentDraftSeat()
+  setupInProgress = false
+  return 1
+end
+
+function pickDraftLeader(player, value)
+  if not doneLoading or setupInProgress or round > 0 or options.leaders ~= 'draft' or not player then return end
+  local color = currentDraftSeat(player)
+  if not color then return end
+  local offer = leaderDraftOffers[color]
+  local index = tonumber(value)
+  if not offer or (index ~= 1 and index ~= 2) then return end
+  local board = PlayermatApi.getPlayermats(color)
+  if not board then return end
+  local leader = offer[index]
+  leaderDraftPicks[color] = leader
+  UI.setAttribute('leaderDraft' .. color .. '1', 'color', index == 1 and '#247322' or '#295775')
+  UI.setAttribute('leaderDraft' .. color .. '2', 'color', index == 2 and '#247322' or '#295775')
+  if board.getStateId() ~= leader then
+    board = board.setState(leader)
+    board.interactable = false
+  end
+end
+
+function advanceLeaderDraft(player)
+  if not doneLoading or setupInProgress or round > 0 or options.leaders ~= 'draft' then return end
+  local color = currentDraftSeat(player)
+  if not color then return end
+  if not leaderDraftPicks[color] then
+    broadcastToColor('Choose one of your two leaders before continuing.', color)
+    return
+  end
+  if leaderDraftIndex == #leaderDraftOrder then
+    menuStart(player, '4')
+    return
+  end
+  UI.setAttribute('leaderDraft' .. color, 'active', false)
+  leaderDraftIndex = leaderDraftIndex + 1
+  showCurrentDraftSeat()
 end
 
 function prepareLeaderSelectionCoroutine()
   local seated = seatPlayersForSetup()
   setupInProgress = false
   if seated then
+    for _, board in ipairs(getObjectsWithTag("Playermat")) do
+      if not addBasicLeaderStates(board) then
+        broadcastToAll("Could not prepare the leader choices. Please retry setup.")
+        menuOptions()
+        return 1
+      end
+    end
     UI.setAttribute('continueMenu', 'active', true)
     UI.setAttribute('continueMenuButtons', 'active', true)
   else
@@ -3548,10 +3847,17 @@ end
 
 function menuStart(_, value, _)
   if not doneLoading or setupInProgress or round > 0 then return end
+  local menuChoice = tonumber(value)
+  if menuChoice == 4 and options.leaders == 'draft' and not draftIsReady(getSeatedPlayers()) then
+    broadcastToAll('Each player must choose one of their two leaders before continuing.')
+    return
+  end
   uiOff()
   closeSplashScreen()
-  local menuChoice = tonumber(value)
-  if menuChoice == 1 or menuChoice == 2 then options.basicLeaders = {} end
+  if menuChoice == 1 or menuChoice == 2 then
+    options.basicLeaders = {}
+    leaderDraftOffers, leaderDraftPicks = {}, {}
+  end
   if menuChoice == 2 then options.campaign = false end
   if menuChoice == 1 then
     -- If the player chose campaign set a variety of options then show the manual leader choosing UI
@@ -3566,7 +3872,11 @@ function menuStart(_, value, _)
   end
 
   setupInProgress = true
-  if menuChoice == 1 or (menuChoice == 2 and checkToggle('leaders2')) then
+  if menuChoice == 2 and checkToggle('leaders4') then
+    getOptionsFromUI()
+    startLuaCoroutine(Global, 'prepareLeaderDraftCoroutine')
+  elseif menuChoice == 1 or (menuChoice == 2 and checkToggle('leaders2')) then
+    options.leaders = 'choose'
     startLuaCoroutine(Global, 'prepareLeaderSelectionCoroutine')
   else
     startLuaCoroutine(Global, 'setupGame')
@@ -5131,10 +5441,44 @@ end
 
 -- MARK: EVENTS
 
+function onPlayerAction(player, _, targets)
+  if not doneLoading or not player or not targets or #targets == 0 then return true end
+
+  local actingColor = player.color
+  local turnColor = Turns.turn_color
+  local steamId = player.steam_id
+  -- Hotseat can report the shared client's original seat for actions.
+  if Turns.enable and PLAYER_VARS[turnColor] and steamId and steamId ~= '' and steamId ~= '0'
+      and Player[turnColor].steam_id == steamId then
+    actingColor = turnColor
+  end
+
+  local targetGuids = {}
+  for _, target in ipairs(targets) do targetGuids[target.getGUID()] = true end
+  for _, color in ipairs(COLOR_LIST) do
+    if color ~= actingColor then
+      local owner = Player[color]
+      for index = 1, owner.getHandCount() do
+        for _, object in ipairs(owner.getHandObjects(index)) do
+          if targetGuids[object.getGUID()] then return false end
+        end
+      end
+    end
+  end
+  return true
+end
+
 function onPlayerTurn(player, previousPlayer)
   -- tts bug: when rewinding time or saving a script, onPlayerTurn triggers with non-nil player that has '' color
   if not doneLoading or setupInProgress or round < 1 or player == nil or player.color == '' then return end
   turn = player.color
+  -- The opening seat already confirmed before the starting hands were dealt.
+  if turn ~= acknowledgedOpeningSeat then
+    acknowledgedOpeningSeat = nil
+    if previousPlayer and previousPlayer.color ~= '' and previousPlayer.color ~= turn then
+      showHotseatCover(turn, false)
+    end
+  end
   Wait.time(function()
     local currentPlayerTent = nil
     local atLeastOneFaceupTent = false

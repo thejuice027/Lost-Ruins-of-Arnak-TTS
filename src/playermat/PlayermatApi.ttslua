@@ -64,7 +64,7 @@ do
         key = "Mystic"
       elseif leader == "Journalist" or leader == "Mechanic" then
         key = "MissingExpedition"
-      elseif leader ~= "Base" then
+      elseif leader ~= "Base" and leader ~= "Prospector" and leader ~= "Traveler" then
         key = "ExpeditionLeaders"
       end
       localPos = Zones.getLocalZoneData(matColor, zoneName .. key)
