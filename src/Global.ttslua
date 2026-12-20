@@ -167,6 +167,12 @@ STARTER_DECK_DATA           = {
 local leaderDraftOffers, leaderDraftPicks, leaderDraftMatInteraction = {}, {}, {}
 local leaderDraftOrder, leaderDraftIndex, leaderDraftTurnSettings = {}, nil, nil
 
+local manualSeats, refreshManualChoices
+local manualLeaderNames = {
+  "Captain", "Falconer", "Baroness", "Professor", "Explorer", "Mystic",
+  "Journalist", "Mechanic", "Prospector", "Traveler", "Base"
+}
+
 local BASIC_LEADERS = {
   Prospector = { exploration = 2, funding = 3, items = { "0130", "0136" } },
   Traveler   = { exploration = 1, funding = 4, items = { "0111", "0108" } },
@@ -680,6 +686,7 @@ function onObjectSpawn(obj)
 end
 
 function onObjectStateChange(obj)
+  if manualSeats and obj.hasTag("Playermat") then Wait.frames(refreshManualChoices, 1) end
   registerMechanicUi(obj)
 end
 
@@ -1391,122 +1398,57 @@ function createGlobalXml(onReady)
     }
   })
 
-  --- Continue Menu Table
-  table.insert(uiTable, {
-    tag = "TableLayout",
-    attributes = {
-      id                  = "continueMenu",
-      active              = false,
-      rectAlignment       = "LowerRight",
-      offsetXY            = "0 80",
-      height              = 243,
-      width               = 290,
-      columnWidths        = "12 139 139",
-      cellPadding         = "10 10 0 0",
-      cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)",
-    },
-    children = {
-      {
-        tag = "Row",
-        attributes = { preferredheight = 115 },
-        children = {
-          {
-            tag = "Cell",
-            attributes = { columnSpan = 3 },
-            children = {
-              tag = "Text",
-              attributes = {
-                alignment = "MiddleCenter",
-                text =
-                "Click 'Continue' after all players have selected different expedition leaders.\n\nTo select a leader, right-click your player board and select a state:"
-              }
-            }
-          }
-        }
-      },
-      {
-        tag = "Row",
-        attributes = { preferredheight = 128 },
-        children = {
-          { tag = "Cell" },
-          {
-            tag = "Cell",
-            children = {
-              tag = "Text",
-              attributes = {
-                alignment = "UpperLeft",
-                text = "1 - Captain\n2 - Falconer\n3 - Baroness\n4 - Professor\n5 - Explorer\n6 - Mystic"
-              }
-            }
-          },
-          {
-            tag = "Cell",
-            children = {
-              tag = "Text",
-              attributes = {
-                alignment = "UpperLeft",
-                text = "7 - Journalist\n8 - Mechanic\n9 - Prospector\n10 - Traveler\n11 - Base"
-              }
-            }
-          }
-        }
-      }
-    }
-  })
-
-  --- Continue Menu Buttons Table
-  local continueMenuButtonsData = {
-    {
-      onClick = "menuStart(4)",
-      color   = "Green",
-      text    = "Continue"
-    },
-    {
-      onClick = "menuOptions",
-      color   = "rgb(0.67, 0.08, 0.07)",
-      text    = "Back"
-    }
+  local picker = {
+    { tag = "Button", attributes = {
+      rectAlignment = "LowerLeft", offsetXY = "10 10", width = 94, height = 34,
+      onClick = "menuOptions", text = "Back", color = "#536575", textColor = "white", fontSize = 15
+    } },
   }
-
-  local continueMenuButtons = {
-    tag = "TableLayout",
-    attributes = {
-      id                  = "continueMenuButtons",
-      active              = false,
-      rectAlignment       = "LowerRight",
-      height              = 80,
-      width               = 290,
-      cellBackgroundColor = "clear",
-      rowBackgroundColor  = "rgba(1, 1, 1, 0.85)"
-    },
-    children = {}
-  }
-
-  for _, buttonData in ipairs(continueMenuButtonsData) do
-    table.insert(continueMenuButtons.children, {
-      tag = "Row",
-      attributes = { preferredheight = 40 },
-      children = {
-        {
-          tag = "Cell",
-          attributes = { columnSpan = 3 },
-          children = {
-            tag = "Button",
-            attributes = {
-              onClick   = buttonData.onClick,
-              color     = buttonData.color,
-              textColor = "white",
-              fontSize  = 16,
-              text      = buttonData.text
-            }
-          }
-        }
-      }
-    })
+  for _, color in ipairs(COLOR_LIST) do
+    table.insert(picker, { tag = "Button", attributes = {
+      id = "manualContinue" .. color, visibility = color,
+      rectAlignment = "LowerRight", offsetXY = "-10 10", width = 180, height = 34,
+      onClick = "menuStart(4)", text = "Continue", fontSize = 15
+    } })
+    table.insert(picker, { tag = "Panel", attributes = {
+      id = "manualHeader" .. color, visibility = color,
+      rectAlignment = "UpperCenter", width = 310, height = 36
+    }, children = {
+      { tag = "Text", attributes = {
+        id = "manualTitle" .. color, text = "Choose your leader", fontSize = 16, alignment = "MiddleCenter"
+      } }
+    } })
+    local choices = {}
+    for i, name in ipairs(manualLeaderNames) do
+      choices[i] = { tag = "Option", value = name, attributes = { selected = i == 11 } }
+    end
+    table.insert(picker, { tag = "Panel", attributes = {
+      id = "manualRow" .. color, active = false, rectAlignment = "LowerCenter", width = 290, height = 34
+    }, children = {
+      { tag = "Text", attributes = {
+        id = "manualName" .. color, rectAlignment = "MiddleLeft", width = 110, height = 34,
+        alignment = "MiddleLeft", resizeTextForBestFit = true, resizeTextMinSize = 9, resizeTextMaxSize = 15,
+        text = color, fontSize = 15, fontStyle = "Bold", color = "#243646"
+      } },
+      -- Flat fill under the native control keeps the default inset shading off the field.
+      { tag = "Panel", attributes = {
+        rectAlignment = "MiddleRight", width = 174, height = 34,
+        color = "#FFFFFF", raycastTarget = false
+      } },
+      { tag = "Dropdown", attributes = {
+        color = "#FFFFFF00", colors = "#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00",
+        id = "manualChoice" .. color, onValueChanged = "pickManualLeader(selectedIndex)",
+        rectAlignment = "MiddleRight", width = 174, height = 34, fontSize = 15,
+        dropdownHeight = 340, itemHeight = 28, scrollSensitivity = 28,
+        textColor = "#203648", itemTextColor = "#203648", arrowColor = "#295775",
+        dropdownBackgroundColor = "#FFFFFF", checkColor = "#00649F"
+      }, children = choices }
+    } })
   end
-
-  table.insert(uiTable, continueMenuButtons)
+  table.insert(uiTable, { tag = "Panel", attributes = {
+    id = "continueMenu", active = false, rectAlignment = "LowerRight",
+    width = 310, height = 132, color = "#F4F4F4"
+  }, children = picker })
 
   for _, color in ipairs(COLOR_LIST) do
     local buttons = {
@@ -1874,7 +1816,7 @@ function uiOff()
   UI.setAttribute('optionsMenuRight', 'active', false)
   UI.setAttribute('optionsMenuButtons', 'active', false)
   UI.setAttribute('continueMenu', 'active', false)
-  UI.setAttribute('continueMenuButtons', 'active', false)
+  manualSeats = nil
   UI.setAttribute('soloMenu', 'active', false)
   for _, color in ipairs(COLOR_LIST) do UI.setAttribute('leaderDraft' .. color, 'active', false) end
 end
@@ -3826,6 +3768,82 @@ function advanceLeaderDraft(player)
   showCurrentDraftSeat()
 end
 
+local function ownsManualSeat(player, color)
+  if not player or not manualSeats or not manualSeats[color] then return false end
+  local id = player.steam_id
+  return player.color == color or (id and id ~= "" and id ~= "0" and id == Player[color].steam_id)
+end
+
+refreshManualChoices = function()
+  if not manualSeats then return end
+  local boards = PlayermatApi.getPlayermats()
+  for color in pairs(manualSeats) do
+    if boards[color] then
+      UI.setAttribute("manualChoice" .. color, "value", boards[color].getStateId() - 1)
+    end
+  end
+end
+
+local function tintManualPicker(color)
+  local palette = { Blue = "#00649F", Green = "#247322", Red = "#B52D33", Yellow = "#F4D541" }
+  local ink = color == "Yellow" and "#182331" or "#FFFFFF"
+  for seat in pairs(manualSeats) do
+    if ownsManualSeat(Player[seat], color) then
+      UI.setAttribute("manualHeader" .. seat, "color", palette[color])
+      UI.setAttribute("manualTitle" .. seat, "color", ink)
+      UI.setAttribute("manualContinue" .. seat, "color", palette[color])
+      UI.setAttribute("manualContinue" .. seat, "textColor", ink)
+    end
+  end
+end
+
+function pickManualLeader(player, value, id)
+  if not manualSeats then return end
+  local color = id:match("^manualChoice(%a+)$")
+  if not ownsManualSeat(player, color) then
+    refreshManualChoices()
+    return
+  end
+  local choice = (tonumber(value) or -1) + 1
+  if not manualLeaderNames[choice] then return end
+  local boards = PlayermatApi.getPlayermats()
+  local board = boards[color]
+  if not board then return end
+  local used = {}
+  for other in pairs(manualSeats) do
+    if other ~= color and boards[other] then used[boards[other].getStateId()] = true end
+  end
+  if choice ~= 11 and used[choice] then
+    broadcastToColor("That leader is already taken.", color)
+    refreshManualChoices()
+    return
+  end
+  if board.getStateId() ~= choice then board.setState(choice) end
+  tintManualPicker(color)
+  UI.setAttribute(id, "value", choice - 1)
+end
+
+local function showManualChoices()
+  manualSeats = {}
+  local count = 0
+  for _, color in ipairs(COLOR_LIST) do
+    if Player[color].seated then
+      manualSeats[color] = true
+      local name = Player[color].steam_name
+      UI.setAttribute("manualName" .. color, "text", name and name ~= "" and name or color)
+      UI.setAttribute("manualRow" .. color, "offsetXY", "0 " .. (52 + count * 40))
+      count = count + 1
+    end
+    UI.setAttribute("manualRow" .. color, "active", Player[color].seated)
+  end
+  for color in pairs(manualSeats) do tintManualPicker(color) end
+  if manualSeats[Turns.turn_color] then tintManualPicker(Turns.turn_color) end
+  local height = 92 + count * 40
+  UI.setAttribute("continueMenu", "height", height)
+  refreshManualChoices()
+  UI.setAttribute("continueMenu", "active", true)
+end
+
 function prepareLeaderSelectionCoroutine()
   local seated = seatPlayersForSetup()
   setupInProgress = false
@@ -3837,8 +3855,7 @@ function prepareLeaderSelectionCoroutine()
         return 1
       end
     end
-    UI.setAttribute('continueMenu', 'active', true)
-    UI.setAttribute('continueMenuButtons', 'active', true)
+    showManualChoices()
   else
     menuOptions()
   end
@@ -6269,7 +6286,7 @@ function rivalActivateAltar()
     end
     broadcastToAll('Rival uses an artifact (regardless of dark tablet placement success).')
   else
-    broadcastToAll('Rival cannot find an altar.')
+    broadcastToAll('Rival skips activation because no altar holds an artifact.')
   end
 end
 
