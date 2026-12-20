@@ -207,7 +207,6 @@ options                     = {
   expansions    = {
     expeditionLeaders = true,
     missingExpedition = true,
-    twistedPaths      = true,
     surpriseShipment  = true,
     promos            = true
   }
@@ -1271,7 +1270,6 @@ function createGlobalXml(onReady)
       toggles = {
         { id = "expeditionLeaders", text = "Expedition Leaders",     isOn = "True" },
         { id = "missingExpedition", text = "The Missing Expedition", isOn = "True" },
-        { id = "twistedPaths",      text = "Twisted Paths",          isOn = "True" },
         { id = "surpriseShipment",  text = "Surprise Shipment",      isOn = "True" },
         { id = "promos",            text = "Promos",                 isOn = "True" }
       }
@@ -1935,12 +1933,15 @@ function checkDoneSpawning()
   return true
 end
 
-function getOptionsFromUI()
-  local expansions = { 'expeditionLeaders', 'missingExpedition', 'twistedPaths', 'surpriseShipment', 'promos' }
+local function readCardExpansions()
+  local expansions = { 'expeditionLeaders', 'missingExpedition', 'surpriseShipment', 'promos' }
   for _, expansion in ipairs(expansions) do
     checkToggle(expansion, options.expansions)
   end
+end
 
+function getOptionsFromUI()
+  readCardExpansions()
   options.board = nil
   for i = 1, 4 do
     if checkToggle('board' .. i) then
@@ -1976,25 +1977,11 @@ function getOptionsFromUI()
 end
 
 function optionOverride()
-  if options.researchTrack == 4 and options.expansions.expeditionLeaders == false and options.expansions.missingExpedition == false then
-    broadcastToAll('The Lizard Temple has been selected. Expedition Leaders expansion will be used.')
-    options.expansions.expeditionLeaders = true
-  end
-
-  if options.expansions.missingExpedition == true and options.expansions.expeditionLeaders == false and #seatedPlayers > 2 then
-    broadcastToAll('Not enough real leaders available, enabling Expedition Leaders.')
-    options.expansions.expeditionLeaders = true
-  end
-
-  -- Twisted Paths handling
+  -- The Spider and Owl boards have fixed tracks. Neither changes the market.
   if options.board == 3 then
-    broadcastToAll('The Spider Temple has been selected. Twisted Paths expansion will be used.')
     options.researchTrack = 7
-    options.expansions.twistedPaths = true
   elseif options.board == 4 then
-    broadcastToAll('The Owl Temple has been selected. Twisted Paths expansion will be used.')
     options.researchTrack = 8
-    options.expansions.twistedPaths = true
   end
 end
 
@@ -2393,17 +2380,6 @@ function setupResearchTrack()
   -- place boni
   local bonusBag = getObjectFromGUID(BAG_GUIDS.researchBonus)
 
-  -- maybe remove Twisted Paths bonus tiles
-  if not options.expansions.twistedPaths then
-    local bagData = bonusBag.getData()
-    for i = #bagData.ContainedObjects, 1, -1 do
-      local objData = bagData.ContainedObjects[i]
-      if objData.Memo == "tp" then
-        bonusBag.takeObject({ index = i - 1 }).destruct()
-      end
-    end
-  end
-
   bonusBag.shuffle()
 
   for i, list in ipairs(trackInfo.bonusPositions) do
@@ -2663,23 +2639,7 @@ function addCardsToList(list, cards)
 end
 
 local function regularLeaderPool()
-  local availableLeaders = {}
-
-  -- first 6 states come from the first expansion
-  if options.expansions.expeditionLeaders then
-    for i = 1, 6 do
-      table.insert(availableLeaders, i)
-    end
-  end
-
-  -- next two states come from the second expansion
-  if options.expansions.missingExpedition then
-    for i = 7, 8 do
-      table.insert(availableLeaders, i)
-    end
-  end
-
-  return availableLeaders
+  return { 1, 2, 3, 4, 5, 6, 7, 8 }
 end
 
 -- Deck setup uses 9 for the Base layout, independent of the board menu order.
@@ -2808,14 +2768,14 @@ function setupDecks()
     getObjectFromGUID("reserve").setPosition({ 50, 1.48, 45 })
   end
 
-  -- combine/delete expansion decks
+  -- Non-market components are independent of the item and artifact checkboxes.
   local searchResult = SearchLib.atPosition(getCardBoardLocation("Fear"), "isDeck")
   if #searchResult > 0 then
     decks.fear = searchResult[1]
   end
 
   -- Go through the expansion dictionary which holds multiple dictionaries containing the guids for various expansion decks/items
-  for expansion, subTable in pairs(EXPANSION_DECKS) do
+  for _, subTable in pairs(EXPANSION_DECKS) do
     for option, guid in pairs(subTable) do
       local expansionDeck = getObjectFromGUID(guid)
       local deck = nil
@@ -2842,12 +2802,7 @@ function setupDecks()
       deck.unlock()
       decks[option] = deck
 
-      -- If this expansion is checked, we add the content from it to the respective deck (idols, guardians, artifacts, items, assistants, sites)
-      if options.expansions[expansion] then
-        deck.putObject(expansionDeck)
-      else
-        expansionDeck.destruct()
-      end
+      deck.putObject(expansionDeck)
     end
   end
 
@@ -2900,18 +2855,11 @@ local function waitForOpeningHotseat()
 end
 
 function setupMiscThings()
-  -- remove or shuffle bonus encounter cards
+  -- Bonus encounter cards belong to the site pool.
   for i = 1, 5 do
     local zone = getObjectFromGUID(DECK_ZONE_GUIDS["bonus" .. i])
     for _, obj in ipairs(zone.getObjects()) do
-      if obj.type == "Deck" then
-        if options.expansions.missingExpedition then
-          obj.shuffle()
-        else
-          obj.destruct()
-        end
-      end
-      break
+      if obj.type == "Deck" then obj.shuffle() end
     end
   end
 
@@ -3658,9 +3606,10 @@ function prepareLeaderDraftCoroutine()
       return 1
     end
   end
+  -- Draft regular board states independently of the market card expansions.
   local pool = regularLeaderPool()
   if #colors == 0 or #pool < 2 * #colors then
-    broadcastToAll('Draw 2, Pick 1 needs ' .. (2 * #colors) .. ' regular leaders. Enable more leader expansions or choose another selection mode.')
+    broadcastToAll('Draw 2, Pick 1 requires one to four players.')
     setupInProgress = false
     menuOptions()
     return 1
@@ -3867,11 +3816,7 @@ function menuStart(_, value, _)
     options.campaign                     = true
     options.leaders                      = 'choose'
     options.solo                         = true
-    options.expansions.expeditionLeaders = true
-    options.expansions.missingExpedition = true
-    options.expansions.twistedPaths      = true
-    options.expansions.surpriseShipment  = true
-    options.expansions.promos            = true
+    readCardExpansions()
   end
 
   setupInProgress = true
