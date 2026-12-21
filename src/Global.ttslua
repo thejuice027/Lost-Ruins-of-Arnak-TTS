@@ -498,6 +498,7 @@ round             = 0
 doneLoading       = false
 setupInProgress   = false
 movingRow         = false
+local Hotseat = {}
 local rivalBusy   = false
 local currentDecisionArrow
 local soloSetupPending = false
@@ -624,7 +625,7 @@ function onLoad(saveState)
       end
     end
     if turn ~= nil and Turns.enable and Turns.turn_color ~= turn then Turns.turn_color = turn end
-    Wait.time(function() doneLoading = true end, 0.5)
+    Wait.time(function() doneLoading = true Hotseat.refresh(true) end, 0.5)
   end)
 
   -- This one formatter will handle all manual resource gaining / spending
@@ -666,12 +667,14 @@ function onLoad(saveState)
 end
 
 function onObjectSpawn(obj)
+  Hotseat.checkSpawn(obj)
   if obj.hasTag("NotInteractable") then
     obj.interactable = false
   end
 end
 
 function onObjectStateChange(obj)
+  Hotseat.checkSpawn(obj)
   if manualSeats and obj.hasTag("Playermat") then Wait.frames(refreshManualChoices, 1) end
 end
 
@@ -792,6 +795,7 @@ function addMarketButton(board, i)
 end
 
 function attemptMove(playerColor, spotPos, sitePos, reward, isCamp)
+  playerColor = Hotseat.actor(playerColor)
   if not doneLoading or setupInProgress or not isSeated(playerColor) then return end
 
   -- check for available pawn
@@ -843,6 +847,7 @@ function attemptMove(playerColor, spotPos, sitePos, reward, isCamp)
   end
 
   -- move pawn
+  Hotseat.log("placed an archaeologist", playerColor)
   pawn.setPositionSmooth(spotPos:setAt("y", pawnY))
 
   -- if there's a reward defined (camp spots / dark tablets), gain it
@@ -863,6 +868,7 @@ function getSitePawns(sitePos, lvl)
 end
 
 function placeSite(playerColor, sitePos, lvl)
+  playerColor = Hotseat.actor(playerColor)
   if not isSeated(playerColor) then return end
 
   -- ensure the player's pawn is placed
@@ -905,6 +911,7 @@ function placeCardFromZone(zoneGuid, position, rotation)
     if obj.type == "Deck" then
       return obj.takeObject({ position = position, rotation = rotation })
     elseif obj.type == "Card" then
+      Hotseat.lastDraw(obj)
       obj.setRotation(rotation)
       obj.setPositionSmooth(position)
       return obj
@@ -1421,7 +1428,8 @@ function createGlobalXml(onReady)
       } },
       { tag = "Dropdown", attributes = {
         color = "#FFFFFF00", colors = "#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00",
-        id = "manualChoice" .. color, onValueChanged = "pickManualLeader(selectedIndex)",
+        id = "manualChoice" .. color, onMouseDown = "focusManualLeader",
+        onValueChanged = "pickManualLeader(selectedIndex)",
         rectAlignment = "MiddleRight", width = 174, height = 34, fontSize = 15,
         dropdownHeight = 340, itemHeight = 28, scrollSensitivity = 28,
         textColor = "#203648", itemTextColor = "#203648", arrowColor = "#295775",
@@ -1464,8 +1472,15 @@ function createGlobalXml(onReady)
       id = "openingHotseatCover", active = false, color = "#000000",
       rectAlignment = "Stretch", width = "100%", height = "100%",
     }, children = {
+      { tag = "Image", attributes = {
+        id = "openingHotseatArt", image = "arnakHandoff1", color = "#FFFFFFFF",
+        width = "100%", height = "100%", rectAlignment = "Stretch", raycastTarget = false,
+      } },
+      { tag = "Panel", attributes = {
+        width = 510, height = 178, color = "#091723DC", raycastTarget = false,
+      } },
       { tag = "Text", attributes = {
-        id = "openingHotseatTitle", text = "", width = 640, height = 62,
+        id = "openingHotseatTitle", text = "", width = 480, height = 62, resizeTextForBestFit = true, resizeTextMaxSize = 34,
         offsetXY = "0 44", fontSize = 34, fontStyle = "Bold", color = "#F7F8FA",
       } },
       { tag = "Button", attributes = {
@@ -1758,16 +1773,23 @@ Complete edition by Chr1Z and Zenith.]]
   end
 
   local assets = UI.getCustomAssets()
+  local needed = {
+    [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/13096551624794766537/6416EC140C05C9F0FCB4FEAFA9CF2F228F0D7109/",
+    arnakHandoff1 = "https://steamusercontent-a.akamaihd.net/ugc/9600850421565120404/E5830CFFF7B95BFCADC4AA01667FD0AF9304403F/",
+    arnakHandoff2 = "https://steamusercontent-a.akamaihd.net/ugc/11784461133615971590/AE86FE136A0D2906B85EC01460AC2F7E1A5AAE40/"
+  }
+  local changed = false
   for _, asset in ipairs(assets) do
-    if asset.name == splashAsset then
-      showUi()
-      return
+    if needed[asset.name] then
+      if needed[asset.name] ~= asset.url then
+        asset.url = needed[asset.name]
+        changed = true
+      end
+      needed[asset.name] = nil
     end
   end
-  table.insert(assets, {
-    name = splashAsset,
-    url = "https://steamusercontent-a.akamaihd.net/ugc/13096551624794766537/6416EC140C05C9F0FCB4FEAFA9CF2F228F0D7109/"
-  })
+  if not changed and not next(needed) then showUi() return end
+  for name, url in pairs(needed) do table.insert(assets, { name = name, url = url }) end
   UI.setCustomAssets(assets)
   Wait.frames(function()
     Wait.condition(showUi, function() return not UI.loading end, 10, showUi)
@@ -2838,8 +2860,9 @@ local function showHotseatCover(incomingColor, forSetup)
   if #seats < 2 then return false end
 
   hotseatCoverSteamId, hotseatCoverForSetup = steamId, forSetup
+  UI.setAttribute('openingHotseatArt', 'image', 'arnakHandoff' .. math.random(2))
   UI.setAttribute('openingHotseatCover', 'visibility', table.concat(seats, '|'))
-  UI.setAttribute('openingHotseatTitle', 'text', getPlayerName(incomingColor, true) .. "'s turn")
+  UI.setAttribute('openingHotseatTitle', 'text', getPlayerName(incomingColor, true) .. "'s Turn")
   UI.setAttribute('openingHotseatReady', 'color', hotseatSeatColors[incomingColor] or '#E0E4EB')
   UI.setAttribute('openingHotseatReady', 'textColor', '#111827')
   UI.setAttribute('openingHotseatCover', 'active', true)
@@ -2935,6 +2958,7 @@ function setupMiscThings()
     Turns.turn_color = firstPlayerColor
     Turns.enable = true
     setupInProgress = false
+    Hotseat.refresh(true)
     if hotseatCovered then UI.setAttribute('openingHotseatCover', 'active', false) end
   end
 end
@@ -2968,6 +2992,7 @@ function dealStartingHand(playerColor)
 end
 
 function onClick_getFearCard(_, playerColor)
+  playerColor = Hotseat.actor(playerColor)
   getFearCard(playerColor)
 end
 
@@ -2996,8 +3021,10 @@ function setupButtonsMisc()
     getObjectFromGUID(guid).createButton(params)
 
     _G['takeResource' .. resource] = function(obj, clickColor, alt)
+      clickColor = Hotseat.actor(clickColor)
       if not doneLoading or not isSeated(clickColor) then return end
       gainResource(resource, clickColor)
+      Hotseat.log('took a ' .. (RESOURCE_LABELS[resource] or resource) .. ' from the supply', clickColor)
     end
   end
 
@@ -3053,7 +3080,11 @@ function setupButtonsMisc()
 end
 
 function onClick_resourceBag(clickColor, remove, playerColor, resource, useSuitcase)
-  if not doneLoading or clickColor ~= playerColor then return end
+  if not doneLoading then return end
+  if Hotseat.actor(clickColor) ~= playerColor then
+    Hotseat.log("was blocked from using " .. playerColor .. "'s resource counter", clickColor)
+    return
+  end
 
   if remove then
     loseResource(resource, playerColor, useSuitcase)
@@ -3072,7 +3103,53 @@ function onClick_resourceBag(clickColor, remove, playerColor, resource, useSuitc
   })
 end
 
--- This function will do a variety of things to setup the campaign including moving campiagn related objects to the table, determining first player, etc
+local function takeTempleAction(bag, entry, actionDeck)
+  local source = bag
+  if entry.deck then
+    source = bag.takeObject({
+      guid = entry.deck,
+      position = Vector(solo.setupPositions[2]) + Vector(4, 0, 0),
+      rotation = facedown,
+      smooth = false
+    })
+    repeat coroutine.yield(0) until not source.spawning
+  end
+
+  local card = source.takeObject({ guid = entry.guid, smooth = false })
+  local remainder = source.remainder
+  repeat coroutine.yield(0) until not card.spawning and (not remainder or not remainder.spawning)
+  actionDeck.putObject(card)
+  if source ~= bag then bag.putObject(remainder or source) end
+end
+
+local function prepareRivalDeck(bag, actions, actionCounts, templeCard)
+  soloStatus.actionArrows = actions.arrows
+  local actionDeck = bag.takeObject({ guid = actions.archaeologistDeck, position = solo.setupPositions[1], rotation = facedown })
+  local otherActionCards = bag.takeObject({ guid = actions.coloredDeck, position = solo.setupPositions[2], rotation = facedown })
+  repeat coroutine.yield(0) until not actionDeck.spawning and not otherActionCards.spawning
+
+  local actionTypes = { table.unpack(SOLO_ACTION_TYPES) }
+  for i = 3, 1, -1 do
+    for _ = 1, actionCounts[i] do
+      local actionType = table.remove(actionTypes, math.random(#actionTypes))
+      local guid = actions.colored[actionType][SOLO_ACTION_COLORS[i]]
+      local card = otherActionCards.takeObject({ guid = guid, smooth = false })
+      repeat coroutine.yield(0) until not card.spawning
+      actionDeck.putObject(card)
+    end
+  end
+
+  if templeCard then takeTempleAction(bag, templeCard, actionDeck) end
+
+  wait(1.4)
+  actionDeck.setRotationSmooth(facedown, false, true)
+  actionDeck.setPositionSmooth(solo.deckPositions[1], false, true)
+  wait(0.5)
+
+  actionDeck.shuffle()
+  return otherActionCards
+end
+
 function setupCampaignMisc()
   local campaignBag = getObjectFromGUID(BAG_GUIDS.campaignItems)
 
@@ -3086,8 +3163,6 @@ function setupCampaignMisc()
       end
     end
   end
-
-  setupButtonsMisc()
 
   -- place the chapter 6 encounter deck on the board
   campaignBag.takeObject({
@@ -3178,68 +3253,39 @@ function setupCampaignMisc()
     end
   end
 
-  -- Determine a first player thats not the red bot
-  repeat
-    startPlayerIndex = math.random(1, #seatedPlayerColors)
-    firstPlayerColor = seatedPlayerColors[startPlayerIndex]
-  until firstPlayerColor ~= 'Red'
-
-  local hotseatCovered = waitForOpeningHotseat()
-  for _, playerColor in ipairs(seatedPlayerColors) do
-    if playerColor ~= 'Red' then
-      if options.playerBoards[playerColor] == 3 then
-        -- Special handling for the Baroness
-        decks[playerColor].takeObject({ guid = SPECIAL_DELIVERY_GUID }).deal(1, playerColor)
-        decks[playerColor].deal(4, playerColor)
-      else
-        decks[playerColor].deal(5, playerColor)
-      end
-      if options.playerBoards[playerColor] == 6 then decks.fear.deal(1, playerColor) end
+  -- Campaign chapters use the red stack by default. Keep alternatives for chapter swaps.
+  local bag = getObjectFromGUID(BAG_GUIDS.solo)
+  local actions = findSoloActions(bag)
+  local extras = prepareRivalDeck(bag, actions, { 0, 5, 0 })
+  extras.setPosition({ -55.79, 1.50, -0.04 })
+  extras.setRotation(faceup)
+  for _, card in ipairs(extras.getObjects()) do
+    if card.gm_notes == 'purple' then
+      extras.takeObject({ guid = card.guid, position = { -47.79, 1.50, -0.04 }, rotation = faceup })
     end
   end
 
-  local soloBag = getObjectFromGUID(BAG_GUIDS.solo)
-  local actions = findSoloActions(soloBag)
-  -- Place the bot player base action deck
-  soloBag.takeObject({
-    position = { -59.79, 1.50, -0.04 },
-    rotation = { 0, 180, 0 },
-    guid     = actions.archaeologistDeck,
-  })
-
-  -- Place the bot player advanced (green,red,purple) action deck
-  soloBag.takeObject({
-    position          = { -55.79, 1.50, -0.04 },
-    rotation          = { 0, 180, 0 },
-    guid              = actions.coloredDeck,
-    callback_function = function(x)
-      -- Iterate through the advanced deck and seperate out the different colors to be their own decks
-      for _, card in ipairs(x.getObjects()) do
-        if card.gm_notes == 'red' then
-          x.takeObject({
-            position = { -51.79, 1.50, -0.04 },
-            guid     = card.guid
-          })
-        elseif card.gm_notes == 'purple' then
-          x.takeObject({
-            position = { -47.79, 1.50, -0.04 },
-            guid     = card.guid
-          })
-        end
-      end
-    end
-  })
-
-  -- Set turn to randomized player and begin game!
-  broadcastToAll('Campaign Starts!')
-  Turns.turn_color = firstPlayerColor
-  Turns.enable     = true
-  setupInProgress  = false
-  round            = 1
+  local hotseatCovered = waitForOpeningHotseat()
+  for _, color in ipairs(seatedPlayerColors) do
+    if color ~= 'Red' then dealStartingHand(color) end
+  end
+  local marker = getObjectFromGUID(TOKEN_GUIDS.firstPlayer)
+  if marker then marker.setPositionSmooth(PLAYER_VARS[firstPlayerColor].firstPlayerPosition) end
+  round = 1
+  turn = firstPlayerColor
+  setupMoonstaff()
+  createBoardButtons()
+  refillRowCoroutine()
+  setupInProgress = false
+  setupButtons()
+  Hotseat.refresh(true)
+  broadcastToAll("Campaign starts! Complete your chapter setup before taking your first turn.")
+  broadcastToAll(getPlayerName(turn, true) .. "'s turn.", turn)
   if hotseatCovered then UI.setAttribute('openingHotseatCover', 'active', false) end
 end
 
 function setupStartingResources()
+  options.leaderPieceOwners = {}
   -- distribute starting player decks and TOKEN_GUIDS
   local tokenBag = getObjectFromGUID(BAG_GUIDS.miscTokens)
   local refBag   = getObjectFromGUID(BAG_GUIDS.leaderRef)
@@ -3362,6 +3408,7 @@ function setupStartingResources()
             guid              = TOKEN_GUIDS.journalistNewspapers,
             position          = Vector(-55.98, 1.55, 53.02),
             callback_function = function(x)
+              for _, piece in ipairs(x.getObjects()) do options.leaderPieceOwners[piece.guid] = playerColor end
               x.shuffle()
               x.takeObject({
                 position          = boardLocation + Vector(8.82, 0.06, -0.58),
@@ -3381,6 +3428,7 @@ function setupStartingResources()
             guid              = TOKEN_GUIDS.journalistArticles,
             position          = PLAYER_VARS[playerColor].articleToothPosition,
             callback_function = function(x)
+              for _, piece in ipairs(x.getObjects()) do options.leaderPieceOwners[piece.guid] = playerColor end
               local count = (#seatedPlayers <= 2) and 3 or 2
 
               for i = 1, count do
@@ -3406,6 +3454,7 @@ function setupStartingResources()
             guid              = TOKEN_GUIDS.MechanicGoldTokens,
             rotation          = facedown,
             callback_function = function(x)
+              for _, piece in ipairs(x.getObjects()) do options.leaderPieceOwners[piece.guid] = playerColor end
               -- shuffle golden teeth deck, split it into 4 stacks of two each and move 3 of those 4 stacks to above the player board
               x.shuffle()
 
@@ -3474,7 +3523,14 @@ function setupStartingResources()
 
   -- starting resources
   firstPlayerColor = 'Red'
-  if not (options.solo and #seatedPlayerColors == 2) then
+  if options.campaign then
+    -- Red is appended last. Pick the human order once, before assigning resources.
+    if #seatedPlayerColors == 3 and math.random(2) == 2 then
+      seatedPlayerColors[1], seatedPlayerColors[2] = seatedPlayerColors[2], seatedPlayerColors[1]
+    end
+    startPlayerIndex = 1
+    firstPlayerColor = seatedPlayerColors[1]
+  elseif not isStandardSolo() then
     startPlayerIndex = math.random(1, #seatedPlayerColors)
     firstPlayerColor = seatedPlayerColors[startPlayerIndex]
   end
@@ -3492,7 +3548,7 @@ function setupStartingResources()
           if passedFirstPlayer then break end
           passedFirstPlayer = true
         end
-        if passedFirstPlayer then
+        if passedFirstPlayer and not (options.campaign and playerColor == 'Red') then
           turnOrder = turnOrder + 1
           for resource, count in pairs(resourcesPerTurnOrder[turnOrder]) do
             for j = 1, count do
@@ -3732,6 +3788,11 @@ local function tintManualPicker(color)
   end
 end
 
+function focusManualLeader(player, _, id)
+  local color = id:match("^manualChoice(%a+)$")
+  if color and ownsManualSeat(player, color) then tintManualPicker(color) end
+end
+
 function pickManualLeader(player, value, id)
   if not manualSeats then return end
   local color = id:match("^manualChoice(%a+)$")
@@ -3739,6 +3800,7 @@ function pickManualLeader(player, value, id)
     refreshManualChoices()
     return
   end
+  tintManualPicker(color)
   local choice = (tonumber(value) or -1) + 1
   if not manualLeaderNames[choice] then return end
   local boards = PlayermatApi.getPlayermats()
@@ -3754,7 +3816,6 @@ function pickManualLeader(player, value, id)
     return
   end
   if board.getStateId() ~= choice then board.setState(choice) end
-  tintManualPicker(color)
   UI.setAttribute(id, "value", choice - 1)
 end
 
@@ -3814,6 +3875,10 @@ function menuStart(_, value, _)
   if menuChoice == 1 then
     -- If the player chose campaign set a variety of options then show the manual leader choosing UI
     options.campaign                     = true
+    options.objectives                   = 0
+    options.board                        = getObjectByTag("MainBoard").getStateId()
+    local track = getObjectByTag("ResearchTrack")
+    options.researchTrack                = track and track.getStateId() or 1
     options.leaders                      = 'choose'
     options.solo                         = true
     readCardExpansions()
@@ -3839,25 +3904,6 @@ function menuStartSolo()
   )
 end
 
-local function takeTempleAction(bag, entry, actionDeck)
-  local source = bag
-  if entry.deck then
-    source = bag.takeObject({
-      guid = entry.deck,
-      position = Vector(solo.setupPositions[2]) + Vector(4, 0, 0),
-      rotation = facedown,
-      smooth = false
-    })
-    repeat coroutine.yield(0) until not source.spawning
-  end
-
-  local card = source.takeObject({ guid = entry.guid, smooth = false })
-  local remainder = source.remainder
-  repeat coroutine.yield(0) until not card.spawning and (not remainder or not remainder.spawning)
-  actionDeck.putObject(card)
-  if source ~= bag then bag.putObject(remainder or source) end
-end
-
 function startSolo(red, purple, objectives)
   if not soloSetupPending then return end
   if red + purple > 5 then
@@ -3878,7 +3924,6 @@ function startSolo(red, purple, objectives)
   end
 
   soloSetupPending = false
-  soloStatus.actionArrows = actions.arrows
   local actionCounts = { 5 - red - purple, red, purple }
 
   local difficulty = red + purple * 2
@@ -3896,29 +3941,7 @@ function startSolo(red, purple, objectives)
         rotation = facedown
       })
     end
-    local actionDeck = bag.takeObject({ guid = actions.archaeologistDeck, position = solo.setupPositions[1], rotation = facedown })
-    local otherActionCards = bag.takeObject({ guid = actions.coloredDeck, position = solo.setupPositions[2], rotation = facedown })
-    repeat coroutine.yield(0) until not actionDeck.spawning and not otherActionCards.spawning
-
-    local actionTypes = { table.unpack(SOLO_ACTION_TYPES) }
-    for i = 3, 1, -1 do
-      for _ = 1, actionCounts[i] do
-        local actionType = table.remove(actionTypes, math.random(#actionTypes))
-        local guid = actions.colored[actionType][SOLO_ACTION_COLORS[i]]
-        local card = otherActionCards.takeObject({ guid = guid, smooth = false })
-        repeat coroutine.yield(0) until not card.spawning
-        actionDeck.putObject(card)
-      end
-    end
-
-    if templeCard then takeTempleAction(bag, templeCard, actionDeck) end
-
-    wait(1.4)
-    actionDeck.setRotationSmooth(facedown, false, true)
-    actionDeck.setPositionSmooth(solo.deckPositions[1], false, true)
-    wait(0.5)
-
-    actionDeck.shuffle()
+    prepareRivalDeck(bag, actions, actionCounts, templeCard)
     if options.objectives > 0 then getObjectFromGUID(solo.objectives).shuffle() end
     for _, playerColor in ipairs(seatedPlayerColors) do
       if playerColor ~= 'Red' then dealStartingHand(playerColor) end
@@ -4015,13 +4038,19 @@ function setupButtons()
   setupButtonsMisc()
 
   if options.solo then
-    if isStandardSolo() then Turns.enable = false end
+    Turns.enable = false
+    if options.campaign and (not turn or turn == 'Red' or not isSeated(turn)) then
+      turn = seatedPlayerColors[1]
+    end
     if setupInProgress or not allPlayersPassed() or getRivalDrawStack() then
       setupButtonRivalTurn(isStandardSolo() and setupInProgress)
     end
   end
   -- Physical tent flips can happen without a turn change, including after the last rival action.
-  Wait.time(refreshRoundControls, 0.4, -1)
+  Wait.time(function()
+    Hotseat.refresh()
+    refreshRoundControls()
+  end, 0.4, -1)
 end
 
 function getRightMostEmptyDarkTabletSpot()
@@ -4133,6 +4162,7 @@ function getMetaData(card)
 end
 
 function buyFromMarket(playerColor, marketPos, isRightClick)
+  playerColor = Hotseat.actor(playerColor)
   if not doneLoading or setupInProgress or movingRow or not isSeated(playerColor) then return end
 
   movingRow = true
@@ -4519,18 +4549,14 @@ local function findRivalButton(color)
 end
 
 function setupButtonRivalTurn(rivalTurn)
-  local human = seatedPlayerColors[1]
-  local color, label = 'Red', buttonLabelsRival.rival
-  if rivalTurn then
-    label = buttonLabelsRival.busy
-  elseif isStandardSolo() then
-    color, label = human, buttonLabelsRival.ready
-  end
-
-  if isStandardSolo() then
-    local otherColor = color == 'Red' and human or 'Red'
-    local otherZone, otherButton = findRivalButton(otherColor)
-    if otherButton then otherZone.removeButton(otherButton.index) end
+  local human = options.campaign and turn or seatedPlayerColors[1]
+  local color = rivalTurn and 'Red' or human
+  local label = rivalTurn and buttonLabelsRival.busy or buttonLabelsRival.ready
+  for _, other in ipairs(seatedPlayerColors) do
+    if other ~= color then
+      local zone, button = findRivalButton(other)
+      if button then zone.removeButton(button.index) end
+    end
   end
 
   local zone, button = findRivalButton(color)
@@ -4898,7 +4924,7 @@ function nextRoundCoroutine()
 
   -- starting player
   firstPlayerColor = nil
-  if not (options.solo and #seatedPlayerColors == 2) then
+  if not isStandardSolo() then
     startPlayerIndex = startPlayerIndex + 1
     if startPlayerIndex > #seatedPlayerColors then startPlayerIndex = 1 end
     firstPlayerColor = seatedPlayerColors[startPlayerIndex]
@@ -4970,15 +4996,20 @@ function nextRoundCoroutine()
   end
 
   broadcastToAll('Starting Round ' .. round)
-  if not (options.solo and #seatedPlayerColors == 2) then Turns.turn_color = firstPlayerColor end
+  if not options.solo then Turns.turn_color = firstPlayerColor end
 
   setupInProgress = false
+  Hotseat.refresh(true)
 
   if options.solo then
     soloStatus.firstTurn = true
     soloStatus.fulfilledObjectives = {}
     soloStatus.pawnsOut = 0
-    if #seatedPlayerColors == 2 then rivalTurnCoroutine() else setupButtonRivalTurn() end
+    if options.campaign and firstPlayerColor ~= 'Red' then
+      beginCampaignTurn(firstPlayerColor)
+    else
+      rivalTurnCoroutine()
+    end
   end
 
   return 1
@@ -5438,38 +5469,267 @@ end
 
 -- MARK: EVENTS
 
-function onPlayerAction(player, _, targets)
-  if not doneLoading or not player or not targets or #targets == 0 then return true end
-
-  local actingColor = player.color
-  local turnColor = Turns.turn_color
-  local steamId = player.steam_id
-  -- Hotseat can report the shared client's original seat for actions.
-  if Turns.enable and PLAYER_VARS[turnColor] and steamId and steamId ~= '' and steamId ~= '0'
-      and Player[turnColor].steam_id == steamId then
-    actingColor = turnColor
+-- In hotseat a single Steam account can report several different seat colors.
+-- Use the actual turn for shared clients, and leave ordinary online games alone.
+local function hotseatColor()
+  if not doneLoading or round < 1 or setupInProgress or soloSetupPending then return end
+  local active = options.campaign and turn or Turns.turn_color
+  if not PLAYER_VARS[active] then return end
+  local id = Player[active].steam_id
+  if not id or id == '' or id == '0' then return end
+  for _, color in ipairs(getSeatedPlayers()) do
+    if color ~= active and Player[color].steam_id == id then return active end
   end
+end
 
+function Hotseat.actor(color)
+  local active = hotseatColor()
+  if active and color and Player[color] and Player[color].steam_id == Player[active].steam_id then
+    return active
+  end
+  return color
+end
+
+local function audit(message, color)
+  local active = hotseatColor()
+  if not active or rivalBusy then return end
+  color = Hotseat.actor(color) or active
+  if not PLAYER_VARS[color] then return end
+  printToAll(getPlayerName(color) .. ' (' .. color .. ') ' .. message .. '.')
+end
+
+local leaderPieces = {
+  [2] = { TOKEN_GUIDS.falcon },
+  [3] = { SPECIAL_DELIVERY_GUID },
+  [4] = { TOKEN_GUIDS.suitcase, SUITCASE_RESOURCE_BAG_GUIDS.t, SUITCASE_RESOURCE_BAG_GUIDS.s },
+  [5] = TOKEN_GUIDS.food,
+  [7] = { TOKEN_GUIDS.journalistArticles, TOKEN_GUIDS.journalistNewspapers },
+  [8] = { TOKEN_GUIDS.MechanicWheel, TOKEN_GUIDS.MechanicMonkey,
+          TOKEN_GUIDS.MechanicGoldTokens, TOKEN_GUIDS.MechanicGoldTokenAttacher }
+}
+
+local privateIds, areas, disabled = {}, {}, {}
+local function indexPrivateAreas()
+  privateIds, areas = {}, {}
+  for _, color in ipairs(seatedPlayerColors) do
+    if not (options.solo and color == 'Red') then
+      local vars = PLAYER_VARS[color]
+      local zone = getObjectFromGUID(vars.allZoneGuid)
+      if zone then
+        local p, size = zone.getPosition(), zone.getScale()
+        areas[color] = { x = p.x, z = p.z, dx = size.x / 2, dz = size.z / 2 }
+      end
+      for _, id in pairs(vars.resourceBags) do privateIds[id] = color end
+      for _, id in ipairs(vars.pawns) do privateIds[id] = color end
+      for _, id in ipairs(leaderPieces[options.playerBoards[color]] or {}) do privateIds[id] = color end
+    end
+  end
+end
+
+local function privateOwner(obj)
+  local id = obj.getGUID()
+  local owner = privateIds[id] or (options.leaderPieceOwners and options.leaderPieceOwners[id])
+  if owner then return owner end
+  if obj.hasTag('article') then
+    for color in pairs(areas) do if options.playerBoards[color] == 7 then return color end end
+  end
+  if obj.hasTag('research') and areas[obj.getDescription()] then return obj.getDescription() end
+  local p = obj.getPosition()
+  for color, area in pairs(areas) do
+    -- Use the full footprint, including stacks above the shallow scoring zone.
+    -- The outermost Mechanic stack sits just beyond the scoring zone.
+    local outer = options.playerBoards[color] == 8 and 4 or 0
+    local outward = (p.x - area.x) * (area.x < 0 and -1 or 1)
+    if outward >= -area.dx and outward <= area.dx + outer and math.abs(p.z - area.z) <= area.dz then
+      return color
+    end
+  end
+end
+
+local function describe(obj)
+  if obj.hasTag('site1') then return 'Level 1 site' end
+  if obj.hasTag('site2') then return 'Level 2 site' end
+  if obj.hasTag('guardian') then return 'guardian' end
+  -- Market cards in the catalog can be untagged. Use only their type.
+  if obj.type == 'Card' then
+    local notes = obj.getGMNotes() or ''
+    local kind = notes:match('"type"%s*:%s*"(%a+)"')
+    if kind == 'Artifact' or kind == 'Item' then return kind:lower() end
+  end
+  if obj.hasTag('artifact') then return 'artifact' end
+  if obj.hasTag('item') then return 'item' end
+  if obj.hasTag('assistant') then return 'assistant' end
+  if obj.hasTag('idol') then return 'idol' end
+  if obj.hasTag('tent') then return 'tent' end
+  if obj.hasTag('pawn') then return 'archaeologist' end
+  if obj.hasTag('research') then return 'research token' end
+  if obj.hasTag('article') then return 'article' end
+  if obj.hasTag('resource') then return RESOURCE_LABELS[obj.getGMNotes()] or 'resource' end
+  if obj.hasTag('falcon') then return 'falcon' end
+  if obj.hasTag('Wheel') then return 'wheel' end
+  if obj.hasTag('Playermat') then return 'player board' end
+  return string.lower(obj.type or 'piece')
+end
+
+local function subject(obj)
+  local owner = privateOwner(obj)
+  local kind = describe(obj)
+  if obj.type == 'Deck' and kind ~= 'deck' then kind = kind .. ' deck' end
+  if obj.type == 'Bag' and kind ~= 'bag' then kind = kind .. ' bag' end
+  return (owner and owner .. "'s " or 'the ') .. kind
+end
+
+-- Non-interactable objects also prevent direct deck pulls and context-menu access.
+-- Preserve the original interaction state and disable scripted Mechanic hit areas separately.
+local function guardObject(obj, active)
+  if obj.type == 'Scripting' or obj.type == 'Hand' or obj.held_by_color then return end
+  local owner = privateOwner(obj)
+  if not owner or owner == active or disabled[obj] then return end
+  local state = { enabled = obj.interactable, buttons = {} }
+  if state.enabled then obj.interactable = false end
+  if obj.hasTag('Playermat') or obj.getGUID() == TOKEN_GUIDS.MechanicGoldTokenAttacher then
+    for _, b in ipairs(obj.getButtons() or {}) do
+      if b.click_function == 'rotateWheel' or b.click_function:match('^attach') then
+        table.insert(state.buttons, { index = b.index, width = b.width, height = b.height, label = b.label })
+        obj.editButton({ index = b.index, width = 0, height = 0, label = '' })
+      end
+    end
+  end
+  disabled[obj] = state
+end
+
+local lastActive
+function Hotseat.refresh(force)
+  local active = hotseatColor()
+  if not force and lastActive == active then return end
+  lastActive = active
+  if active then indexPrivateAreas() end
+  for obj, state in pairs(disabled) do
+    if obj.isDestroyed() then
+      disabled[obj] = nil
+    else
+      local owner = active and privateOwner(obj)
+      if not owner or owner == active then
+        if state.enabled then obj.interactable = true end
+        for _, b in ipairs(state.buttons) do obj.editButton(b) end
+        disabled[obj] = nil
+      end
+    end
+  end
+  if active then
+    for _, obj in ipairs(getObjects()) do guardObject(obj, active) end
+  end
+end
+
+Hotseat.log = audit
+function Hotseat.lastDraw(obj)
+  if hotseatColor() then audit('drew the last ' .. describe(obj)) end
+end
+
+local function checkSpawn(obj)
+  if not lastActive then return end
+  Wait.frames(function()
+    local active = hotseatColor()
+    if active and not obj.isDestroyed() then guardObject(obj, active) end
+  end, 2)
+end
+Hotseat.checkSpawn = checkSpawn
+
+function onObjectEnterZone(zone, obj)
+  if not lastActive then return end
+  for color in pairs(areas) do
+    if zone.getGUID() == PLAYER_VARS[color].allZoneGuid then checkSpawn(obj) return end
+  end
+end
+
+local function allowed(obj, color)
+  if not color or not hotseatColor() then return true end
+  local owner = privateOwner(obj)
+  if owner and owner ~= Hotseat.actor(color) then
+    audit('was blocked from using ' .. subject(obj), color)
+    return false
+  end
+  return true
+end
+
+function onPlayerAction(player, action, targets)
+  if not doneLoading or not player or not targets or #targets == 0 then return true end
+  local actingColor = Hotseat.actor(player.color)
   local targetGuids = {}
-  for _, target in ipairs(targets) do targetGuids[target.getGUID()] = true end
+  for _, obj in ipairs(targets) do
+    if not allowed(obj, player.color) then return false end
+    targetGuids[obj.getGUID()] = true
+  end
   for _, color in ipairs(COLOR_LIST) do
     if color ~= actingColor then
       local owner = Player[color]
       for index = 1, owner.getHandCount() do
         for _, object in ipairs(owner.getHandObjects(index)) do
-          if targetGuids[object.getGUID()] then return false end
+          if targetGuids[object.getGUID()] then
+            audit('was blocked from using ' .. color .. "'s hand", player.color)
+            return false
+          end
         end
       end
     end
   end
+  if hotseatColor() then
+    local actions = Player.Action
+    local verb = action == actions.Paste and 'pasted' or action == actions.Copy and 'copied' or action == actions.Cut and 'cut'
+      or action == actions.Delete and 'deleted' or action == actions.Group and 'grouped'
+      or action == actions.Under and 'placed underneath'
+    if verb then audit(verb .. ' ' .. subject(targets[1]) .. (#targets > 1 and ' and other pieces' or ''), player.color) end
+  end
   return true
 end
 
+function tryObjectRandomize(obj, color) return allowed(obj, color) end
+function tryObjectRotate(obj, spin, flip, color) return allowed(obj, color) end
+function tryObjectStateChange(obj, state, color)
+  if not allowed(obj, color) then return false end
+  if color and hotseatColor() then audit('changed the state of ' .. subject(obj), color) end
+  return true
+end
+
+function onObjectPeek(obj, color)
+  if hotseatColor() then audit('peeked at ' .. subject(obj), color) end
+end
+
+function onObjectSearchStart(obj, color)
+  if hotseatColor() then audit('searched ' .. subject(obj), color) end
+end
+
+function onObjectRandomize(obj, color)
+  if hotseatColor() then audit((obj.type == 'Dice' and 'rolled ' or 'shuffled ') .. subject(obj), color) end
+end
+
+function onObjectRotate(obj, spin, flip, color, oldSpin, oldFlip)
+  if hotseatColor() then audit((flip ~= oldFlip and 'flipped ' or 'rotated ') .. subject(obj), color) end
+end
+
+function onObjectFlick(obj, color)
+  if hotseatColor() then audit('flicked ' .. subject(obj), color) end
+end
+
+function onObjectPickUp(color, obj)
+  if not hotseatColor() then return end
+  audit('picked up ' .. subject(obj), color)
+end
+
+function onObjectDrop(color, obj)
+  if hotseatColor() then
+    audit('placed ' .. subject(obj), color)
+    checkSpawn(obj)
+  end
+end
+
 function onPlayerTurn(player, previousPlayer)
+  if options.campaign then return end
   -- tts bug: when rewinding time or saving a script, onPlayerTurn triggers with non-nil player that has '' color
   if not doneLoading or setupInProgress or round < 1 or player == nil or player.color == '' then return end
   if allPlayersPassed() then return end
   turn = player.color
+  Hotseat.refresh(true)
   -- The opening seat already confirmed before the starting hands were dealt.
   if turn ~= acknowledgedOpeningSeat then
     acknowledgedOpeningSeat = nil
@@ -5504,10 +5764,25 @@ function onPlayerTurn(player, previousPlayer)
 end
 
 function onObjectEnterContainer(container, enteringObject)
+  if hotseatColor() and not rivalBusy and (container.type == 'Deck' or container.type == 'Bag') then
+    local kind = describe(enteringObject)
+    if not container.hasTag('resource') then
+      audit('added ' .. (kind:match('^[aeiou]') and 'an ' or 'a ') .. kind .. ' to ' .. subject(container))
+    end
+  end
   editResourceBagCounter(container)
 end
 
 function onObjectLeaveContainer(container, leavingObject)
+  if hotseatColor() and not rivalBusy then
+    local kind = describe(leavingObject)
+    if container.type == 'Deck' then
+      local article = kind:match('^[aeiou]') and 'an ' or 'a '
+      audit('drew ' .. article .. kind .. ' from ' .. subject(container))
+    elseif container.type == 'Bag' and not container.hasTag('resource') then
+      audit('took a ' .. kind .. ' from ' .. subject(container))
+    end
+  end
   addExileMenu(leavingObject)
   addGetRewardsMenu(leavingObject)
   addReturnMenu(leavingObject)
@@ -5517,6 +5792,7 @@ end
 
 -- check if this is an object with states (and prevent state switching)
 function onObjectNumberTyped(hoveredObject, playerColor, number)
+  if not allowed(hoveredObject, playerColor) then return true end
   local states = hoveredObject.getStates()
   if states ~= nil and #states > 0 then
     broadcastToColor("Use the context menu for state changing.", playerColor)
@@ -5538,7 +5814,12 @@ function editResourceBagCounter(container)
   end
 end
 
-function filterObjectEnterContainer(container, object)
+function tryObjectEnterContainer(container, object)
+  local active = hotseatColor()
+  if active and not rivalBusy then
+    local owner = privateOwner(container)
+    if owner and owner ~= active then return false end
+  end
   if container.hasTag('resource') then
     if object.getGMNotes() ~= container.getGMNotes() then return false end
   end
@@ -5549,19 +5830,31 @@ end
 
 function addExileMenu(object)
   if object.type == 'Tile' and object.getName() == 'Fear' or object.type == 'Card' and (#object.getTags() == 0 or object.hasTag('artifact') or object.hasTag('item')) then
-    object.addContextMenuItem('Exile', function() exile(object) end)
+    object.addContextMenuItem('Exile', function(color)
+      if not allowed(object, color) then return end
+      audit('used Exile on ' .. subject(object), color)
+      exile(object)
+    end)
   end
 end
 
 function addGetRewardsMenu(object)
   if object.type == 'Card' and (object.hasTag('site1') or object.hasTag('site2')) then
-    object.addContextMenuItem('Get Rewards', function(playerColor) deliverRewards(playerColor, object) end)
+    object.addContextMenuItem('Get Rewards', function(color)
+      if not allowed(object, color) then return end
+      audit('used Get Rewards on ' .. subject(object), color)
+      deliverRewards(Hotseat.actor(color), object)
+    end)
   end
 end
 
 function addReturnMenu(object)
   if object.type == 'Card' and (object.hasTag('site1') or object.hasTag('site2') or object.hasTag('guardian')) then
-    object.addContextMenuItem('Deck Bottom', function() returnToBottom(object) end)
+    object.addContextMenuItem('Deck Bottom', function(color)
+      if not allowed(object, color) then return end
+      audit('used Deck Bottom on ' .. subject(object), color)
+      returnToBottom(object)
+    end)
   end
 end
 
@@ -5569,7 +5862,11 @@ function addAssistantCycleMenu()
   for _, guid in ipairs(ASSISTANT_ZONES) do
     for _, object in ipairs(getObjectFromGUID(guid).getObjects()) do
       if object.type == 'Deck' and object.hasTag('assistant') then
-        object.addContextMenuItem('Cycle to Bottom', function() cycleAssistant(object) end)
+        object.addContextMenuItem('Cycle to Bottom', function(color)
+      if not allowed(object, color) then return end
+      audit('used Cycle to Bottom on ' .. subject(object), color)
+      cycleAssistant(object)
+    end)
         break
       end
     end
@@ -5578,7 +5875,11 @@ end
 
 function addTrashMenu(object)
   if object.hasTag('research') and object.getDescription() == '' then
-    object.addContextMenuItem('Trash', function(playerColor) trashObject(playerColor, object) end)
+    object.addContextMenuItem('Trash', function(color)
+      if not allowed(object, color) then return end
+      audit('used Trash on ' .. subject(object), color)
+      trashObject(Hotseat.actor(color), object)
+    end)
   end
 end
 
@@ -5768,10 +6069,53 @@ local function showFinalDecisionArrow(discard, bottomCard)
   return bottomCard.arrow
 end
 
+-- Human seats followed by Red form a fixed circle, even when the starting marker moves.
+local function nextCampaignSeat(after)
+  local count = #seatedPlayerColors
+  local index = 1
+  while index < count and seatedPlayerColors[index] ~= after do index = index + 1 end
+  for step = 1, count do
+    local color = seatedPlayerColors[(index + step - 1) % count + 1]
+    if color == 'Red' then
+      if getRivalDrawStack() then return color end
+    else
+      local tent = getTent(color)
+      if not tent or not tent.is_face_down then return color end
+    end
+  end
+end
+
+function beginCampaignTurn(color)
+  if turn ~= color then showHotseatCover(color, false) end
+  turn = color
+  rivalBusy = false
+  Hotseat.refresh(true)
+  setupButtonRivalTurn()
+  broadcastToAll(getPlayerName(color, true) .. "'s turn.", color)
+end
+
+function campaignEndTurnCoroutine()
+  refillRowCoroutine()
+  local nextColor = nextCampaignSeat(turn)
+  if nextColor == 'Red' then return rivalTurnCoroutine() end
+  if nextColor then
+    beginCampaignTurn(nextColor)
+  else
+    rivalBusy = false
+    refreshRoundControls()
+  end
+  return 1
+end
+
 local function finishRivalTurn()
   rivalBusy = false
   refreshRoundControls()
   if roundReady then return end
+  if options.campaign then
+    local nextColor = nextCampaignSeat('Red')
+    if nextColor and nextColor ~= 'Red' then beginCampaignTurn(nextColor) end
+    return
+  end
   local human = seatedPlayerColors[1]
   setupButtonRivalTurn()
   if isStandardSolo() then editClockQueue(human, false) end
@@ -6853,11 +7197,15 @@ end
 function rivalTurnButton(buttonZone, clickColor, alt)
   if not options.solo or round < 1 or not doneLoading or setupInProgress or rivalBusy or roundReady
       or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
-  local color = isStandardSolo() and seatedPlayerColors[1] or 'Red'
+  local color = options.campaign and turn or seatedPlayerColors[1]
+  if options.campaign and clickColor ~= 'Black' and clickColor ~= color then
+    local id = Player[clickColor].steam_id
+    if not id or id == '' or id == '0' or id ~= Player[color].steam_id then return end
+  end
   local zone = getRivalButtonZone(color)
   if not zone or buttonZone.getGUID() ~= zone.getGUID() then return end
   rivalBusy = true
-  startLuaCoroutine(Global, 'rivalTurnCoroutine')
+  startLuaCoroutine(Global, options.campaign and 'campaignEndTurnCoroutine' or 'rivalTurnCoroutine')
 end
 
 -- MARK: UTIL
