@@ -1429,7 +1429,7 @@ function createGlobalXml(onReady)
       { tag = "Dropdown", attributes = {
         color = "#FFFFFF00", colors = "#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00",
         id = "manualChoice" .. color, onMouseDown = "focusManualLeader",
-        onValueChanged = "pickManualLeader(selectedIndex)",
+        onValueChanged = "pickManualLeader",
         rectAlignment = "MiddleRight", width = 174, height = 34, fontSize = 15,
         dropdownHeight = 340, itemHeight = 28, scrollSensitivity = 28,
         textColor = "#203648", itemTextColor = "#203648", arrowColor = "#295775",
@@ -2846,6 +2846,8 @@ function confirmOpeningHotseat(player)
   if hotseatCoverForSetup then
     openingHotseatReady = true
   else
+    -- Reconcile again after TTS finishes changing the local hotseat player.
+    Wait.frames(function() Hotseat.refresh(true) end, 2)
     UI.setAttribute('openingHotseatCover', 'active', false)
   end
 end
@@ -3081,10 +3083,7 @@ end
 
 function onClick_resourceBag(clickColor, remove, playerColor, resource, useSuitcase)
   if not doneLoading then return end
-  if Hotseat.actor(clickColor) ~= playerColor then
-    Hotseat.log("was blocked from using " .. playerColor .. "'s resource counter", clickColor)
-    return
-  end
+  if Hotseat.actor(clickColor) ~= playerColor then return end
 
   if remove then
     loseResource(resource, playerColor, useSuitcase)
@@ -3765,14 +3764,56 @@ local function ownsManualSeat(player, color)
   return player.color == color or (id and id ~= "" and id ~= "0" and id == Player[color].steam_id)
 end
 
-refreshManualChoices = function()
-  if not manualSeats then return end
-  local boards = PlayermatApi.getPlayermats()
+-- Rebuild the native lists together so all clients see the same available leaders.
+local function updateManualDropdowns()
+  local boards, selected, claimed = PlayermatApi.getPlayermats(), {}, {}
   for color in pairs(manualSeats) do
-    if boards[color] then
-      UI.setAttribute("manualChoice" .. color, "value", boards[color].getStateId() - 1)
+    if not boards[color] then return end
+    local state = boards[color].getStateId()
+    selected[color] = state
+    if state ~= 11 then claimed[state] = true end
+  end
+
+  local xml = UI.getXmlTable()
+  local changed = false
+  local function visit(nodes)
+    for _, node in ipairs(nodes) do
+      local attr = node.attributes or {}
+      local color = (attr.id or ""):match("^manualChoice(%a+)$")
+      if color and selected[color] then
+        local choices, index = {}, 0
+        for state, name in ipairs(manualLeaderNames) do
+          local current = selected[color] == state
+          if current or not claimed[state] then
+            if current then index = #choices end
+            choices[#choices + 1] = { tag = "Option", value = name, attributes = { selected = current } }
+            local old = node.children[#choices]
+            if not old or old.value ~= name then changed = true end
+          end
+        end
+        if #node.children ~= #choices then changed = true end
+        attr.value = tostring(index)
+        attr.dropdownHeight = tostring(28 * #choices + 4)
+        node.children = choices
+        UI.setAttribute(attr.id, "value", index)
+      elseif node.children then
+        visit(node.children)
+      end
     end
   end
+  visit(xml)
+  if changed then UI.setXmlTable(xml) end
+end
+
+local manualRefreshQueued = false
+refreshManualChoices = function()
+  if not manualSeats or manualRefreshQueued then return end
+  manualRefreshQueued = true
+  Wait.frames(function()
+    manualRefreshQueued = false
+    if not manualSeats then return end
+    if UI.loading then refreshManualChoices() else updateManualDropdowns() end
+  end, 1)
 end
 
 local function tintManualPicker(color)
@@ -3801,8 +3842,12 @@ function pickManualLeader(player, value, id)
     return
   end
   tintManualPicker(color)
-  local choice = (tonumber(value) or -1) + 1
-  if not manualLeaderNames[choice] then return end
+  -- An index can point to a different leader after another seat makes a pick.
+  local choice
+  for state, name in ipairs(manualLeaderNames) do
+    if name == value then choice = state break end
+  end
+  if not choice then refreshManualChoices() return end
   local boards = PlayermatApi.getPlayermats()
   local board = boards[color]
   if not board then return end
@@ -3816,7 +3861,7 @@ function pickManualLeader(player, value, id)
     return
   end
   if board.getStateId() ~= choice then board.setState(choice) end
-  UI.setAttribute(id, "value", choice - 1)
+  refreshManualChoices()
 end
 
 local function showManualChoices()
@@ -5526,14 +5571,7 @@ local function indexPrivateAreas()
   end
 end
 
-local function privateOwner(obj)
-  local id = obj.getGUID()
-  local owner = privateIds[id] or (options.leaderPieceOwners and options.leaderPieceOwners[id])
-  if owner then return owner end
-  if obj.hasTag('article') then
-    for color in pairs(areas) do if options.playerBoards[color] == 7 then return color end end
-  end
-  if obj.hasTag('research') and areas[obj.getDescription()] then return obj.getDescription() end
+local function areaOwner(obj)
   local p = obj.getPosition()
   for color, area in pairs(areas) do
     -- Use the full footprint, including stacks above the shallow scoring zone.
@@ -5544,6 +5582,17 @@ local function privateOwner(obj)
       return color
     end
   end
+end
+
+local function privateOwner(obj)
+  local id = obj.getGUID()
+  local owner = privateIds[id] or (options.leaderPieceOwners and options.leaderPieceOwners[id])
+  if owner then return owner end
+  if obj.hasTag('article') then
+    for color in pairs(areas) do if options.playerBoards[color] == 7 then return color end end
+  end
+  if obj.hasTag('research') and areas[obj.getDescription()] then return obj.getDescription() end
+  return areaOwner(obj)
 end
 
 local function describe(obj)
@@ -5571,8 +5620,25 @@ local function describe(obj)
   return string.lower(obj.type or 'piece')
 end
 
-local function subject(obj)
+local function subject(obj, peek)
   local owner = privateOwner(obj)
+  -- Supply stacks lose tags when rebuilt. Identify the slot without reading hidden cards.
+  if obj.type == 'Deck' or (peek and obj.type == 'Card') then
+    local p = obj.getPosition()
+    local function at(pos)
+      return pos and math.abs(p.x - pos.x) < 1.5 and math.abs(p.z - pos.z) < 1.5
+    end
+    if owner then
+      local name = getPlayerName(owner, true)
+      local label = (name ~= owner and name .. ' (' .. owner .. ')' or owner) .. "'s "
+      if at(PlayermatApi.getZonePosition(owner, 'Deck')) then return label .. 'draw deck' end
+      if obj.type == 'Deck' then return label .. 'deck' end
+    else
+      for _, kind in ipairs({'Artifact', 'Item', 'Fear'}) do
+        if at(getCardBoardLocation(kind)) then return 'the ' .. kind .. ' deck' end
+      end
+    end
+  end
   local kind = describe(obj)
   if obj.type == 'Deck' and kind ~= 'deck' then kind = kind .. ' deck' end
   if obj.type == 'Bag' and kind ~= 'bag' then kind = kind .. ' bag' end
@@ -5581,44 +5647,58 @@ end
 
 -- Non-interactable objects also prevent direct deck pulls and context-menu access.
 -- Preserve the original interaction state and disable scripted Mechanic hit areas separately.
+local cardPickups, returningCards = {}, {}
 local function guardObject(obj, active)
-  if obj.type == 'Scripting' or obj.type == 'Hand' or obj.held_by_color then return end
-  local owner = privateOwner(obj)
-  if not owner or owner == active or disabled[obj] then return end
-  local state = { enabled = obj.interactable, buttons = {} }
-  if state.enabled then obj.interactable = false end
-  if obj.hasTag('Playermat') or obj.getGUID() == TOKEN_GUIDS.MechanicGoldTokenAttacher then
+  if obj.type == 'Scripting' or obj.type == 'Hand' then return end
+  local id = obj.getGUID()
+  local state = disabled[id]
+  local owner = active and (returningCards[id] or privateOwner(obj))
+  if not owner or owner == active then
+    if state then
+      if state.enabled then obj.interactable = true end
+      for _, b in ipairs(obj.getButtons() or {}) do
+        local saved = state.buttons[b.index]
+        if saved and saved.click_function == b.click_function then obj.editButton(saved) end
+      end
+      disabled[id] = nil
+    end
+    return
+  end
+  if obj.held_by_color then return end
+  -- Keep the original state across consecutive turns by other players.
+  if not state then
+    state = { enabled = obj.interactable, buttons = {} }
+    disabled[id] = state
+  end
+  if obj.interactable then obj.interactable = false end
+  if obj.hasTag('Playermat') or id == TOKEN_GUIDS.MechanicGoldTokenAttacher then
     for _, b in ipairs(obj.getButtons() or {}) do
       if b.click_function == 'rotateWheel' or b.click_function:match('^attach') then
-        table.insert(state.buttons, { index = b.index, width = b.width, height = b.height, label = b.label })
-        obj.editButton({ index = b.index, width = 0, height = 0, label = '' })
+        if b.width > 0 or b.height > 0 then
+          state.buttons[b.index] = { index = b.index, click_function = b.click_function,
+            width = b.width, height = b.height, label = b.label }
+          obj.editButton({ index = b.index, width = 0, height = 0, label = '' })
+        end
       end
     end
   end
-  disabled[obj] = state
+end
+
+function onObjectDestroy(obj)
+  local id = obj.getGUID()
+  disabled[id], cardPickups[id], returningCards[id] = nil, nil, nil
 end
 
 local lastActive
 function Hotseat.refresh(force)
   local active = hotseatColor()
   if not force and lastActive == active then return end
-  lastActive = active
   if active then indexPrivateAreas() end
-  for obj, state in pairs(disabled) do
-    if obj.isDestroyed() then
-      disabled[obj] = nil
-    else
-      local owner = active and privateOwner(obj)
-      if not owner or owner == active then
-        if state.enabled then obj.interactable = true end
-        for _, b in ipairs(state.buttons) do obj.editButton(b) end
-        disabled[obj] = nil
-      end
-    end
-  end
-  if active then
+  -- Resolve locks against live pieces. Cards and decks can disappear between turns.
+  if active or next(disabled) then
     for _, obj in ipairs(getObjects()) do guardObject(obj, active) end
   end
+  lastActive = active
 end
 
 Hotseat.log = audit
@@ -5645,11 +5725,7 @@ end
 local function allowed(obj, color)
   if not color or not hotseatColor() then return true end
   local owner = privateOwner(obj)
-  if owner and owner ~= Hotseat.actor(color) then
-    audit('was blocked from using ' .. subject(obj), color)
-    return false
-  end
-  return true
+  return not owner or owner == Hotseat.actor(color)
 end
 
 function onPlayerAction(player, action, targets)
@@ -5665,10 +5741,7 @@ function onPlayerAction(player, action, targets)
       local owner = Player[color]
       for index = 1, owner.getHandCount() do
         for _, object in ipairs(owner.getHandObjects(index)) do
-          if targetGuids[object.getGUID()] then
-            audit('was blocked from using ' .. color .. "'s hand", player.color)
-            return false
-          end
+          if targetGuids[object.getGUID()] then return false end
         end
       end
     end
@@ -5692,7 +5765,7 @@ function tryObjectStateChange(obj, state, color)
 end
 
 function onObjectPeek(obj, color)
-  if hotseatColor() then audit('peeked at ' .. subject(obj), color) end
+  if hotseatColor() then audit('peeked at ' .. subject(obj, true), color) end
 end
 
 function onObjectSearchStart(obj, color)
@@ -5713,12 +5786,47 @@ end
 
 function onObjectPickUp(color, obj)
   if not hotseatColor() then return end
+  if obj.type == 'Card' then
+    cardPickups[obj.getGUID()] = Hotseat.actor(color)
+  end
   audit('picked up ' .. subject(obj), color)
 end
 
+local function playedCardName(obj, color)
+  if obj.type ~= 'Card' or obj.is_face_down or not PLAYER_VARS[color] then return end
+  local zone = getObjectFromGUID(PLAYER_VARS[color].playAreaZoneGuid)
+  if not zone then return end
+  -- Match the visible play area even while the dropped card is still falling.
+  local p, center, size = obj.getPosition(), zone.getPosition(), zone.getScale()
+  if math.abs(p.x - center.x) > size.x / 2 or math.abs(p.z - center.z) > size.z / 2 then return end
+  local name = obj.getName()
+  if name and name:find('%S') then return name end
+end
+
 function onObjectDrop(color, obj)
+  local id = obj.getGUID()
+  local pickedBy = cardPickups[id]
+  cardPickups[id] = nil
   if hotseatColor() then
-    audit('placed ' .. subject(obj), color)
+    -- A drop in another seat must not transfer the card to that seat.
+    local destination = pickedBy and areaOwner(obj)
+    if destination and destination ~= pickedBy then
+      returningCards[id] = pickedBy
+      guardObject(obj, hotseatColor())
+      obj.deal(1, pickedBy)
+      -- Zone callbacks may still see the old position during the deal animation.
+      Wait.time(function()
+        returningCards[id] = nil
+        if not obj.isDestroyed() then checkSpawn(obj) end
+      end, 1)
+      return
+    end
+    local name = playedCardName(obj, Hotseat.actor(color))
+    if name then
+      audit('played ' .. name .. ' into their play area', color)
+    else
+      audit('placed ' .. subject(obj), color)
+    end
     checkSpawn(obj)
   end
 end
