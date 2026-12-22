@@ -498,6 +498,7 @@ round             = 0
 doneLoading       = false
 setupInProgress   = false
 movingRow         = false
+local Campaign = {}
 local Hotseat = {}
 local rivalBusy   = false
 local currentDecisionArrow
@@ -586,6 +587,28 @@ function onSave()
   })
 end
 
+-- A portrait reward merged into a landscape pile changes the entire deck mesh.
+-- Keep it physically underneath, including when the last encounter becomes a single card.
+local function watchEncounterReward(reward)
+  local function check()
+    if reward.isDestroyed() or not reward.hasTag('underEncounters') then return end
+    local hits = Physics.cast({
+      type=3, origin=reward.getPosition()+Vector(0,0.5,0), size={0.2,1,0.2},
+      direction={0,1,0}, max_distance=0
+    })
+    for _,hit in ipairs(hits) do
+      local obj = hit.hit_object
+      if obj ~= reward and (obj.type == 'Card' or obj.type == 'Deck') then
+        Wait.time(check,0.5)
+        return
+      end
+    end
+    reward.removeTag('underEncounters')
+    reward.setLock(false)
+  end
+  Wait.time(check,1)
+end
+
 function onLoad(saveState)
   local loadedData = saveState ~= '' and JSON.decode(saveState) or nil
   if loadedData ~= nil and loadedData.seatedPlayerColors ~= nil and loadedData.round > 0 then
@@ -604,6 +627,10 @@ function onLoad(saveState)
 
   for _, obj in ipairs(getObjects()) do
     onObjectSpawn(obj)
+  end
+
+  for _,reward in ipairs(getObjectsWithTag('underEncounters')) do
+    watchEncounterReward(reward)
   end
 
   createGlobalXml(function()
@@ -794,6 +821,102 @@ function addMarketButton(board, i)
   })
 end
 
+-- Only cards placed by campaign setup carry this tag. Consume it before
+-- starting the deal so a second placement cannot claim a moving card.
+function Campaign.encounterAt(pos)
+  for _,card in ipairs(getObjectsWithTag('chapterEncounter')) do
+    local p = card.getPosition()
+    if card.type == 'Card' and not card.held_by_color and
+        math.abs(p.x-pos.x)<1.6 and math.abs(p.z-pos.z)<1.6 then
+      return card
+    end
+  end
+end
+
+function Campaign.guarded(pos)
+  for _,obj in ipairs(SearchLib.inArea(Vector(pos.x,2.5,pos.z),nil,Vector(3,4,3))) do
+    if obj.hasTag('guardian') then return true end
+    if obj.type == 'Deck' then
+      for _,entry in ipairs(obj.getObjects()) do
+        for _,tag in ipairs(entry.tags or {}) do
+          if tag == 'guardian' then return true end
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- Chapter 2 begins with face-up, cost-3 cards on undiscovered sites.
+function Campaign.claimSiteSupply(color, pos)
+  if #SearchLib.atPosition(pos, 'isSite') > 0 then return end
+  local kind = options.chapterMode == 'Arnakologist' and 'Artifact' or 'Item'
+  for _, card in ipairs(SearchLib.atPosition(pos, 'isCard')) do
+    local p = card.getPosition()
+    if not card.is_face_down and not card.held_by_color and
+        math.abs(p.x - pos.x) < 1.6 and math.abs(p.z - pos.z) < 1.6 then
+      local ok, metadata = pcall(getMetaData, card)
+      if ok and metadata.type == kind and tonumber(metadata.cost) == 3 then
+        if color == 'Red' then
+          card.setPositionSmooth(solo.acquiredStuffPositions.buy, false, false)
+        else
+          local deckPosition = PlayermatApi.getZonePosition(color, 'Deck')
+          local deck = SearchLib.atPosition(deckPosition, 'isCardOrDeck')[1]
+          card.setRotation(facedown)
+          if deck then
+            local bounds = deck.getBounds()
+            card.setPosition(deckPosition:setAt('y', bounds.center.y + bounds.size.y / 2 + 0.35))
+            -- Place above the stack so putObject adds the card on top before site rewards resolve.
+            deck.putObject(card)
+          else
+            card.setPosition(deckPosition + Vector(0, 0.2, 0))
+          end
+        end
+        return
+      end
+    end
+  end
+end
+
+function Campaign.claimEncounter(color,pos)
+  if not options.campaign or not pos or not isSeated(color) then return end
+  if options.chapter == 2 then
+    Campaign.claimSiteSupply(color, pos)
+    return
+  end
+  if color == 'Red' and options.chapter ~= 5 then return end
+  local card = Campaign.encounterAt(pos)
+  if not card or (options.chapter == 3 and Campaign.guarded(pos)) then return end
+  card.removeTag('chapterEncounter')
+  if color == 'Red' then
+    soloStatus.encounters = (soloStatus.encounters or 0) + 1
+    card.setRotation(facedown)
+    card.setPositionSmooth(Vector(-40,2.2,27),false,false)
+    broadcastToAll('Rival keeps an encounter card for 3 points.')
+  else
+    card.deal(1,color)
+    Hotseat.log('took a site encounter into their hand',color)
+  end
+end
+
+-- Manual drops use the pawn's owner and the same spaces as the + buttons.
+function Campaign.pawnDropped(pawn)
+  local color = pawn.getDescription()
+  if color == 'Red' or not isSeated(color) then return end
+  local board = getBoardData()
+  local p = pawn.getPosition()
+  for level,sites in ipairs({board.lvl1,board.lvl2}) do
+    local offset = level == 1 and SITE_OFFSETS.spotLvl1 or SITE_OFFSETS.spotLvl2
+    for _,site in ipairs(sites) do
+      local spot = site.pos + offset
+      if math.abs(p.x-spot.x)<1.6 and math.abs(p.z-spot.z)<1.4 then
+        Campaign.claimEncounter(color,site.pos)
+        return
+      end
+    end
+  end
+end
+
 function attemptMove(playerColor, spotPos, sitePos, reward, isCamp)
   playerColor = Hotseat.actor(playerColor)
   if not doneLoading or setupInProgress or not isSeated(playerColor) then return end
@@ -849,6 +972,7 @@ function attemptMove(playerColor, spotPos, sitePos, reward, isCamp)
   -- move pawn
   Hotseat.log("placed an archaeologist", playerColor)
   pawn.setPositionSmooth(spotPos:setAt("y", pawnY))
+  if not isCamp then Campaign.claimEncounter(playerColor,sitePos) end
 
   -- if there's a reward defined (camp spots / dark tablets), gain it
   if reward then
@@ -884,6 +1008,9 @@ function placeSite(playerColor, sitePos, lvl)
     broadcastToColor("You need to have an archeologist at this site!", playerColor, "Red")
     return
   end
+
+  -- Collect the supply before drawing a tile, including when a pawn was placed manually.
+  if options.campaign and options.chapter == 2 then Campaign.claimSiteSupply(playerColor, sitePos) end
 
   -- place site
   local site = placeCardFromZone(DECK_ZONE_GUIDS["sites" .. lvl], sitePos:setAt("y", 1.6), faceup)
@@ -992,6 +1119,771 @@ end
 local SETUP_LABEL_COLOR = "#202020"
 local SETUP_DISABLED_LABEL_COLOR = "#595959"
 local SETUP_BACKGROUND_COLOR = "#F5F5F5"
+
+Campaign.tracks = { 1, 2, 1, 2, 6, 5 }
+Campaign.pages = { 7, 13, 17, 21, 27, 31 }
+Campaign.paths = { 'Mask', 'Hat', 'Feather', 'Paw', 'Amber', 'Heart', 'Drop', 'Stone' }
+Campaign.pathCards = { 'e11914','88d9da','782562','f8f0df','4c8cfe','fe4826','c242bb','9c79cf' }
+Campaign.rewards = {
+  { '2118','2113','2110','2106','2201' }, { '2112','2115','2108' },
+  { '2104','2116','2117' }, { '2107','2207','2203' },
+  { '2120','2111','2210' }, { '2114','2212','2205' }
+}
+
+-- The tracker is a physical tile. Only include rewards the players report earning.
+Campaign.earned = {
+  {'2118','Repaired Plane'}, {'2113',"Kutil's Diary"}, {'2110','Notes on Guardians'},
+  {'2106','Soda Pop'}, {'2201','Owl Idol'}, {'2112','Radio Transceiver'},
+  {'2115','Saddle'}, {'2108','Map to the Temple'}, {'2104','Improvised Weapon'},
+  {'2116','Wicker Cart'}, {'2117','Spectacles'}, {'2107','Dinghy'},
+  {'2207',"Guardian's Blessing"}, {'2203','Mantle of Dusk'}, {'2120',"Jeweler's Loupe"},
+  {'2111','Flare Gun'}, {'2210','Scepter of Kar-Kal'}
+}
+Campaign.plots = {
+  [13]='2213',[15]='2209',[16]='2105',[18]='2211',[19]='2202',[20]='2103',
+  [21]='2102',[23]='2208',[25]='2109',[26]='2206',[29]='2101',[30]='2204',[31]='2119',[36]='2121'
+}
+
+Campaign.rescued={{'51ad0d','Flat cap'}, {'edfd74','Striped shirt'}, {'b22096','Goggles'}, {'8e4638','Safari hat'}}
+-- Keep the native inset invisible in every state. The frame supplies the flat fill.
+local function flatDropdown(field, choices)
+  local frame = {
+    id = field.id .. 'Frame', color = '#FFFFFF', raycastTarget = false,
+    width = field.width, height = field.height, active = field.active ~= false,
+    rectAlignment = field.rectAlignment, offsetXY = field.offsetXY or '0 0'
+  }
+  -- TTS serializes nil attributes as the string "nil", hiding the field.
+  -- Only the frame controls visibility.
+  field.rectAlignment, field.offsetXY, field.active = 'MiddleCenter', '0 0', true
+  field.color = '#FFFFFF00'
+  field.colors = '#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00'
+  field.textColor, field.itemTextColor = '#203648', '#203648'
+  field.arrowColor, field.checkColor = '#295775', '#00649F'
+  field.dropdownBackgroundColor = '#FFFFFF'
+  return {tag='Panel', attributes=frame, children={
+    {tag='Dropdown', attributes=field, children=choices}
+  }}
+end
+
+function Campaign.plotRecipients()
+  local colors = {}
+  for _, color in ipairs(COLOR_LIST) do
+    if color ~= 'Red' and ((round>0 and isSeated(color)) or (manualSeats and manualSeats[color] and Player[color].seated)) then
+      colors[#colors + 1] = color
+    end
+  end
+  return colors
+end
+
+-- Use the current human seats for both the sheet and the plot recipient list.
+function Campaign.playerNames(recipients)
+  local names = {}
+  for i, seat in ipairs(recipients) do
+    local name = getPlayerName(seat, true)
+    names[i] = name ~= '' and name or seat
+  end
+  if #names == 2 and names[1] == names[2] then
+    for i, seat in ipairs(recipients) do names[i] = names[i] .. ' (' .. seat .. ')' end
+  end
+  return names
+end
+
+-- Keep the hint separate from the input so focusing an empty field hides it
+-- without changing the code, the caret or the colour of entered text.
+local function campaignCodeField(id,width,y,active)
+  return {tag='Panel',attributes={id=id..'Frame',active=active,width=width,height=30,
+    rectAlignment='LowerCenter',offsetXY='0 '..y,color='#FFFFFF'},children={
+    {tag='Text',attributes={id=id..'Hint',width=width-20,height=30,fontSize=14,
+      alignment='MiddleLeft',fontStyle='Italic',color='#808080',raycastTarget=false,
+      text='Paste a campaign code (optional)'}},
+    {tag='InputField',attributes={id=id,width=width,height=30,fontSize=14,
+      placeholder=' ', onMouseDown='focusCampaignCode',onEndEdit='blurCampaignCode',onValueChanged='editCampaignCode',
+      color='#FFFFFF00',textColor='#203648',characterLimit=96}}
+  }}
+end
+
+-- Each route runs out from camp. A shared key is one space on both routes.
+-- Keep this order stable: Pack each length in base (route length + 1).
+do
+  local routes={
+    {'m1','m2','mp','m4','mh','m6'},
+    {'ts','t2','tf','t4','t5'},
+    {'f1','f2','tf','f4','f5','fa','f7','f8'},
+    {'p1','p2','mp','p4','pd','p6','p7','p8'},
+    {'a1','a2','as','a4','a5','a6','fa','a8','a9'},
+    {'h1','h2','h3','h4','h5','mh','h7','h8','h9'},
+    {'d1','d2','d3','d4','pd','d6','d7'},
+    {'ts','s2','s3','as','s5','s6','s7'}
+  }
+  -- Pixel centers on the 1299 x 1813 campaign sheet. The last three values
+  -- on a plot space are its number and the center of the printed star.
+  local nodes={
+    m1={644,580},m2={646,457},mp={714,352},m4={836,300},mh={959,304},m6={1081,275,23,1148,255},
+    ts={627,889},t2={495,920},tf={357,924},t4={234,969},t5={145,1064,30,108,1114},
+    f1={345,718},f2={285,831},f4={422,1029,13,371,1073},f5={514,1113},
+    fa={620,1176},f7={720,1254},f8={805,1348,18,882,1355},
+    p1={807,606},p2={787,475},p4={595,296,15,555,345},pd={463,252},
+    p6={334,248},p7={222,297},p8={131,373,19,108,433},
+    a1={967,811},a2={1066,870},as={1012,978},a4={984,1100,29,1020,1145},
+    a5={860,1147},a6={729,1116},a8={513,1244},a9={406,1319,31,337,1342},
+    h1={925,686},h2={1049,653},h3={1154,587},h4={1134,469,16,1187,443},h5={1031,396},
+    h7={922,182},h8={1022,106},h9={1140,126,36,1195,105},
+    d1={497,619},d2={383,559},d3={311,444,21,265,476},d4={402,362},d6={531,151},d7={651,120,25,717,105},
+    s2={748,947},s3={879,976,20,852,1023},s5={1134,1043},s6={1176,1163},s7={1122,1291,26,1087,1338}
+  }
+  local labels={}
+  for i,route in ipairs(routes) do
+    for _,key in ipairs(route) do
+      labels[key]=(labels[key] and labels[key]..' / ' or '')..Campaign.paths[i]
+    end
+  end
+
+  local function length(route,marks)
+    for j,key in ipairs(route) do if not marks[key] then return j-1 end end
+    return #route
+  end
+
+  function Campaign.packPaths(marks)
+    local value=0
+    for _,route in ipairs(routes) do value=value*(#route+1)+length(route,marks) end
+    return value
+  end
+
+  function Campaign.unpackPaths(value)
+    local marks={}
+    for i=#routes,1,-1 do
+      local route=routes[i]
+      local count=value%(#route+1)
+      for j=1,count do marks[route[j]]=true end
+      value=math.floor(value/(#route+1))
+    end
+    assert(value==0)
+    return marks
+  end
+
+  function Campaign.completedPaths(marks)
+    local complete={}
+    for i,route in ipairs(routes) do
+      if length(route,marks)==#route then complete[i]=true end
+    end
+    return complete
+  end
+
+  -- Keep the artwork and hit targets in the same coordinate system.
+  local ink='#142D78'
+  local function element(tag,x,y,w,h,attr,children)
+    attr.rectAlignment='MiddleCenter'
+    attr.offsetXY=x..' '..y
+    attr.width,attr.height=w,h
+    return {tag=tag,attributes=attr,children=children}
+  end
+
+  -- Use strokes so the pen marks stay centered regardless of the client's fonts.
+  local function stroke(x,y,width,angle)
+    return element('Panel',x,y,width,2.4,{color=ink,rotation='0 0 '..angle,raycastTarget=false})
+  end
+
+  local function penCircle()
+    local strokes={}
+    for i=0,17 do
+      local a=math.rad(i*20)
+      strokes[i+1]=stroke(20*math.cos(a),20*math.sin(a),7.7,90+i*20)
+    end
+    return strokes
+  end
+
+  local checkX={244,435,627,818,1009,1200}
+  local checkY={1441,1478,1514,1551}
+  local function checked(bits,row)
+    return math.floor(bits/2^(row-1))%2==1
+  end
+
+  function Campaign.pathMap()
+    local children={}
+    local w,h=494,690
+    local function place(tag,x,y,width,height,attr,parts)
+      children[#children+1]=element(tag,(x/1299-0.5)*w,(0.5-y/1813)*h,width,height,attr,parts)
+    end
+    local function hit(x,y,width,height,id,action,tip)
+      place('Button',x,y,width,height,{id=id,onClick=action,tooltip=tip,tooltipPosition='Above',
+        color='#FFFFFF00',colors='#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00'})
+    end
+    place('Image',649.5,906.5,w,h,{image='arnakStorySheet',color='White',raycastTarget=false})
+    for i,y in ipairs({95,153}) do
+      place('Text',261,y,112,18,{id='sheetPlayer'..i,color=ink,alignment='MiddleLeft',
+        fontSize=14,resizeTextForBestFit=true,resizeTextMinSize=8,resizeTextMaxSize=14,
+        raycastTarget=false})
+    end
+    for key,p in pairs(nodes) do
+      local tip=labels[key]
+      if p[3] then
+        tip=tip..'   /   Plot '..p[3]
+        place('Text',p[4],p[5],30,20,{text=tostring(p[3]),fontSize=11,fontStyle='Bold',
+          color='#FFF9E3',alignment='MiddleCenter',raycastTarget=false})
+        hit(p[4],p[5],24,24,'plotMark_'..key,'markStoryPath',tip)
+      end
+      place('Panel',p[1],p[2],44,44,{id='circle_'..key,active=false,color='#00000000',
+        raycastTarget=false},penCircle())
+      hit(p[1],p[2],35,35,'pathMark_'..key,'markStoryPath',tip)
+    end
+    for chapter,x in ipairs(checkX) do
+      local title='Chapter '..chapter..'  /  '
+      for row,y in ipairs(checkY) do
+        local key=chapter..'_'..row
+        place('Panel',x,y,20,14,{id='tick_'..key,active=false,color='#00000000',raycastTarget=false},
+          {stroke(-4,-1.5,8,-52),stroke(3,0.5,14,47)})
+        hit(x,y,24,14,'check_'..key,'markChapterBox',title..(row==1 and 'Goal' or 'Achievement '..(row-1)))
+      end
+      place('InputField',x-75,1515,52,32,{id='sheetScore'..chapter,tooltip=title..'Score',
+        characterLimit=8,fontSize=14,alignment='MiddleCenter',placeholder=' ',onEndEdit='editChapterScore',
+        color='#FFFFFF00',colors='#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00',textColor=ink})
+    end
+    for i,x in ipairs({195,373,561,750,941}) do
+      place('InputField',x,1618,i==1 and 56 or 68,32,{id='sheetStars'..i,placeholder=' ',
+        fontSize=13,alignment='MiddleCenter',characterLimit=60,onEndEdit='editChapterStars',
+        color='#FFFFFF00',colors='#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00',textColor=ink})
+    end
+    place('Text',1159,1642,66,32,{id='sheetTotal',fontSize=17,fontStyle='Bold',
+      color=ink,alignment='MiddleCenter',tooltip='Campaign total'})
+    local art=element('Panel',0,22,w,h,{color='#B88351'},children)
+    local hint=element('Text',-47,-345,376,40,{id='pathHint',fontSize=12,color='#FFF3DC',alignment='MiddleLeft'})
+    local done=element('Button',196,-345,82,28,{text='Done',fontSize=14,color='#EAC58C',
+      textColor='#382715',onClick='toggleStoryMap'})
+    return {tag='Panel',attributes={id='storyMap',rectAlignment='LowerLeft',offsetXY='-502 0',
+      width=w,height=h+44,color='#382715',active=false},children={art,hint,done}}
+  end
+
+  local function score(text)
+    if text=='' then return nil end
+    local n=tonumber((text:gsub(',','.')))
+    if not n or n*2%1~=0 or n < -8192 or n>8191.5 then return false end
+    return n
+  end
+
+  local function updateTotal(sheet)
+    local total,count=0,0
+    for i,entry in ipairs(sheet) do
+      local n=score(entry.score)
+      if n==false then
+        UI.setAttribute('sheetTotal','text','')
+        UI.setAttribute('pathHint','text','Check Chapter '..i..'. Use whole or half points, or leave it blank.')
+        return false
+      end
+      if n then total,count=total+n,count+1 end
+    end
+    if count==6 and #getSeatedPlayers()==2 then total=math.ceil(total) end
+    UI.setAttribute('sheetTotal','text',count>0 and string.format('%g',total) or '')
+    return true
+  end
+
+  function Campaign.validSheet(target)
+    if not target.sheet or updateTotal(target.sheet) then return true end
+    UI.setAttribute('historyPanel','active',true)
+    UI.setAttribute('storyMap','active',true)
+    return false
+  end
+
+  local instructions='Click a symbol to circle it. Click again to undo.\nCheck goals and achievements. Enter scores by the trophy.'
+  local function refresh(target,hint)
+    local marks=target.storyMarks or {}
+    local done=0
+    for _,route in ipairs(routes) do
+      if length(route,marks)==#route then done=done+1 end
+    end
+    UI.setAttribute('openStoryMap','text','Story paths     '..done..' of 8 complete')
+    for key in pairs(nodes) do UI.setAttribute('circle_'..key,'active',marks[key]==true) end
+    UI.setAttribute('pathHint','text',hint or instructions)
+  end
+
+  local function showSheet(target,source)
+    local names=Campaign.playerNames(Campaign.plotRecipients())
+    for i=1,2 do UI.setAttribute('sheetPlayer'..i,'text',names[i] or '') end
+    target.sheet={}
+    for i=1,6 do
+      local entry=source and source[i] or {}
+      target.sheet[i]={checks=entry.checks or 0,score=entry.score or ''}
+      for row=1,4 do
+        UI.setAttribute('tick_'..i..'_'..row,'active',checked(target.sheet[i].checks,row))
+      end
+      UI.setAttribute('sheetScore'..i,'text',target.sheet[i].score)
+    end
+    updateTotal(target.sheet)
+  end
+
+  function Campaign.setPaths(data)
+    local target=Campaign.journal or options
+    target.storyMarks=Campaign.unpackPaths(Campaign.packPaths(data.storyMarks))
+    refresh(target)
+    showSheet(target,data.sheet)
+    target.plotOrigins=data.plotOrigins
+    Campaign.showStars(target)
+  end
+
+  local function editor()
+    if setupInProgress or not options.campaign or UI.loading then return end
+    if round>0 and (not Campaign.journal or options.lastCampaignCode) then return end
+    return Campaign.journal or options
+  end
+
+  function toggleStoryMap()
+    local target=editor()
+    if not target then return end
+    local open=tostring(UI.getAttribute('storyMap','active')):lower()~='true'
+    UI.setAttribute('storyMap','active',open)
+    if open then
+      refresh(target)
+      showSheet(target,target.sheet)
+      Campaign.showStars(target)
+    end
+  end
+
+  function markChapterBox(_,_,id)
+    local target=editor()
+    if not target or not target.sheet then return end
+    local ch,r=id:match('^check_([1-6])_([1-4])$')
+    if not ch then return end
+    local entry,row=target.sheet[tonumber(ch)],tonumber(r)
+    local on=not checked(entry.checks,row)
+    entry.checks=entry.checks+(on and 1 or -1)*2^(row-1)
+    UI.setAttribute('tick_'..ch..'_'..r,'active',on)
+  end
+
+  function editChapterScore(_,text,id)
+    local target=editor()
+    if not target or not target.sheet then return end
+    local chapter=tonumber(id:match('^sheetScore([1-6])$'))
+    if not chapter then return end
+    local entry=target.sheet[chapter]
+    entry.score=(text or ''):match('^%s*(.-)%s*$')
+    local n=score(entry.score)
+    if n then entry.score=string.format('%g',n) end
+    UI.setAttribute(id,'text',entry.score)
+    if updateTotal(target.sheet) then UI.setAttribute('pathHint','text',instructions) end
+  end
+
+  -- A plot stays under the score for the chapter that earned it, even after
+  -- its card moves from the starting deck to the market. Keys survive JSON saves.
+  function Campaign.pastChapter(target,n)
+    local last=math.max(1,target.chapter-2)
+    local known=(target.plotOrigins or {})['p'..n]
+    return known and math.min(known,last) or last
+  end
+
+  function Campaign.showStars(target)
+    local rows,origins={{},{},{},{},{}},{}
+    for _,field in ipairs({'pastPlots','newPlots'}) do
+      for digits in (target[field] or ''):gmatch('%d+') do
+        local n=tonumber(digits)
+        if Campaign.plots[n] and not origins['p'..n] then
+          local chapter=field=='newPlots' and math.max(1,target.chapter-1) or Campaign.pastChapter(target,n)
+          origins['p'..n]=chapter
+          table.insert(rows[chapter],n)
+        end
+      end
+    end
+    target.plotOrigins=origins
+    for i,row in ipairs(rows) do
+      local id='sheetStars'..i
+      local text=table.concat(row,', ')
+      UI.setAttribute(id,'fontSize',#row>2 and 10 or 13)
+      UI.setAttribute(id,'text',table.concat(row,','))
+      UI.setAttribute(id,'tooltip','Chapter '..i..' plots   '..(text~='' and text or 'Enter numbers separated by commas'))
+      UI.setAttribute(id,'readOnly',i>=target.chapter)
+    end
+  end
+
+  function editChapterStars(_,text,id)
+    local target=editor()
+    local chapter=tonumber(id:match('^sheetStars([1-5])$'))
+    if not target or not chapter or chapter>=target.chapter then return end
+    local function reject()
+      Campaign.showStars(target)
+      UI.setAttribute('pathHint','text','Use each star number once. Separate numbers with commas.')
+    end
+    if text:find('[^%d,%s]') then return reject() end
+    local entered,seen={},{}
+    for digits in text:gmatch('%d+') do
+      local n=tonumber(digits)
+      if not Campaign.plots[n] or seen[n] then return reject() end
+      seen[n]=true
+      entered[#entered+1]=n
+    end
+    -- Editing a column can also move a star recorded under another chapter.
+    local dest=chapter==target.chapter-1 and 'newPlots' or 'pastPlots'
+    for _,field in ipairs({'pastPlots','newPlots'}) do
+      local keep={}
+      for digits in (target[field] or ''):gmatch('%d+') do
+        local n=tonumber(digits)
+        if target.plotOrigins['p'..n]~=chapter and not seen[n] then keep[#keep+1]=n end
+      end
+      if field==dest then
+        for _,n in ipairs(entered) do keep[#keep+1]=n end
+      end
+      target[field]=table.concat(keep,', ')
+      UI.setAttribute(field,'text',target[field])
+    end
+    for _,n in ipairs(entered) do target.plotOrigins['p'..n]=chapter end
+    Campaign.showStars(target)
+    UI.setAttribute('pathHint','text',instructions)
+  end
+
+  local function updatePlot(target,number,marked)
+    local field='newPlots'
+    for _,name in ipairs({'pastPlots','newPlots'}) do
+      local list,found={},false
+      for n in (target[name] or ''):gmatch('%d+') do
+        if tonumber(n)==number then found=true else list[#list+1]=n end
+      end
+      if found then
+        if marked then return 'Plot '..number..' is already recorded.' end
+        target[name]=table.concat(list,', ')
+        UI.setAttribute(name,'text',target[name])
+      end
+    end
+    if not marked then return 'Removed plot '..number..'.' end
+    local old=target[field] or ''
+    target[field]=(old:find('%d') and old..', ' or '')..number
+    UI.setAttribute(field,'text',target[field])
+    return 'Plot '..number..' recorded under Chapter '..(target.chapter-1)..'.'
+  end
+
+  function markStoryPath(_,_,id)
+    local target=editor()
+    if not target then return end
+    local key=id:match('^pathMark_(%w+)$') or id:match('^plotMark_(%w+)$')
+    if not nodes[key] or target.chapter<2 then return end
+    target.storyMarks=target.storyMarks or {}
+    local marks=target.storyMarks
+    if marks[key] and round>0 and (options.storyMarks or {})[key] then
+      UI.setAttribute('pathHint','text','This space was crossed off in a previous chapter.')
+      return
+    end
+    marks[key]=not marks[key] or nil
+    -- A shared mark is legal if either route reaches it. No later steps can float beyond a gap.
+    local covered=Campaign.unpackPaths(Campaign.packPaths(marks))
+    for k in pairs(marks) do
+      if not covered[k] then
+        local adding=marks[key]
+        marks[key]=not adding or nil
+        UI.setAttribute('pathHint','text',adding and 'Start at the center and follow the path outward.' or 'Undo the outer spaces on this route first.')
+        return
+      end
+    end
+    local plot=nodes[key][3]
+    refresh(target,plot and updatePlot(target,plot,marks[key]))
+    if plot then Campaign.showStars(target) end
+  end
+end
+
+function Campaign.history(picker,uiTable)
+  local rows={}
+  local function add(tag,id,label,x,y,w)
+    local attr={id=id,rectAlignment='UpperLeft',offsetXY=x..' '..(-y),width=w,height=24,fontSize=13,
+      text=label,textColor='#203648',alignment='MiddleLeft'}
+    if tag=='Toggle' then attr.isOn=false else attr.color='#203648' end
+    rows[#rows+1]={tag=tag,attributes=attr}
+  end
+  add('Text','earnedTitle','Earlier rewards to mix into the market',12,6,330)
+  for i,entry in ipairs(Campaign.earned) do
+    add('Toggle','earned'..entry[1],entry[2],10+((i-1)%2)*178,34+math.floor((i-1)/2)*25,176)
+  end
+  add('Text','plotLabel','Separate plot numbers with commas',12,267,338)
+  add('Text','pastLabel','Previously earned',12,296,138)
+  add('Text','newLabel','New this chapter',12,330,138)
+  for i,id in ipairs({'pastPlots','newPlots'}) do
+    rows[#rows+1]={tag='InputField',attributes={id=id,rectAlignment='UpperRight',offsetXY='-12 '..(-294-(i-1)*34),
+      width=190,height=30,fontSize=13,placeholder='13, 21',onEndEdit='campaignSetting'}}
+  end
+  add('Text','recipientLabel','New cards go to',12,367,140)
+  rows[#rows+1]=flatDropdown({id='plotSeat',active=false,width=190,height=28,fontSize=14,
+    rectAlignment='UpperRight',offsetXY='-12 -364',itemHeight=30,dropdownHeight=64,
+    onValueChanged='campaignSetting(selectedIndex)'}, {{tag='Option',value='',attributes={selected=true}}})
+  add('Text','rescueLabel','Previously rescued assistants',12,398,340)
+  for i,entry in ipairs(Campaign.rescued) do
+    add('Toggle','rescue'..i,entry[2],10+((i-1)%2)*178,425+math.floor((i-1)/2)*25,174)
+  end
+  rows[#rows+1]={tag='Button',attributes={id='openStoryMap',text='Story paths     0 of 8 complete',
+    onClick='toggleStoryMap',rectAlignment='LowerCenter',offsetXY='0 5',width=342,height=30,
+    color='#265675',textColor='White',fontSize=14}}
+  local fields=rows
+  rows={{tag='Panel',attributes={id='rewardFields',rectAlignment='UpperCenter',width=366,height=470},children=fields}}
+  rows[#rows+1]=Campaign.pathMap()
+  add('Text','codeTitle','Campaign code',12,0,342)
+  rows[#rows+1]=campaignCodeField('campaignCode',342,64,true)
+  rows[#rows+1]={tag='Text',attributes={id='codeHint',rectAlignment='LowerCenter',offsetXY='0 40',
+    width=342,height=24,fontSize=12,resizeTextForBestFit=true,resizeTextMinSize=9,resizeTextMaxSize=12,
+    color='#244D65',alignment='MiddleLeft',text='Load Code fills in these settings for review.'}}
+  rows[#rows+1]={tag='Button',attributes={id='loadCode',active=false,interactable=false,text='Load Code',
+    onClick='loadCampaignCode',rectAlignment='LowerCenter',offsetXY='-58 8',width=225,height=30,
+    color='#00649F',textColor='white',fontSize=14}}
+  rows[#rows+1]={tag='Button',attributes={id='generateCode',active=false,text='Confirm and post code',
+    onClick='makeCampaignCode',rectAlignment='LowerCenter',offsetXY='-58 8',width=225,height=30,
+    color='#247322',textColor='white',fontSize=14}}
+  rows[#rows+1]={tag='Button',attributes={id='closeCode',text='Done',onClick='campaignCodeDone',
+    rectAlignment='LowerCenter',offsetXY='0 8',width=342,height=30,color='#265675',textColor='white',fontSize=14}}
+  uiTable[#uiTable+1]={tag='Button',attributes={id='journalButton',active=false,text='Campaign code',
+    onClick='showCampaignHistory',rectAlignment='LowerRight',width=142,height=28,offsetXY='-58 10',
+    fontSize=14,color='#265675',textColor='white'}}
+  uiTable[#uiTable+1]={tag='Panel',attributes={id='historyPanel',active=false,width=366,height=600,
+    rectAlignment='LowerRight',offsetXY='-318 0',color='#F4F4F4'},children=rows}
+  picker[#picker+1]={tag='Button',attributes={id='historyButton',active=false,width=288,height=30,
+    rectAlignment='LowerCenter',offsetXY='0 52',color='#536575',textColor='white',fontSize=14,
+    text='Custom Scenario Settings',onClick='showCampaignHistory'}}
+  picker[#picker+1]=campaignCodeField('chapterCode',288,52,false)
+end
+
+function Campaign.hasCode()
+  return (Campaign.code or ''):find('%S')~=nil
+end
+
+function Campaign.updateCodeButtons()
+  local inline=options.campaign and options.chapter==1 and Campaign.hasCode()
+  for color in pairs(manualSeats) do
+    UI.setAttribute('manualContinue'..color,'text',inline and 'Load Code' or 'Continue')
+  end
+  UI.setAttribute('loadCode','interactable',not inline and Campaign.hasCode())
+end
+
+function focusCampaignCode(_,_,id)
+  if round==0 then UI.setAttribute(id..'Hint','active',false) end
+end
+
+function blurCampaignCode(_,text,id)
+  if round==0 then UI.setAttribute(id..'Hint','active',(text or '')=='') end
+end
+
+function editCampaignCode(_,text,id)
+  if round~=0 or setupInProgress or not options.campaign or not manualSeats then return end
+  if id~=(options.chapter==1 and 'chapterCode' or 'campaignCode') then return end
+  Campaign.code=text
+  UI.setAttribute(id..'Hint','active',false)
+  Campaign.updateCodeButtons()
+end
+
+function Campaign.clearCode()
+  Campaign.code=''
+  for _,id in ipairs({'chapterCode','campaignCode'}) do
+    UI.setAttribute(id,'text','')
+    UI.setAttribute(id..'Hint','active',true)
+  end
+end
+
+function campaignCodeDone()
+  UI.setAttribute('historyPanel','active',false)
+end
+
+function showCampaignHistory()
+  if setupInProgress or not options.campaign or (not manualSeats and round<1) then return end
+  local enabled=string.lower(tostring(UI.getAttribute('historyPanel','active')))~='true'
+  UI.setAttribute('historyPanel','active',enabled)
+  if enabled and round>0 and options.lastCampaignCode then Campaign.showFinalCode() end
+end
+
+function Campaign.finish()
+  if not options.campaign or round~=Campaign.lastRound() then return end
+  UI.setAttribute('historyPanel','active',true)
+  UI.setAttribute('journalButton','active',true)
+  if options.lastCampaignCode then Campaign.showFinalCode()
+  elseif not Campaign.journal then Campaign.nextEntry() end
+end
+
+function Campaign.showFinalCode()
+  UI.setAttribute('storyMap','active',false)
+  UI.setAttribute('loadCode','active',false)
+  UI.setAttribute('rewardFields','active',false)
+  UI.setAttribute('generateCode','active',false)
+  UI.setAttribute('codeTitle','text','Scenario '..math.min(options.chapter+1,6)..'  /  Campaign code')
+  UI.setAttribute('codeTitle','rectAlignment','LowerLeft')
+  UI.setAttribute('codeTitle','offsetXY','12 95')
+  UI.setAttribute('historyPanel','offsetXY','-10 44')
+  UI.setAttribute('historyPanel','height',128)
+  UI.setAttribute('closeCode','text','Done')
+  UI.setAttribute('closeCode','width',342)
+  UI.setAttribute('closeCode','offsetXY','0 8')
+  UI.setAttribute('campaignCode','readOnly',true)
+  UI.setAttribute('campaignCode','text',options.lastCampaignCode)
+  UI.setAttribute('campaignCodeHint','active',false)
+  UI.setAttribute('campaignCodeFrame','active',true)
+  UI.setAttribute('codeHint','text','Saved in chat. Copy this code before leaving.')
+  UI.setAttribute('codeHint','active',true)
+end
+
+function Campaign.readHistory(n,target)
+  local options=target or options
+  options.unlocked,options.plotCards={},{}
+  options.rescued={}
+  if n==1 then options.pastPlots,options.newPlots='','' return true end
+  if not Campaign.validSheet(options) then return false end
+  if n>=3 then
+    for i,entry in ipairs(Campaign.rescued) do
+      if checkToggle('rescue'..i) then table.insert(options.rescued,entry[1]) end
+    end
+    if n==4 and #options.rescued>4-#getSeatedPlayers() then
+      broadcastToAll('Leave one unrescued assistant per player for Chapter 4.')
+      return false
+    end
+  end
+  for i,entry in ipairs(Campaign.earned) do
+    if i<=3*n-1 and checkToggle('earned'..entry[1]) then options.unlocked[entry[1]]=true end
+  end
+  local used={}
+  for _,field in ipairs({'pastPlots','newPlots'}) do
+    local text=options[field] or ''
+    options[field]=text
+    for number in text:gmatch('%d+') do
+      local id=Campaign.plots[tonumber(number)]
+      if not id or used[id] then
+        broadcastToAll('Check the plot numbers. '..number..' is repeated or has no card.')
+        UI.setAttribute('historyPanel','active',true)
+        return false
+      end
+      used[id]=true
+      if field=='newPlots' then table.insert(options.plotCards,id) else options.unlocked[id]=true end
+    end
+  end
+  local recipients = Campaign.plotRecipients()
+  if #recipients ~= 2 then
+    options.plotSeat = nil -- Campaign setup uses the sole player, even if they move from Red to Blue.
+  elseif options.plotSeat ~= recipients[1] and options.plotSeat ~= recipients[2] then
+    options.plotSeat = recipients[1]
+  end
+  return true
+end
+
+function Campaign.controls(picker,uiTable)
+  local function dropdown(id, y, labels)
+    local list = {}
+    for i, label in ipairs(labels) do
+      list[i] = {tag='Option', value=label, attributes={ selected=i==1 }}
+    end
+    table.insert(picker,flatDropdown({
+      id=id, active=false, rectAlignment='LowerCenter', offsetXY='0 '..y,
+      width=288, height=32, fontSize=15, itemHeight=30, dropdownHeight=30*#labels+4,
+      onValueChanged='campaignSetting'
+    }, list))
+  end
+  local scenarios = {}
+  for i=1,6 do scenarios[i] = 'Scenario ' .. i end
+  dropdown('chapterChoice',92,scenarios)
+  dropdown('chapterMode',128,{'Normal','Student','Arnakologist'})
+  Campaign.history(picker,uiTable)
+end
+
+function Campaign.layout()
+  -- The picker is bottom aligned. Reserve one row above Back and Continue.
+  local campaign=options.campaign
+  local y=campaign and 90 or 52
+  UI.setAttribute('historyPanel','active',false)
+  UI.setAttribute('chapterCodeFrame','active',campaign and options.chapter==1)
+  UI.setAttribute('historyButton','active',campaign and options.chapter>1)
+  for _,color in ipairs(COLOR_LIST) do
+    if manualSeats[color] then
+      UI.setAttribute('manualTitle'..color,'text',campaign and 'Choose Chapter' or 'Choose your leader')
+      UI.setAttribute('manualRow'..color,'offsetXY','0 '..y)
+      y=y+40
+    end
+  end
+  for _,id in ipairs({'chapterModeFrame','chapterChoiceFrame'}) do
+    UI.setAttribute(id,'active',campaign)
+    if campaign then
+      UI.setAttribute(id,'offsetXY','0 '..y)
+      y=y+36
+    end
+  end
+  UI.setAttribute('continueMenu','height',y+(campaign and 42 or 40))
+  Campaign.updateCodeButtons()
+  if campaign then Campaign.historyLayout(options.chapter) end
+end
+
+function Campaign.historyLayout(n)
+  local playing=round>0
+  local history=n>1
+  local chooseRecipient=history and #Campaign.plotRecipients()==2
+  UI.setAttribute('historyPanel','offsetXY',playing and '-10 44' or '-318 0')
+  UI.setAttribute('rewardFields','active',true)
+  UI.setAttribute('earnedTitle','text',playing and 'Check all rewards earned so far' or 'Earlier rewards to mix into the market')
+  UI.setAttribute('generateCode','active',playing)
+  UI.setAttribute('campaignCodeFrame','active',not playing)
+  UI.setAttribute('codeHint','active',not playing)
+  UI.setAttribute('loadCode','active',not playing and history)
+  UI.setAttribute('closeCode','width',108)
+  UI.setAttribute('closeCode','offsetXY','117 8')
+  UI.setAttribute('closeCode','text',playing and 'Later' or 'Done')
+  UI.setAttribute('codeTitle','text','Scenario '..n..(playing and (options.chapter==6 and '  /  Replay setup' or '  /  Review next scenario') or '  /  Campaign code'))
+  UI.setAttribute('codeTitle','rectAlignment','LowerLeft')
+  UI.setAttribute('codeTitle','offsetXY',playing and '12 43' or '12 95')
+  UI.setAttribute('codeTitle','fontStyle','Bold')
+  for _,id in ipairs({'earnedTitle','plotLabel','pastLabel','newLabel','pastPlots','newPlots'}) do
+    UI.setAttribute(id,'active',history)
+  end
+  UI.setAttribute('recipientLabel','active',chooseRecipient)
+  UI.setAttribute('plotSeatFrame','active',chooseRecipient)
+  for i=1,4 do UI.setAttribute('rescue'..i,'active',n>=3) end
+  UI.setAttribute('rescueLabel','active',n>=3)
+  for i,entry in ipairs(Campaign.earned) do
+    UI.setAttribute('earned'..entry[1],'active',history and i<=3*n-1)
+  end
+  -- Keep the code field just below the last applicable row.
+  local y=0
+  if history then
+    y=40+25*math.ceil((3*n-1)/2)
+    UI.setAttribute('plotLabel','offsetXY','12 '..-y)
+    y=y+28
+    for i,id in ipairs({'pastPlots','newPlots','plotSeatFrame'}) do
+      UI.setAttribute(id,'offsetXY','-12 '..-y)
+      UI.setAttribute(({'pastLabel','newLabel','recipientLabel'})[i],'offsetXY','12 '..-(y+2))
+      if i<3 or chooseRecipient then y=y+34 end
+    end
+  end
+  if n>=3 then
+    UI.setAttribute('rescueLabel','offsetXY','12 '..-y)
+    for i=1,4 do UI.setAttribute('rescue'..i,'offsetXY',(10+((i-1)%2)*178)..' '..-(y+26+math.floor((i-1)/2)*25)) end
+    y=y+78
+  end
+  UI.setAttribute('openStoryMap','active',history)
+  UI.setAttribute('storyMap','active',playing)
+  local height=y+(history and 42 or 0)
+  UI.setAttribute('rewardFields','height',math.max(1,height))
+  UI.setAttribute('historyPanel','height',height+(playing and 74 or 128))
+end
+
+function campaignSetting(_,value,id)
+  if not options.campaign or not (manualSeats or Campaign.journal) or setupInProgress then return end
+  local options=Campaign.journal or options
+  if id == 'chapterChoice' then
+    local chapter=tonumber(value:match('^Scenario ([1-6])$'))
+    if chapter and chapter~=options.chapter then
+      Campaign.clearCode()
+      options.chapter=chapter
+      Campaign.layout()
+    end
+  elseif id == 'chapterMode' then options.chapterMode = value
+  elseif id == 'plotSeat' then
+    local index = tonumber(value)
+    local recipients = Campaign.plotRecipients()
+    if #recipients == 2 and index and recipients[index + 1] then
+      options.plotSeat = recipients[index + 1]
+      UI.setAttribute(id, 'value', index)
+    end
+  elseif id=='newPlots' or id=='pastPlots' then
+    options[id]=value
+    UI.setAttribute(id,'text',value)
+    Campaign.showStars(options)
+  end
+end
+
+function Campaign.configure()
+  local n = options.chapter or 1
+  options.board = (n == 1 or n == 3) and 1 or 2
+  options.researchTrack = Campaign.tracks[n]
+  options.staff = 1
+  if n==1 then options.storyMarks,options.sheet,options.plotOrigins={},nil,nil end
+  options.chapterPaths=Campaign.completedPaths(options.storyMarks or {})
+end
+
+function Campaign.lastRound()
+  return options.campaign and options.chapter == 2 and 4 or 5
+end
 
 function createGlobalXml(onReady)
   local uiTable = {}
@@ -1395,6 +2287,7 @@ function createGlobalXml(onReady)
       onClick = "menuOptions", text = "Back", color = "#536575", textColor = "white", fontSize = 15
     } },
   }
+  Campaign.controls(picker,uiTable)
   for _, color in ipairs(COLOR_LIST) do
     table.insert(picker, { tag = "Button", attributes = {
       id = "manualContinue" .. color, visibility = color,
@@ -1421,20 +2314,12 @@ function createGlobalXml(onReady)
         alignment = "MiddleLeft", resizeTextForBestFit = true, resizeTextMinSize = 9, resizeTextMaxSize = 15,
         text = color, fontSize = 15, fontStyle = "Bold", color = "#243646"
       } },
-      -- Flat fill under the native control keeps the default inset shading off the field.
-      { tag = "Panel", attributes = {
-        rectAlignment = "MiddleRight", width = 174, height = 34,
-        color = "#FFFFFF", raycastTarget = false
-      } },
-      { tag = "Dropdown", attributes = {
-        color = "#FFFFFF00", colors = "#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00",
+      flatDropdown({
         id = "manualChoice" .. color, onMouseDown = "focusManualLeader",
         onValueChanged = "pickManualLeader",
         rectAlignment = "MiddleRight", width = 174, height = 34, fontSize = 15,
-        dropdownHeight = 340, itemHeight = 28, scrollSensitivity = 28,
-        textColor = "#203648", itemTextColor = "#203648", arrowColor = "#295775",
-        dropdownBackgroundColor = "#FFFFFF", checkColor = "#00649F"
-      }, children = choices }
+        dropdownHeight = 340, itemHeight = 28, scrollSensitivity = 28
+      }, choices)
     } })
   end
   table.insert(uiTable, { tag = "Panel", attributes = {
@@ -1732,28 +2617,31 @@ function createGlobalXml(onReady)
         tag = "Panel",
         attributes = {
           ignoreLayout = true,
-          offsetXY     = "0 -285",
+          offsetXY     = "0 -270",
           width        = 700,
-          height       = 138,
+          height       = 168,
           color        = "#FFFFFF55"
         },
         children = {
           {
             tag = "Text",
             attributes = {
+              id                 = "SplashCredits",
               width              = 652,
-              height             = 118,
+              height             = 148,
               rectAlignment      = "MiddleCenter",
               alignment          = "MiddleLeft",
               fontSize           = 17,
               color              = "#202020",
               horizontalOverflow = "Wrap",
               verticalOverflow   = "Truncate",
-              text               = [[Includes Expedition Leaders, The Missing Expedition,
-Twisted Paths, Surprise Shipment, and promo cards.
-
+              text               = [[Some component images are from the mod by Splooze.
+Thanks to MrStump for the table.
 Original scripted mod by jkk.
-Complete edition by Chr1Z and Zenith.]]
+Complete edition by Chr1Z and Zenith
+
+Twisted Paths Boards +
+Surprise Shipment are from Juice.]]
             }
           }
         }
@@ -1774,6 +2662,7 @@ Complete edition by Chr1Z and Zenith.]]
 
   local assets = UI.getCustomAssets()
   local needed = {
+    arnakStorySheet = 'https://steamusercontent-a.akamaihd.net/ugc/2496761664832541999/794EE8DA614FB4125B2793467EEC9EC399C3E014/',
     [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/13096551624794766537/6416EC140C05C9F0FCB4FEAFA9CF2F228F0D7109/",
     arnakHandoff1 = "https://steamusercontent-a.akamaihd.net/ugc/9600850421565120404/E5830CFFF7B95BFCADC4AA01667FD0AF9304403F/",
     arnakHandoff2 = "https://steamusercontent-a.akamaihd.net/ugc/11784461133615971590/AE86FE136A0D2906B85EC01460AC2F7E1A5AAE40/"
@@ -1822,6 +2711,7 @@ function uiOff()
   UI.setAttribute('optionsMenuRight', 'active', false)
   UI.setAttribute('optionsMenuButtons', 'active', false)
   UI.setAttribute('continueMenu', 'active', false)
+  UI.setAttribute('historyPanel','active',false)
   manualSeats = nil
   UI.setAttribute('soloMenu', 'active', false)
   for _, color in ipairs(COLOR_LIST) do UI.setAttribute('leaderDraft' .. color, 'active', false) end
@@ -1833,6 +2723,7 @@ function menuClose()
 end
 
 function menuOptions()
+  if Campaign.pending then return end
   if options.leaders == 'draft' then leaderDraftOffers, leaderDraftPicks = {}, {} end
   uiOff()
   if round == 0 then Turns.enable = false end
@@ -1912,7 +2803,10 @@ function setupGame()
   end
 
   if options.campaign then
+    if setupDecks() == 1 then setupInProgress = false return 1 end
+    wait(0.4)
     setupArtifactsItemsFear()
+    if setupResearchTrack() == false then setupInProgress = false return 1 end
     wait(0.1)
     setupPlayerAreas()
     wait(0.1)
@@ -2118,7 +3012,7 @@ local function seatPlayersForSetup()
   end
 
   for _, player in ipairs(players) do
-    if not PLAYER_VARS[player.color] then
+    if not PLAYER_VARS[player.color] or (options.campaign and player.color=='Red') then
       local color = table.remove(openColors, 1)
       if not color or Player[color].seated then
         broadcastToAll(SEATING_REQUIRED)
@@ -2263,6 +3157,7 @@ function detectSeatedPlayers()
     table.remove(absentColors, 1)
   end
 
+  if options.campaign then Campaign.prepare() end
   -- delete not seated
   for _, playerColor in ipairs(absentColors) do
     for _, object in ipairs(getObjectFromGUID(PLAYER_VARS[playerColor].allZoneGuid).getObjects()) do
@@ -2404,7 +3299,8 @@ function setupResearchTrack()
 
   bonusBag.shuffle()
 
-  for i, list in ipairs(trackInfo.bonusPositions) do
+  local skipBonuses = options.campaign and (options.chapter == 1 or options.chapter == 4)
+  for i, list in ipairs(skipBonuses and {} or trackInfo.bonusPositions) do
     if i == 4 then
       for _, pos in ipairs(list) do
         for j = 1, #seatedPlayerColors do
@@ -2476,10 +3372,11 @@ function setupResearchTrack()
         rotation = facedown
       })
     end
-  else
+  elseif not (options.campaign and options.chapter == 6) then
     for _, data in ipairs(trackInfo.templeTileData) do
       for _, templeTilePosition in ipairs(data.positions) do
-        for i = 1, #seatedPlayerColors do
+        local count = options.campaign and options.chapter == 3 and data.value == 2 and 1 or #seatedPlayerColors
+        for i = 1, count do
           spawnObjectData({
             data     = tileSpawnData[tostring(data.value)],
             position = templeTilePosition:setAt("y", tileY + (i - 1) * 0.11)
@@ -2506,7 +3403,41 @@ function setupResearchTrack()
   end
 
   -- maybe place assistants equal to the number of players
-  if trackInfo.assistantPos then
+  if options.campaign then
+    -- Separate rescued assistants before selecting the new rescue pile.
+    local bag=getObjectFromGUID(BAG_GUIDS.campaignItems)
+    local rescue=getObjectFromGUID(EXPANSION_DECKS.missingExpedition.assistants)
+    local available,earned={},{}
+    for _,id in ipairs(options.rescued) do earned[id]=true end
+    for _,entry in ipairs(rescue.getObjects()) do
+      if not earned[entry.guid] then table.insert(available,entry.guid) end
+    end
+    local function take(id,pos,rot)
+      local obj
+      if not rescue.isDestroyed() and rescue.type=='Deck' then
+        local pair=rescue.getQuantity()==2
+        obj=rescue.takeObject({guid=id,position=pos,rotation=rot,smooth=false})
+        if pair then wait(0.2) end
+      else
+        obj=getObjectFromGUID(id)
+        obj.setRotation(rot)
+        obj.setPosition(pos)
+      end
+      return obj
+    end
+    for _,id in ipairs(options.rescued) do
+      local obj=take(id,Vector(-30,2,40),faceup)
+      wait(0.1)
+      decks.assistants.putObject(obj)
+    end
+    if trackInfo.assistantPos then
+      for i=1,#seatedPlayerColors-1 do
+        take(table.remove(available),Vector(trackInfo.assistantPos)+Vector(0,i*0.24,0),Vector(0,90,0))
+      end
+    end
+    if #available>1 then bag.putObject(rescue)
+    elseif #available==1 then bag.putObject(getObjectFromGUID(available[1])) end
+  elseif trackInfo.assistantPos then
     local remaining = moveSetupCardsToTrack(decks.assistants, #seatedPlayerColors, Vector(trackInfo.assistantPos),
       Vector(0, 90, 0))
     if not remaining then
@@ -2597,7 +3528,7 @@ function setupArtifactsItemsFear()
     end
 
     -- maybe add cards from "Missing Expedition"
-    if options.expansions.missingExpedition then
+    if options.expansions.missingExpedition and not options.campaign then
       result = AllCardsBag.call("getCardsByExpansionAndType", { expansion = "Missing Expedition", type = cardType })
       addCardsToList(cardList, result)
     end
@@ -2617,6 +3548,17 @@ function setupArtifactsItemsFear()
       addCardsToList(cardList, result)
     end
 
+    if options.campaign then
+      local prefix = cardType=='Item' and '21' or '22'
+      for id in pairs(options.unlocked) do
+        if id:sub(1,2)==prefix then table.insert(cardList,id) end
+      end
+    end
+    if options.campaign and options.chapter == 3 and options.chapterMode == 'Student' then
+      for i = #cardList,1,-1 do
+        if cardList[i]=='0215' or (#seatedPlayerColors==3 and cardList[i]=='0210') then table.remove(cardList,i) end
+      end
+    end
     if cardType == "Item" then
       for i = #cardList, 1, -1 do
         if reservedItems[cardList[i]] then table.remove(cardList, i) end
@@ -2797,7 +3739,7 @@ function setupDecks()
   end
 
   -- Go through the expansion dictionary which holds multiple dictionaries containing the guids for various expansion decks/items
-  for _, subTable in pairs(EXPANSION_DECKS) do
+  for expansion, subTable in pairs(EXPANSION_DECKS) do
     for option, guid in pairs(subTable) do
       local expansionDeck = getObjectFromGUID(guid)
       local deck = nil
@@ -2814,17 +3756,25 @@ function setupDecks()
         end
       end
 
-      if deck == nil then
-        broadcastToAll('Cannot find ' .. option .. ' deck. Please reload the mod.')
-        return 1
-      elseif expansionDeck == nil then
-        broadcastToAll('Cannot find ' .. option .. ' expansion deck. Please reload the mod.')
+      if not expansionDeck then
+        broadcastToAll('Missing '..expansion..' '..option..' pile. Please reload before setup.')
         return 1
       end
-      deck.unlock()
-      decks[option] = deck
-
-      deck.putObject(expansionDeck)
+      if options.campaign and expansion == 'missingExpedition' and option ~= 'guardians' and option ~= 'idols' then
+        if option == 'assistants' then
+          expansionDeck.shuffle()
+          expansionDeck.setPosition(Vector(-32,1.7,47))
+        else
+          expansionDeck.destruct()
+        end
+      elseif deck == nil then
+        broadcastToAll('Cannot find ' .. option .. ' deck. Please reload the mod.')
+        return 1
+      else
+        deck.unlock()
+        decks[option] = deck
+        deck.putObject(expansionDeck)
+      end
     end
   end
 
@@ -2852,7 +3802,19 @@ function confirmOpeningHotseat(player)
   end
 end
 
+function Hotseat.isCoop()
+  return options.campaign and #seatedPlayerColors == 3
+end
+
+function Hotseat.sharesCoopSeat(clickColor, targetColor)
+  if not Hotseat.isCoop() or clickColor == 'Red' or targetColor == 'Red'
+      or not isSeated(clickColor) or not isSeated(targetColor) then return false end
+  local id = Player[clickColor].steam_id
+  return id ~= nil and id ~= '' and id ~= '0' and Player[targetColor].steam_id == id
+end
+
 local function showHotseatCover(incomingColor, forSetup)
+  if Hotseat.isCoop() then return false end
   local steamId = Player[incomingColor].steam_id
   if not steamId or steamId == '' or steamId == '0' then return false end
   local seats = {}
@@ -2876,6 +3838,35 @@ local function waitForOpeningHotseat()
   if not showHotseatCover(firstPlayerColor, true) then return false end
   while not openingHotseatReady do coroutine.yield(0) end
   acknowledgedOpeningSeat = firstPlayerColor
+  return true
+end
+
+local function setupAssistantMarket()
+  -- Build the three piles from the shuffled deck after any track-specific cards were removed.
+  local assistantDeck = decks.assistants
+  local assistantData = assistantDeck and assistantDeck.getData()
+  local assistants = assistantData and assistantData.ContainedObjects
+  if not assistants or #assistants < 6 then
+    broadcastToAll('Cannot find enough assistants to set up the market. Please reload the mod.')
+    setupInProgress = false
+    return
+  end
+
+  local pileSize = math.floor(#assistants / 3 + 0.5)
+  local scale = assistantDeck.getScale()
+  local piles = {}
+  for i, position in ipairs(ASSISTANT_POSITIONS) do
+    local first = (i - 1) * pileSize + 1
+    local last = i == #ASSISTANT_POSITIONS and #assistants or i * pileSize
+    piles[i] = setupDeckPile(assistantData, scale, first, last, Vector(position), faceup)
+  end
+
+  assistantDeck.destruct()
+  wait(0.05)
+  for _, pile in ipairs(piles) do
+    spawnObjectData({ data = pile })
+  end
+
   return true
 end
 
@@ -2908,30 +3899,7 @@ function setupMiscThings()
     end
   end
 
-  -- Build the three piles from the shuffled deck after any track-specific cards were removed.
-  local assistantDeck = decks.assistants
-  local assistantData = assistantDeck and assistantDeck.getData()
-  local assistants = assistantData and assistantData.ContainedObjects
-  if not assistants or #assistants < 6 then
-    broadcastToAll('Cannot find enough assistants to set up the market. Please reload the mod.')
-    setupInProgress = false
-    return
-  end
-
-  local pileSize = math.floor(#assistants / 3 + 0.5)
-  local scale = assistantDeck.getScale()
-  local piles = {}
-  for i, position in ipairs(ASSISTANT_POSITIONS) do
-    local first = (i - 1) * pileSize + 1
-    local last = i == #ASSISTANT_POSITIONS and #assistants or i * pileSize
-    piles[i] = setupDeckPile(assistantData, scale, first, last, Vector(position), faceup)
-  end
-
-  assistantDeck.destruct()
-  wait(0.05)
-  for _, pile in ipairs(piles) do
-    spawnObjectData({ data = pile })
-  end
+  if not setupAssistantMarket() then return end
 
   -- fill market
   wait(0.4)
@@ -3083,7 +4051,7 @@ end
 
 function onClick_resourceBag(clickColor, remove, playerColor, resource, useSuitcase)
   if not doneLoading then return end
-  if Hotseat.actor(clickColor) ~= playerColor then return end
+  if Hotseat.actor(clickColor) ~= playerColor and not Hotseat.sharesCoopSeat(clickColor, playerColor) then return end
 
   if remove then
     loseResource(resource, playerColor, useSuitcase)
@@ -3131,13 +4099,26 @@ local function prepareRivalDeck(bag, actions, actionCounts, templeCard)
   for i = 3, 1, -1 do
     for _ = 1, actionCounts[i] do
       local actionType = table.remove(actionTypes, math.random(#actionTypes))
-      local guid = actions.colored[actionType][SOLO_ACTION_COLORS[i]]
+      local chapter = options.campaign and options.chapter
+      local replacement = ({[1]='item',[2]='research',[6]='research'})[chapter]
+      local replace = (actionType=='site' and (chapter==1 or chapter==6)) or (actionType=='guardian' and chapter==2)
+      local guid = replace and actions.colored[replacement].green or actions.colored[actionType][SOLO_ACTION_COLORS[i]]
       local card = otherActionCards.takeObject({ guid = guid, smooth = false })
       repeat coroutine.yield(0) until not card.spawning
-      actionDeck.putObject(card)
+      if chapter==4 and actionType=="guardian" then bag.putObject(card) else actionDeck.putObject(card) end
     end
   end
 
+  if options.campaign and options.chapter==5 then
+    wait(0.2)
+    for _, card in ipairs(actionDeck.getObjects()) do
+      if card.description=='arch' and card.gm_notes=='c' then
+        local removed=actionDeck.takeObject({guid=card.guid,position=solo.deckPositions[2],rotation=faceup,smooth=false})
+        if options.chapterMode~='Arnakologist' then bag.putObject(removed) end
+        break
+      end
+    end
+  end
   if templeCard then takeTempleAction(bag, templeCard, actionDeck) end
 
   wait(1.4)
@@ -3149,33 +4130,350 @@ local function prepareRivalDeck(bag, actions, actionCounts, templeCard)
   return otherActionCards
 end
 
-function setupCampaignMisc()
-  local campaignBag = getObjectFromGUID(BAG_GUIDS.campaignItems)
+-- Each chapter starts from the same unplayed save. Keep unused story assets in the bag.
+local function campaignTake(stack, pos, rotation, id)
+  if type(id) == 'number' or id == '1eee42' then
+    for _, card in ipairs(stack.getData().ContainedObjects) do
+      if card.CardID == id or (id == '1eee42' and (card.CardID == 72100 or card.CardID == 1803)) then
+        id = card.GUID
+        break
+      end
+    end
+    if type(id) == 'number' then
+      broadcastToAll('Missing campaign guardian (card ID ' .. id .. ').')
+      return
+    end
+  end
+  local piece = stack.takeObject({guid=id, position=pos, rotation=rotation or faceup, smooth=false})
+  return piece
+end
 
-  -- shuffle bonus encounter cards and reposition them to make space for the chapter 6 deck
-  for i = 1, 5 do
-    local zone = getObjectFromGUID(DECK_ZONE_GUIDS["bonus" .. i])
-    for _, obj in ipairs(zone.getObjects()) do
-      if obj.type == "Deck" then
-        obj.setPosition(obj.getPosition() + Vector(-4.0, 0, 0))
-        obj.shuffle()
+function Campaign.prepare()
+  local n = options.chapter
+  local main = getObjectByTag('MainBoard')
+  if main.getStateId() ~= options.board then boards.board = main.setState(options.board) end
+  -- Save an unused color before detectSeatedPlayers removes its mat and figures.
+  if n == 4 or n == 5 or n == 6 then
+    for _, color in ipairs(COLOR_LIST) do
+      if color ~= 'Red' and not isSeated(color) then
+        local pawn = getObjectFromGUID(PLAYER_VARS[color].pawns[1])
+        if pawn then Campaign.figure = pawn.getData() break end
       end
     end
   end
+end
 
-  -- place the chapter 6 encounter deck on the board
-  campaignBag.takeObject({
-    position = { 18.5, 1.54, 47 },
-    guid     = '0ac1dc',
-    smooth   = false,
-    rotation = { 0, 180, 180 }
-  })
+Campaign.soloOverview = {'126c5d','3b4632','fff065','518061','28886a','11f428'}
+Campaign.coopOverview = {'79a528','af1f14','e4bd46','3e73f0','f844c3','b56bea'}
+
+function Campaign.storyDecks()
+  local n = options.chapter
+  local bag = getObjectFromGUID(BAG_GUIDS.campaignItems)
+  local coop = #seatedPlayerColors == 3
+  local chapterDecks = {'40e930','c7741d','18e055','ea2b73','695842'}
+  local enc
+  for i,id in ipairs(chapterDecks) do
+    local deck = getObjectFromGUID(id)
+    if i == n then enc = deck elseif deck then bag.putObject(deck) end
+  end
+  if n == 6 then enc = campaignTake(bag,Vector(0,2,47),facedown,'0ac1dc') end
+  local overview = campaignTake(bag,Vector(37,2,46),faceup,
+    ({'7e55f6','2f7531','248eeb','f1bd54','78cbcd','74971a'})[n])
+  wait(0.4)
+  campaignTake(overview,Vector(28,1.65,46),faceup,(coop and Campaign.coopOverview or Campaign.soloOverview)[n])
+  wait(0.2)
+  local unused = getObjectFromGUID((coop and Campaign.soloOverview or Campaign.coopOverview)[n])
+  if unused then bag.putObject(unused) end
+  if coop then
+    local pigeons = campaignTake(bag,Vector(-14,2,38),faceup,'20c269')
+    wait(0.3)
+    local function pigeonPos(i)
+      return getObjectFromGUID(PLAYER_VARS[seatedPlayerColors[i]].playAreaZoneGuid).getPosition() + Vector(-13,0,0)
+    end
+    local other = pigeons.getObjects()[2].guid
+    campaignTake(pigeons,pigeonPos(1):setAt('y',2),faceup)
+    wait(0.2)
+    local second = getObjectFromGUID(other)
+    if second then second.setPosition(pigeonPos(2):setAt('y',2)) second.setRotation(faceup) end
+  end
+  enc.setPosition(Vector(-15,1.65,46))
+  if n ~= 6 then enc.shuffle() end
+  return enc
+end
+
+local function campaignCard(id,pos)
+  return AllCardsBag.call('spawnCardList',{cardList={id},position=pos,rotation=faceup})
+end
+
+local function campaignMarker(name,pos,tint,scale)
+  local t = spawnObject({type='BlockSquare',position=pos,scale=scale or {0.45,0.12,0.45}})
+  t.setName(name)
+  t.setColorTint(tint)
+  return t
+end
+
+local function campaignTile(value,pos)
+  for _, obj in ipairs(getObjectFromGUID(BAG_GUIDS.miscTokens).getData().ContainedObjects) do
+    if obj.Tags and obj.Tags[1]=='temple' and obj.Description==tostring(value) then
+      obj.GUID=nil
+      return spawnObjectData({data=obj,position=pos,rotation=faceup})
+    end
+  end
+end
+
+function Campaign.sites(enc)
+  local n, humans = options.chapter, #seatedPlayerColors-1
+  local data = getBoardData()
+  local bag = getObjectFromGUID(BAG_GUIDS.campaignItems)
+  local hard = options.chapterMode=='Arnakologist'
+  local abandoned = {}
+  local market = hard and decks.artifacts or decks.items
+  if n == 2 then
+    for _, card in ipairs(market.getObjects()) do
+      if tonumber((JSON.decode(card.gm_notes or '{}') or {}).cost)==3 then
+        table.insert(abandoned,card.guid)
+      end
+    end
+    if #abandoned < 12 then
+      broadcastToAll('Chapter 2 needs twelve cost-3 cards. Enable more card expansions before setup.')
+      return false
+    end
+  end
+  local function encounter(pos,id)
+    local piece = campaignTake(enc,pos,facedown,id)
+    if piece then piece.addTag('chapterEncounter') end
+  end
+  for level,sites in ipairs({data.lvl1,data.lvl2}) do
+    for i,site in ipairs(sites) do
+      local p=site.pos
+      local function idol(offset,rot) campaignTake(decks.idols,p+offset,rot) end
+      local col=(i-1)%4+1
+      if n==1 then
+        if level==2 or col==1 or col==4 then
+          encounter(p)
+          if level==2 then idol(SITE_OFFSETS.idolMiddle,faceup) end
+        else idol(SITE_OFFSETS.idolMiddle,facedown) end
+      elseif n==2 then
+        local supplyPos=level==1 and p+Vector(0,0,0.95) or p
+        campaignTake(market,supplyPos,faceup,table.remove(abandoned))
+        if level==2 then idol(SITE_OFFSETS.idolMiddle,faceup) end
+      elseif n==3 and (col==1 or (col==4 and humans==2)) then
+        local row=level==2 and 3 or (i>4 and 2 or 1)
+        local ids=col==1 and {'f71379','db2bf3','3b6bd8'} or {'1d796c','b52560','4bae7c'}
+        encounter(p)
+        campaignTake(level==2 and decks.sites2 or decks.sites1,p+Vector(0,0.35,0),faceup,ids[row])
+        for j=1,(row==3 and 3 or 2) do
+          campaignTake(decks.guardians,p+Vector(0,0.45+j*0.2,0),facedown)
+        end
+      elseif n==4 and level==1 and (i==6 or i==7) then
+        campaignTake(decks.guardians,p,facedown)
+        campaignTake(decks.sites1,p+Vector(0,0.4,0),facedown,i==6 and '1eee42' or '4e4290')
+      elseif n==5 and level==1 then
+        encounter(p)
+      elseif n==6 and level==1 then
+        local path=i>4 and i-4 or i+4
+        if options.chapterPaths[path] then
+          if enc.isDestroyed() or enc.type~='Deck' then
+            local last=getObjectFromGUID(Campaign.pathCards[path])
+            if last then last.setPosition(p) last.setRotation(facedown) last.addTag('chapterEncounter') end
+          else
+            local pair=enc.getQuantity()==2
+            encounter(p,Campaign.pathCards[path])
+            if pair then wait(0.15) end
+          end
+        else idol(SITE_OFFSETS.idolMiddle,facedown) end
+      elseif level==2 then
+        idol(SITE_OFFSETS.idolLeft,faceup)
+        idol(SITE_OFFSETS.idolRight,facedown)
+      else idol(SITE_OFFSETS.idolMiddle,faceup) end
+    end
+  end
+  if n==2 or n==4 then
+    local count=humans*4
+    for i=1,enc.getQuantity()-count do
+      campaignTake(enc,Vector(-22,3,43),facedown).destruct()
+    end
+    local reward = campaignCard(n==2 and '2112' or '2107',Vector(26,1.65,-11))
+    wait(0.3)
+    reward.setRotation(Vector(0,90,180))
+    reward.setPosition(Vector(26,1.51,-11))
+    reward.setLock(true)
+    reward.addTag('underEncounters')
+    enc.setRotation(facedown)
+    enc.setPosition(Vector(26,1.85,-11))
+    watchEncounterReward(reward)
+    campaignTake(bag,Vector(20.2,1.78,n==2 and -15 or -6),faceup,n==2 and '5f46af' or '78827c')
+  elseif not enc.isDestroyed() then
+    bag.putObject(enc)
+  elseif n==6 then
+    -- The engine dissolves a two-card deck when the seventh card leaves.
+    for i,id in ipairs(Campaign.pathCards) do
+      local last=not options.chapterPaths[i] and getObjectFromGUID(id)
+      if last then bag.putObject(last) end
+    end
+  end
+  return true
+end
+
+local function campaignFigure(name,pos)
+  local data=Campaign.figure
+  if not data then return campaignMarker(name,pos,'White') end
+  data.GUID=nil
+  data.Tags={'campaign'}
+  data.Nickname=name
+  return spawnObjectData({data=data,position=pos,rotation=faceup})
+end
+
+local function campaignFear(p,rotation)
+  return campaignTake(getObjectFromGUID(BAG_GUIDS.fear),p,rotation)
+end
+
+function Campaign.chapter()
+  local n, humans = options.chapter,#seatedPlayerColors-1
+  local student,hard=options.chapterMode=='Student',options.chapterMode=='Arnakologist'
+  local data,track=getBoardData(),RESEARCH_TRACK_DATA[options.researchTrack]
+  local enc=Campaign.storyDecks()
+  if not Campaign.sites(enc) then return false end
+  local function reward(index,x,z)
+    return campaignCard(Campaign.rewards[n][index],Vector(x,1.7,z))
+  end
+  local function play(i)
+    return getObjectFromGUID(PLAYER_VARS[seatedPlayerColors[i]].playAreaZoneGuid).getPosition():setAt('y',2)
+  end
+  local red=getResearchToken('magnifying','Red')
+  if n==1 then
+    local camp=data.camp[2].pos
+    campaignCard('2118',camp)
+    wait(0.25)
+    campaignTake(decks.sites1,camp+Vector(0,0.4,0),faceup,'1eee42')
+    -- The reverse of a Fear token is the repair marker. Four solo, seven in co-op.
+    for j=1,humans*3+1 do
+      local row = math.floor((j-1)/4)
+      local x = ((j-1)%4-1.5+row*0.5)*0.86
+      campaignFear(camp+Vector(x,1,(row-(humans-1)*0.5)*0.95),facedown).setName('Repair')
+    end
+    -- Keep the printed research costs visible just below each card.
+    local researchGuardians = {
+      {reward = '2113', guardian = 1302, rewardPosition = Vector(15.404, 1.624, 0.435),
+        guardianPosition = Vector(15.429, 1.651, -0.178)},
+      {reward = '2110', guardian = 1303, rewardPosition = Vector(9.475, 1.639, 0.459),
+        guardianPosition = Vector(9.521, 1.666, -0.421)},
+    }
+    for i = 1, humans do
+      local placement = researchGuardians[i]
+      -- Drop each piece from slightly above its resting height.
+      campaignCard(placement.reward, placement.rewardPosition + Vector(0, 0.15, 0))
+      wait(0.2)
+      local guardian = campaignTake(decks.guardians, placement.guardianPosition + Vector(0, 0.15, 0),
+        faceup, placement.guardian)
+      if guardian then guardian.setScale(Vector(1.6, 1, 1.6)) end
+    end
+    campaignTake(getObjectFromGUID(BAG_GUIDS.campaignItems),Vector(13.5,1.9,-18.7),faceup,'3d25c6')
+    reward(4,-24,-37)
+    reward(5,26,10)
+  elseif n==2 then
+    reward(2,-26,-8)
+    reward(3,-26,1)
+    if student then
+      for i=1,humans do campaignTake(decks.guardians,play(i),faceup,i==1 and 1308 or 1302) end
+    elseif hard then
+      local p=red.getPosition()
+      for j=1,7 do campaignFear(p+Vector(0,j*0.28,0)) end
+      red.setPosition(p+Vector(0,2.5,0))
+    end
+  elseif n==3 then
+    reward(1,8,38)
+    reward(2,-26,-8)
+    reward(3,-26,1)
+    for _,z in ipairs({-20.5,-11.45,-3.16}) do
+      for i=1,humans do campaignTile(2,Vector(13.4,1.9+i*0.25,z)) end
+    end
+    campaignTile(11,Vector(solo.acquiredStuffPositions.templeTileGold))
+    if student then
+      for i=1,humans do
+        local p=Vector(i==1 and -26 or 26,1.7,22)
+        campaignCard(i==1 and '0215' or '0210',p)
+        for j=1,2 do campaignTake(getObjectFromGUID('c85087'),p+Vector(j-1,0.6,0)) end
+      end
+    end
+  elseif n==4 then
+    reward(2,-26,-8)
+    reward(3,-26,1)
+    red.setPosition(Vector(-34,2,40))
+    -- The five camp blockers double as wave markers in this chapter.
+    local waves = getObjectFromGUID(BAG_GUIDS.blocking)
+    for _,row in ipairs({1,2,4,5,7}) do
+      local pos = Vector(18.8,2,Vector(track.rows[9-row].paths[1].pos).z)
+      local marker = campaignTake(waves,pos,faceup)
+      marker.setName('Wave')
+      marker.removeTag('blocked')
+      marker.setLock(false)
+    end
+    campaignTake(getObjectFromGUID(BAG_GUIDS.campaignItems),Vector(13,1.9,-27.3),facedown,'3d25c6')
+    for i=1,humans do
+      local color=seatedPlayerColors[i]
+      local pos=Vector(track.rows[hard and 7 or 6].paths[i].pos)
+      getResearchToken('journal',color).setPosition(pos)
+      for j=1,(student and 2 or 1) do
+        campaignTake(decks.idols,play(i)+Vector(4*j,0,0),facedown)
+      end
+      campaignFigure('Professor Kutil',Vector(8.7+(i-1)*7.5,2,-10.5))
+    end
+  elseif n==5 then
+    for i=1,humans do
+      campaignFigure('Supply convoy',data.lvl1[1].pos+Vector(i*1.6-2,1,0))
+    end
+    reward(1,-26,21)
+    reward(2,-26,1)
+    reward(3,25,-5)
+  else
+    campaignFigure('Doctor Havran',Vector(10,2,12)).setColorTint('Red')
+    red.setPosition(track.templePositions[1])
+    for j=1,2 do
+      campaignTile(11,Vector(solo.acquiredStuffPositions.templeTileGold)+Vector(0,j*0.25,0))
+      campaignFear(getMarketPos(j+1)+Vector(0,0.5,4.4))
+    end
+    local pos=Vector(16,2,12)
+    local reserve=moveSetupCardsToTrack(decks.guardians,9*humans,pos,facedown)
+    if not reserve then return false end
+    getObjectFromGUID(BAG_GUIDS.campaignItems).putObject(reserve)
+    getObjectFromGUID(DECK_ZONE_GUIDS.guardians).setPosition(pos)
+    reward(1,-26,1)
+    reward(2,25,-5)
+    reward(3,-26,-8)
+  end
+  if student and (n==1 or n==6) then
+    local eligible=n==1 and {['0110']=true,['0117']=true,['0127']=true}
+      or {['0125']=true,['0140']=true,['1115']=true}
+    local i=1
+    for _,card in ipairs(decks.items.getObjects()) do
+      if eligible[(JSON.decode(card.gm_notes) or {}).id] then
+        local dest=PlayermatApi.getZonePosition(seatedPlayerColors[i],'Deck')
+        campaignTake(decks.items,dest+Vector(0,2,0),facedown,card.guid)
+        i=i+1
+        if i>humans then break end
+      end
+    end
+    decks.items.shuffle()
+  end
+  return true
+end
+
+function setupCampaignMisc()
+  local campaignBag = getObjectFromGUID(BAG_GUIDS.campaignItems)
+
+  if not Campaign.chapter() or not setupAssistantMarket() then
+    setupInProgress = false
+    broadcastToAll('Chapter setup stopped before dealing hands. Check the components above.')
+    return
+  end
 
   -- place the campaign book at the edge of the table
   campaignBag.takeObject({
     position          = { -27.86, 1.50, 50.34 },
     callback_function = function(x)
       x.setLock(true)
+      x.Book.setPage(Campaign.pages[options.chapter]-1)
       x.setPositionSmooth({ 36, 6.80, 55 })
       x.setRotationSmooth({ 60, 180, 0 })
     end,
@@ -3193,75 +4491,19 @@ function setupCampaignMisc()
     guid              = 'c64617',
   })
 
-  -- place the overview cards in two rows below the campaign book
-  local overViewGuids = { '7e55f6', '2f7531', '248eeb', 'f1bd54', '78cbcd', '74971a' }
-  local startLoc = { 33.0, 1.55, 47.0 }
-  local newLoc = {}
-  for i, g in ipairs(overViewGuids) do
-    if i <= 3 then
-      newLoc = { startLoc[1] + (8 * (i - 1)), startLoc[2], startLoc[3] }
-    else
-      newLoc = { startLoc[1] + (8 * (i - 4)), startLoc[2], 40 }
-    end
-    campaignBag.takeObject({
-      position = newLoc,
-      rotation = { 0, 180, 180 },
-      smooth   = false,
-      guid     = g,
-    })
-  end
-
-  -- If two players are playing place the pidgeon TOKEN_GUIDS on the board
-  if #seatedPlayerColors == 3 then
-    campaignBag.takeObject({
-      position = { -15, 1.51, 36.50 },
-      rotation = { 0, 180, 180 },
-      guid     = '20c269',
-    })
-  end
-
-  -- Iterate through the expansion decks and grab the decks containing the expansion content (idols, assistants, guardians, sties)
-  -- Grab the decks of the base game belonging to each of those types, then add the expansion decks to the base decks
-  local baseDeck = nil
-  local expDeck = nil
-  for key, value in pairs(EXPANSION_DECKS) do   -- Outer table containing the list of expansions
-    for deckType, guidString in pairs(value) do -- Inner table containing the deck types and guids per expansion from outer table
-      -- Delete the missing expedition site decks as they cannot be used in the campaign
-      if key == 'missingExpedition' and (deckType == 'sites1' or deckType == 'sites2') then
-        getObjectFromGUID(guidString).destruct()
-        -- for idols and assistants, the base deck guids are defined as global variables and not as deck zones
-      elseif deckType == 'idols' then
-        baseDeck = getObjectFromGUID(IDOL_DECK_GUID)
-        expDeck = getObjectFromGUID(guidString)
-        baseDeck.putObject(expDeck)
-      elseif deckType == 'assistants' then
-        baseDeck = getObjectFromGUID(ASSISTANT_DECK_GUID)
-        expDeck = getObjectFromGUID(guidString)
-        baseDeck.putObject(expDeck)
-      else
-        -- for the other deck types, their guids are not stored but instead we have to use their deck zones to grab the deck guid
-        for _, object in ipairs(getObjectFromGUID(DECK_ZONE_GUIDS[deckType]).getObjects()) do
-          if object.type == 'Deck' then
-            baseDeck = object
-            break
-          end
-        end
-        expDeck = getObjectFromGUID(guidString)
-        baseDeck.putObject(expDeck) -- put expansion deck into base deck of the same type
-      end
-    end
-  end
-
-  -- Campaign chapters use the red stack by default. Keep alternatives for chapter swaps.
   local bag = getObjectFromGUID(BAG_GUIDS.solo)
-  local actions = findSoloActions(bag)
-  local extras = prepareRivalDeck(bag, actions, { 0, 5, 0 })
-  extras.setPosition({ -55.79, 1.50, -0.04 })
-  extras.setRotation(faceup)
-  for _, card in ipairs(extras.getObjects()) do
-    if card.gm_notes == 'purple' then
-      extras.takeObject({ guid = card.guid, position = { -47.79, 1.50, -0.04 }, rotation = faceup })
-    end
+  local extras = prepareRivalDeck(bag, findSoloActions(bag), {0,5,0})
+  bag.putObject(extras)
+
+  if #options.plotCards>0 then
+    local color = options.plotSeat
+    if not color or color == 'Red' or not isSeated(color) then color = firstPlayerColor end
+    local cards = AllCardsBag.call('spawnCardList',{cardList=options.plotCards,
+      position=Vector(-21,2,38), rotation=facedown})
+    wait(0.3)
+    DeckLib.placeOrMergeIntoDeck(cards,PlayermatApi.getZonePosition(color,'Deck'),facedown,true)
+    wait(2.6)
+    decks[color]=nil -- resolve the merged deck in dealStartingHand
   end
 
   local hotseatCovered = waitForOpeningHotseat()
@@ -3278,7 +4520,8 @@ function setupCampaignMisc()
   setupInProgress = false
   setupButtons()
   Hotseat.refresh(true)
-  broadcastToAll("Campaign starts! Complete your chapter setup before taking your first turn.")
+  broadcastToAll('Chapter '..options.chapter..' ('..options.chapterMode..') setup complete.')
+  if options.chapter==4 then broadcastToAll('Each player chooses an assistant from the three available piles.') end
   broadcastToAll(getPlayerName(turn, true) .. "'s turn.", turn)
   if hotseatCovered then UI.setAttribute('openingHotseatCover', 'active', false) end
 end
@@ -3529,6 +4772,7 @@ function setupStartingResources()
     end
     startPlayerIndex = 1
     firstPlayerColor = seatedPlayerColors[1]
+    if options.chapter == 4 then return end
   elseif not isStandardSolo() then
     startPlayerIndex = math.random(1, #seatedPlayerColors)
     firstPlayerColor = seatedPlayerColors[startPlayerIndex]
@@ -3549,7 +4793,12 @@ function setupStartingResources()
         end
         if passedFirstPlayer and not (options.campaign and playerColor == 'Red') then
           turnOrder = turnOrder + 1
-          for resource, count in pairs(resourcesPerTurnOrder[turnOrder]) do
+          for resource, baseCount in pairs(resourcesPerTurnOrder[turnOrder]) do
+            local count = baseCount
+            if options.campaign then
+              if options.chapter==5 and options.chapterMode=='Student' then count=count*2 end
+              if (options.chapter==1 or options.chapter==6) and options.chapterMode=='Arnakologist' and resource=='c' then count=count-1 end
+            end
             for j = 1, count do
               gainResource(resource, playerColor)
               wait(0.1)
@@ -3764,6 +5013,32 @@ local function ownsManualSeat(player, color)
   return player.color == color or (id and id ~= "" and id ~= "0" and id == Player[color].steam_id)
 end
 
+function Campaign.updateRecipients(xml,recipients,plotSeat)
+  if #recipients~=2 then return false end
+  local changed=false
+  local function visit(nodes)
+    for _,node in ipairs(nodes) do
+      local attr=node.attributes or {}
+      if attr.id == 'plotSeat' and #recipients == 2 then
+        local names = Campaign.playerNames(recipients)
+        local selectedIndex = recipients[2] == plotSeat and 1 or 0
+        if not node.children or #node.children ~= 2 or tostring(attr.value) ~= tostring(selectedIndex) or node.children[1].value ~= names[1] or node.children[2].value ~= names[2] then
+          node.children = {
+            {tag='Option', value=names[1], attributes={selected=selectedIndex == 0}},
+            {tag='Option', value=names[2], attributes={selected=selectedIndex == 1}},
+          }
+          attr.value = tostring(selectedIndex)
+          changed = true
+        end
+      elseif node.children then
+        visit(node.children)
+      end
+    end
+  end
+  visit(xml)
+  return changed
+end
+
 -- Rebuild the native lists together so all clients see the same available leaders.
 local function updateManualDropdowns()
   local boards, selected, claimed = PlayermatApi.getPlayermats(), {}, {}
@@ -3775,12 +5050,25 @@ local function updateManualDropdowns()
   end
 
   local xml = UI.getXmlTable()
-  local changed = false
+  local recipients = options.campaign and Campaign.plotRecipients() or {}
+  local changed = Campaign.updateRecipients(xml,recipients,options.plotSeat)
   local function visit(nodes)
     for _, node in ipairs(nodes) do
       local attr = node.attributes or {}
       local color = (attr.id or ""):match("^manualChoice(%a+)$")
-      if color and selected[color] then
+      if options.campaign and (attr.id=='chapterMode' or attr.id=='chapterChoice') then
+        local current=attr.id=='chapterMode' and options.chapterMode or 'Scenario '..options.chapter
+        for i,choice in ipairs(node.children) do
+          local active=choice.value==current
+          choice.attributes=choice.attributes or {}
+          choice.attributes.selected=active
+          if active then attr.value=tostring(i-1) end
+        end
+      elseif attr.id=='chapterCode' or attr.id=='campaignCode' then
+        -- Preserve a partly typed code across a leader dropdown rebuild.
+        local activeId=options.chapter==1 and 'chapterCode' or 'campaignCode'
+        attr.text=attr.id==activeId and (Campaign.code or '') or ''
+      elseif color and selected[color] then
         local choices, index = {}, 0
         for state, name in ipairs(manualLeaderNames) do
           local current = selected[color] == state
@@ -3835,7 +5123,7 @@ function focusManualLeader(player, _, id)
 end
 
 function pickManualLeader(player, value, id)
-  if not manualSeats then return end
+  if not manualSeats or setupInProgress then return end
   local color = id:match("^manualChoice(%a+)$")
   if not ownsManualSeat(player, color) then
     refreshManualChoices()
@@ -3866,23 +5154,360 @@ end
 
 local function showManualChoices()
   manualSeats = {}
-  local count = 0
   for _, color in ipairs(COLOR_LIST) do
     if Player[color].seated then
       manualSeats[color] = true
       local name = Player[color].steam_name
       UI.setAttribute("manualName" .. color, "text", name and name ~= "" and name or color)
-      UI.setAttribute("manualRow" .. color, "offsetXY", "0 " .. (52 + count * 40))
-      count = count + 1
     end
     UI.setAttribute("manualRow" .. color, "active", Player[color].seated)
   end
   for color in pairs(manualSeats) do tintManualPicker(color) end
   if manualSeats[Turns.turn_color] then tintManualPicker(Turns.turn_color) end
-  local height = 92 + count * 40
-  UI.setAttribute("continueMenu", "height", height)
+  Campaign.layout()
   refreshManualChoices()
   UI.setAttribute("continueMenu", "active", true)
+end
+
+-- Campaign codes. Keep the order of the lists stable within each format.
+do
+  local codeVersion=4
+  local words = {'COIN','COMPASS','TABLET','ARROW','RUBY','IDOL'}
+  local modes = {'Normal','Student','Arnakologist'}
+  local seats = {'Blue','Yellow','Green'}
+  local expansions = {'expeditionLeaders','missingExpedition','surpriseShipment','promos'}
+  local alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  local function index(list,value)
+    for i,v in ipairs(list) do if v==value then return i end end
+  end
+
+  -- Small numeric labels for matching co-op names and catching transcription errors.
+  local function label(text,limit)
+    local n=0
+    for i=1,#text do n=(n*37+text:byte(i))%limit end
+    return n
+  end
+  local function seatLabel(color)
+    return label((Player[color].steam_name or ''):lower(),32749)
+  end
+
+  -- Small fields share a Base32 character. Keep only the last few bits in the
+  -- buffer so the entire code never has to fit into one Lua number.
+  local plotNumbers={13,15,16,18,19,20,21,23,25,26,29,30,31,36}
+  local function originBits(n)
+    return n<=3 and 0 or n==4 and 1 or 2
+  end
+
+  function Campaign.encode(data)
+    local word=words[data.chapter]
+    local body,buf,bits=word,0,0
+    local function write(value,width)
+      assert(value>=0 and value<2^width and value%1==0)
+      buf=buf+value*2^bits
+      bits=bits+width
+      while bits>=5 do
+        local k=buf%32+1
+        body=body..alphabet:sub(k,k)
+        buf,bits=math.floor(buf/32),bits-5
+      end
+    end
+    local function flag(value) write(value and 1 or 0,1) end
+    write(codeVersion,3)
+    write(index(modes,data.chapterMode)-1,2)
+    flag(#data.players==2)
+    if #data.players==2 then flag(data.plotSeat==data.players[2]) end
+    for _,color in ipairs(data.players) do
+      write(index(seats,color)-1,2)
+      write(data.leaders[color]-1,4)
+      if #data.players==2 then write(data.names[color],15) end
+    end
+    for _,id in ipairs(expansions) do flag(data.expansions[id]) end
+    if data.chapter>1 then
+      for i=1,3*data.chapter-1 do flag(data.unlocked[Campaign.earned[i][1]]) end
+      if data.chapter>=3 then for i=1,4 do flag(data.assistants[i]) end end
+      -- Store card order once. Only older plots need an explicit chapter.
+      for _,field in ipairs({'pastPlots','newPlots'}) do
+        for digits in data[field]:gmatch('%d+') do
+          local n=tonumber(digits)
+          write(index(plotNumbers,n),4)
+          if field=='pastPlots' then write(Campaign.pastChapter(data,n)-1,originBits(data.chapter)) end
+        end
+        write(0,4)
+      end
+      for i=1,6 do
+        local entry=data.sheet and data.sheet[i]
+        local points=entry and tonumber(entry.score)
+        local checks=entry and entry.checks or 0
+        local present=checks~=0 or points~=nil
+        flag(present)
+        if present then
+          write(checks,4)
+          flag(points)
+          if points then
+            local half=points*2
+            local short=half>=-128 and half<128
+            flag(short)
+            if short then write(half+128,8) else write(half+16384,15) end
+          end
+        end
+      end
+      write(Campaign.packPaths(data.storyMarks),25)
+    end
+    if bits>0 then write(0,5-bits) end
+    body=body:gsub('0+$','')
+    local check=label(body,1021)
+    write(check,10)
+    return word..('-'..body:sub(#word+1):gsub('....','%0-')):gsub('%-$','')
+  end
+
+  function Campaign.decode(text)
+    local body=text:upper():gsub('[%s%-]','')
+    assert(#body<=80)
+    local data={players={},names={},leaders={},assistants={},storyMarks={},unlocked={},expansions={},
+      plotOrigins={},pastPlots='',newPlots='',sheet={}}
+    for n,w in ipairs(words) do if body:sub(1,#w)==w then data.chapter=n break end end
+    local cursor,buf,bits=#words[data.chapter]+1,0,0
+    -- The last two characters are checked by canonical re-encoding below.
+    -- Unused trailing zero groups are omitted from the printed code.
+    local function read(width)
+      while bits<width do
+        local v=0
+        if cursor<=#body-2 then v=assert(alphabet:find(body:sub(cursor,cursor),1,true))-1 end
+        cursor=cursor+1
+        buf,bits=buf+v*2^bits,bits+5
+      end
+      local n=math.floor(buf%2^width)
+      buf,bits=math.floor(buf/2^width),bits-width
+      return n
+    end
+    local function flag() return read(1)==1 end
+    assert(read(3)==codeVersion)
+    data.chapterMode=assert(modes[read(2)+1])
+    local count=flag() and 2 or 1
+    local second=count==2 and flag()
+    local used={}
+    for i=1,count do
+      local color=assert(seats[read(2)+1])
+      local state=read(4)+1
+      assert(not data.leaders[color] and manualLeaderNames[state] and not used[state])
+      if state~=11 then used[state]=true end
+      data.players[i],data.leaders[color]=color,state
+      if count==2 then data.names[color]=read(15) end
+    end
+    if count==2 then data.plotSeat=data.players[second and 2 or 1] end
+    for _,id in ipairs(expansions) do if flag() then data.expansions[id]=true end end
+    if data.chapter>1 then
+      for i=1,3*data.chapter-1 do
+        if flag() then data.unlocked[Campaign.earned[i][1]]=true end
+      end
+      if data.chapter>=3 then
+        local rescued=0
+        for i=1,4 do
+          if flag() then data.assistants[i]=true rescued=rescued+1 end
+        end
+        if data.chapter==4 then assert(rescued<=4-count) end
+      end
+      for _,field in ipairs({'pastPlots','newPlots'}) do
+        local numbers={}
+        while true do
+          local slot=read(4)
+          if slot==0 then break end
+          local n=assert(plotNumbers[slot])
+          assert(not data.plotOrigins['p'..n])
+          data.plotOrigins['p'..n]=field=='newPlots' and data.chapter-1 or read(originBits(data.chapter))+1
+          numbers[#numbers+1]=n
+        end
+        data[field]=table.concat(numbers,', ')
+      end
+      for i=1,6 do
+        local entry={checks=0,score=''}
+        if flag() then
+          entry.checks=read(4)
+          if flag() then
+            local half=flag() and read(8)-128 or read(15)-16384
+            entry.score=string.format('%g',half/2)
+          end
+        end
+        data.sheet[i]=entry
+      end
+      data.storyMarks=Campaign.unpackPaths(read(25))
+    end
+    assert(Campaign.encode(data):gsub('%-','')==body)
+    return data
+  end
+  local function setFields(data)
+    for i,entry in ipairs(Campaign.earned) do
+      UI.setAttribute('earned'..entry[1],'isOn',data.unlocked[entry[1]]==true)
+    end
+    for i=1,4 do UI.setAttribute('rescue'..i,'isOn',data.assistants[i]==true) end
+    Campaign.setPaths(data)
+    for _,key in ipairs({'pastPlots','newPlots'}) do UI.setAttribute(key,'text',data[key]) end
+  end
+
+  local function roster()
+    local players,leaders,names={},{},{}
+    for _,color in ipairs(seats) do
+      if isSeated(color) then
+        players[#players+1]=color
+        names[color]=seatLabel(color)
+        local basic=(options.basicLeaders or {})[color]
+        local state=options.playerBoards[color]
+        leaders[color]=index(manualLeaderNames,basic) or (state==9 and 11 or state)
+        if not manualLeaderNames[leaders[color]] then return end
+      end
+    end
+    if #players~= #getSeatedPlayers() or #players<1 or #players>2 then return end
+    if #players==2 and leaders[players[1]]==leaders[players[2]] and leaders[players[1]]~=11 then return end
+    return players,leaders,names
+  end
+
+  function makeCampaignCode()
+    if setupInProgress or not options.campaign or UI.loading then return end
+    if round~=Campaign.lastRound() or not Campaign.journal or options.lastCampaignCode then return end
+    local source=Campaign.journal
+    local players,leaders,names=roster()
+    if not players then
+      broadcastToAll('Check the seats and leader choices. Red is reserved for the Rival.')
+      return
+    end
+    local data={chapter=source.chapter,chapterMode=options.chapterMode,plotSeat=source.plotSeat,
+      players=players,leaders=leaders,names=names,expansions=options.expansions,assistants={},storyMarks=source.storyMarks,sheet=source.sheet,
+      plotOrigins=source.plotOrigins,pastPlots=source.pastPlots or '',newPlots=source.newPlots or ''}
+    if not Campaign.readHistory(data.chapter,data) then return end
+    for i,entry in ipairs(Campaign.rescued) do
+      if index(data.rescued,entry[1]) then data.assistants[i]=true end
+    end
+    local code=Campaign.encode(data)
+    options.lastCampaignCode=code
+    printToAll('Scenario '..data.chapter..' campaign code  '..code)
+    Campaign.showFinalCode()
+  end
+
+  -- Record the next start separately. Nothing entered here changes a running game.
+  function Campaign.nextEntry()
+    local n=math.min(options.chapter+1,6)
+    local draft={chapter=n,unlocked=options.unlocked or {},assistants={},storyMarks=options.storyMarks or {},sheet=options.sheet,
+      plotOrigins=options.plotOrigins,pastPlots='',newPlots='',plotSeat=options.plotSeat}
+    for i,entry in ipairs(Campaign.rescued) do
+      if index(options.rescued or {},entry[1]) then draft.assistants[i]=true end
+    end
+    local past,new={},{}
+    for number,id in pairs(Campaign.plots) do
+      if draft.unlocked[id] then past[#past+1]=number end
+      if index(options.plotCards or {},id) then
+        local dest=options.chapter==6 and new or past
+        dest[#dest+1]=number
+      end
+    end
+    table.sort(past)
+    table.sort(new)
+    draft.pastPlots,draft.newPlots=table.concat(past,', '),table.concat(new,', ')
+    Campaign.journal=draft
+    Campaign.historyLayout(n)
+    setFields(draft)
+    local xml=UI.getXmlTable()
+    if Campaign.updateRecipients(xml,Campaign.plotRecipients(),draft.plotSeat) then UI.setXmlTable(xml) end
+  end
+
+  function loadCampaignCode()
+    if round~=0 or not manualSeats or not options.campaign or setupInProgress then return end
+    if not Campaign.hasCode() then return end
+    local text=Campaign.code
+    UI.setAttribute('historyPanel','active',false)
+    local ok,data=pcall(Campaign.decode,text)
+    if not ok then
+      broadcastToAll('Invalid code. Check the resource word and all groups, then try again.')
+      return
+    end
+    if #data.players~=#getSeatedPlayers() then
+      broadcastToAll(#data.players==1 and 'This code needs a solo game.' or 'Seat both players before loading this code.')
+      return
+    end
+    local moves={}
+    local seen={}
+    for _,color in ipairs(getSeatedPlayers()) do
+      local target=data.players[1]
+      if #data.players==2 then
+        local second=data.players[2]
+        local name=seatLabel(color)
+        if seen[name] or data.names[target]==data.names[second] or (name~=data.names[target] and name~=data.names[second]) then
+          if Player[data.players[1]].seated and Player[second].seated then
+            moves={}
+            broadcastToAll('Could not match both names. Using current seats. Check leaders and the plot recipient.')
+            break
+          end
+          broadcastToAll('Names differ. Sit in '..target..' and '..second..', then load again.')
+          return
+        end
+        seen[name]=true
+        if name==data.names[second] then target=second end
+      end
+      if color~=target then moves[#moves+1]={from=color,to=target} end
+    end
+    local boards=PlayermatApi.getPlayermats()
+    for _,color in ipairs(data.players) do
+      if not boards[color] then
+        broadcastToAll('Could not find the '..color..' board. Try loading the code again.')
+        return
+      end
+    end
+    Campaign.pending={data=data,moves=moves}
+    setupInProgress=true
+    UI.setAttribute('continueMenu','active',false)
+    startLuaCoroutine(Global,'restoreCampaignCoroutine')
+  end
+
+  -- Swapping two people takes one extra move through the unused third seat.
+  function restoreCampaignCoroutine()
+    local data,moves=Campaign.pending.data,Campaign.pending.moves
+    Campaign.pending=nil
+    local function move(from,to)
+      if not Player[from].seated or Player[to].seated then return false end
+      Player[from].changeColor(to)
+      local deadline=Time.time+2
+      while Time.time<deadline and (not Player[to].seated or Player[from].seated) do coroutine.yield(0) end
+      return Player[to].seated and not Player[from].seated
+    end
+    local function failed()
+      setupInProgress=false
+      showManualChoices()
+      broadcastToAll('Seat change failed. Sit in '..table.concat(data.players,' and ')..' and load the code again.')
+      return 1
+    end
+    if #moves==2 and Player[moves[1].to].seated then
+      if Player[moves[2].to].seated then
+        for _,spare in ipairs(seats) do
+          if not Player[spare].seated then
+            if not move(moves[1].from,spare) then return failed() end
+            moves[1].from=spare
+            break
+          end
+        end
+      end
+      moves[1],moves[2]=moves[2],moves[1]
+    end
+    for _,m in ipairs(moves) do if not move(m.from,m.to) then return failed() end end
+    for _,color in ipairs(data.players) do
+      local board=PlayermatApi.getPlayermats(color)
+      if not board or not Player[color].seated then return failed() end
+      if board.getStateId()~=data.leaders[color] then board.setState(data.leaders[color]) end
+    end
+    options.chapter,options.chapterMode,options.plotSeat=data.chapter,data.chapterMode,data.plotSeat
+    options.pastPlots,options.newPlots=data.pastPlots,data.newPlots
+    for _,key in ipairs(expansions) do
+      options.expansions[key]=data.expansions[key]==true
+      UI.setAttribute(key,'isOn',options.expansions[key])
+    end
+    UI.setAttribute('chapterChoice','value',data.chapter-1)
+    UI.setAttribute('chapterMode','value',index(modes,data.chapterMode)-1)
+    setFields(data)
+    Campaign.clearCode()
+    showManualChoices()
+    UI.setAttribute('historyPanel','active',data.chapter>1)
+    setupInProgress=false
+    broadcastToAll('Loaded Scenario '..data.chapter..' for '..table.concat(data.players,' and ')..'.')
+    return 1
+  end
 end
 
 function prepareLeaderSelectionCoroutine()
@@ -3905,6 +5530,11 @@ end
 
 function menuStart(_, value, _)
   if not doneLoading or setupInProgress or round > 0 then return end
+  if tonumber(value) == 4 and options.campaign then
+    if options.chapter==1 and Campaign.hasCode() then return loadCampaignCode() end
+    if not Campaign.readHistory(options.chapter) then return end
+    Campaign.configure()
+  end
   local menuChoice = tonumber(value)
   if menuChoice == 4 and options.leaders == 'draft' and not draftIsReady(getSeatedPlayers()) then
     broadcastToAll('Each player must choose one of their two leaders before continuing.')
@@ -3920,6 +5550,8 @@ function menuStart(_, value, _)
   if menuChoice == 1 then
     -- If the player chose campaign set a variety of options then show the manual leader choosing UI
     options.campaign                     = true
+    options.chapter = options.chapter or 1
+    options.chapterMode = options.chapterMode or "Normal"
     options.objectives                   = 0
     options.board                        = getObjectByTag("MainBoard").getStateId()
     local track = getObjectByTag("ResearchTrack")
@@ -4048,8 +5680,8 @@ end
 local function updateRoundButton(visible)
   getObjectFromGUID(BUTTON_BLOCK_GUID).editButton({
     index = 0,
-    label = visible and (round == 5 and buttonLabels.ready1 or 'Setup Round ' .. (round + 1)) or '',
-    click_function = round == 5 and 'calculateScoresButton' or 'nextRoundButton',
+    label = visible and (round == Campaign.lastRound() and buttonLabels.ready1 or 'Setup Round ' .. (round + 1)) or '',
+    click_function = round == Campaign.lastRound() and 'calculateScoresButton' or 'nextRoundButton',
     width = visible and 2400 or 0,
     height = visible and 500 or 0
   })
@@ -4635,6 +6267,10 @@ refreshRoundControls = function()
   roundReady = ready
   updateRoundButton(ready)
   if not ready then
+    if options.campaign and round==Campaign.lastRound() then
+      UI.setAttribute('historyPanel','active',false)
+      UI.setAttribute('journalButton','active',false)
+    end
     if options.solo then setupButtonRivalTurn() end
     return
   end
@@ -4646,8 +6282,9 @@ refreshRoundControls = function()
       if button then zone.removeButton(button.index) end
     end
   end
+  Campaign.finish()
   if options.solo then
-    broadcastToAll(round == 5 and 'Ready to calculate scores.' or 'Ready for Round ' .. (round + 1) .. '.')
+    broadcastToAll(round == Campaign.lastRound() and 'Ready to calculate scores.' or 'Ready for Round ' .. (round + 1) .. '.')
   end
 end
 
@@ -4958,6 +6595,21 @@ function nextRoundCoroutine()
   wait(0.4)
   round = round + 1
 
+  if options.campaign and options.chapter==2 and round==4 then
+    local stack=drawCard(solo.zones.deck,nil,nil,true)
+    if stack and stack.type=='Deck' then
+      for _,card in ipairs(stack.getObjects()) do
+        if card.description=='research' and card.gm_notes=='red' then
+          local tile=stack.takeObject({guid=card.guid,position=solo.setupPositions[1],rotation=facedown,smooth=false})
+          wait(0.2)
+          DeckLib.placeOrMergeIntoDeck(tile,Vector(solo.deckPositions[1]),facedown,true)
+          wait(2.5)
+          break
+        end
+      end
+    end
+  end
+
   -- move staff
   local staff = getStaff()
   if staff then
@@ -5061,7 +6713,7 @@ function nextRoundCoroutine()
 end
 
 function nextRoundButton(obj, clickColor, alt)
-  if round >= 5 or movingRow or not roundReady or not roundComplete()
+  if round >= Campaign.lastRound() or movingRow or not roundReady or not roundComplete()
       or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
 
   -- check for hand cards and prompt to continue
@@ -5105,7 +6757,7 @@ end
 -- MARK: SCORING
 
 function calculateScoresButton(buttonZone, clickColor, alt)
-  if round ~= 5 or not roundReady or not roundComplete() or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
+  if round ~= Campaign.lastRound() or not roundReady or not roundComplete() or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
   local button = buttonZone.getButtons()[1]
   if button.label == buttonLabels.ready1 or button.label == buttonLabels.ready2 then
     broadcastToAll('Are you sure you want to calculate scores?')
@@ -5422,6 +7074,11 @@ function calculateScores()
       UI.setAttribute(category .. playerColor, "text", subscore)
     end
 
+    if options.campaign and options.chapter == 5 and playerColor == 'Red' and soloStatus.encounters then
+      local points = 3 * soloStatus.encounters
+      total = total + points
+      broadcastToAll('Rival total includes ' .. points .. ' points from encounters.')
+    end
     UI.setAttribute('total' .. playerColor, "text", total)
     UI.setAttribute('name' .. playerColor, "text", getPlayerName(playerColor, true))
     UI.setAttribute('leader' .. playerColor, "text", PLAYERMAT_STATE_TO_LEADER[options.playerBoards[playerColor]] or '')
@@ -5516,7 +7173,7 @@ end
 
 -- In hotseat a single Steam account can report several different seat colors.
 -- Use the actual turn for shared clients, and leave ordinary online games alone.
-local function hotseatColor()
+local function sharedSeatColor()
   if not doneLoading or round < 1 or setupInProgress or soloSetupPending then return end
   local active = options.campaign and turn or Turns.turn_color
   if not PLAYER_VARS[active] then return end
@@ -5527,8 +7184,13 @@ local function hotseatColor()
   end
 end
 
+-- Co-op still uses the current seat for shared controls. Skip competitive enforcement.
+local function hotseatColor()
+  if not Hotseat.isCoop() then return sharedSeatColor() end
+end
+
 function Hotseat.actor(color)
-  local active = hotseatColor()
+  local active = sharedSeatColor()
   if active and color and Player[color] and Player[color].steam_id == Player[active].steam_id then
     return active
   end
@@ -5731,6 +7393,7 @@ end
 function onPlayerAction(player, action, targets)
   if not doneLoading or not player or not targets or #targets == 0 then return true end
   local actingColor = Hotseat.actor(player.color)
+  if Hotseat.sharesCoopSeat(player.color, actingColor) and sharedSeatColor() then return true end
   local targetGuids = {}
   for _, obj in ipairs(targets) do
     if not allowed(obj, player.color) then return false end
@@ -5784,7 +7447,12 @@ function onObjectFlick(obj, color)
   if hotseatColor() then audit('flicked ' .. subject(obj), color) end
 end
 
+local tunnelPickups = {}
 function onObjectPickUp(color, obj)
+  if options.campaign and options.chapter == 3 and obj.hasTag('guardian') then
+    local card = Campaign.encounterAt(obj.getPosition())
+    if card then tunnelPickups[obj.getGUID()] = card.getPosition() end
+  end
   if not hotseatColor() then return end
   if obj.type == 'Card' then
     cardPickups[obj.getGUID()] = Hotseat.actor(color)
@@ -5805,6 +7473,16 @@ end
 
 function onObjectDrop(color, obj)
   local id = obj.getGUID()
+  local tunnel = tunnelPickups[id]
+  tunnelPickups[id] = nil
+  if options.campaign and round > 0 and not setupInProgress then
+    if obj.hasTag('pawn') then
+      Campaign.pawnDropped(obj)
+    elseif tunnel then
+      local actor = Hotseat.actor(color)
+      Wait.time(function() Campaign.claimEncounter(actor,tunnel) end,0.4)
+    end
+  end
   local pickedBy = cardPickups[id]
   cardPickups[id] = nil
   if hotseatColor() then
@@ -5831,11 +7509,33 @@ function onObjectDrop(color, obj)
   end
 end
 
+local lastTurnEnd = {}
+
+local function remindToFlipTent(color)
+  local tent = getTent(color)
+  if not tent or tent.is_face_down then
+    lastTurnEnd[color] = nil
+    return
+  end
+
+  local now = Time.time
+  local previous = lastTurnEnd[color]
+  if previous and previous.round == round and now - previous.time <= 5 then
+    lastTurnEnd[color] = nil
+    broadcastToColor('To pass for the rest of the round, flip your tent over before ending your turn.', color, {1, 0.85, 0.4})
+  else
+    lastTurnEnd[color] = {round = round, time = now}
+  end
+end
+
 function onPlayerTurn(player, previousPlayer)
   if options.campaign then return end
   -- tts bug: when rewinding time or saving a script, onPlayerTurn triggers with non-nil player that has '' color
   if not doneLoading or setupInProgress or round < 1 or player == nil or player.color == '' then return end
   if allPlayersPassed() then return end
+  if not options.solo and previousPlayer and previousPlayer.color ~= player.color and isSeated(previousPlayer.color) then
+    remindToFlipTent(previousPlayer.color)
+  end
   turn = player.color
   Hotseat.refresh(true)
   -- The opening seat already confirmed before the starting hands were dealt.
@@ -5923,6 +7623,14 @@ function editResourceBagCounter(container)
 end
 
 function tryObjectEnterContainer(container, object)
+  -- A guardian can cover a site without becoming part of its deck.
+  if (container.type == 'Card' or container.type == 'Deck') and
+      (object.type == 'Card' or object.type == 'Deck') then
+    if container.hasTag('guardian') and (object.hasTag('site1') or object.hasTag('site2')) or
+        object.hasTag('guardian') and (container.hasTag('site1') or container.hasTag('site2')) then
+      return false
+    end
+  end
   local active = hotseatColor()
   if active and not rivalBusy then
     local owner = privateOwner(container)
@@ -6281,6 +7989,16 @@ function rivalTurnCoroutine()
 
   local action = actionCard.getDescription()
   local gmNotes = actionCard.getGMNotes()
+  if options.campaign and options.chapter==4 and action=='research' then
+    broadcastToAll('Antoinette takes all items from the card row.')
+    for i=round+1,6 do
+      local item=SearchLib.atPosition(getMarketPos(i),'isCard')[1]
+      if item then item.setPositionSmooth(solo.acquiredStuffPositions.buy,false,false) wait(0.2) end
+    end
+    wait(0.6)
+    refillRowCoroutine()
+    action='camp'
+  end
   if action == 'artifact' or action == 'item' then
     refillRowCoroutine()
     if rivalBuy(action, gmNotes ~= 'green') then soloStatus.fulfilledObjectives[action] = true end
@@ -6335,6 +8053,10 @@ function rivalTurnCoroutine()
         end
 
         -- 2. Check if unoccupied (must confirm an empty slot exists first)
+        if providesResource and options.campaign and options.chapter == 3 and layer.offset
+            and Campaign.encounterAt(siteData.pos) and Campaign.guarded(siteData.pos) then
+          providesResource = false
+        end
         if providesResource then
           for _, offset in ipairs(layer.offsets or { layer.offset }) do
             local p = siteData.pos + offset
@@ -6397,6 +8119,7 @@ function rivalTurnCoroutine()
         local success = rivalMovePawn(pawnPos)
 
         if success then
+          Campaign.claimEncounter('Red',siteInfo.pos)
           if soloStatus.pawnsOut > 2 then soloStatus.fulfilledObjectives.arch = true end
           wait(1.2)
           local foundIdols = {}
@@ -7312,6 +9035,7 @@ function rivalTurnButton(buttonZone, clickColor, alt)
   end
   local zone = getRivalButtonZone(color)
   if not zone or buttonZone.getGUID() ~= zone.getGUID() then return end
+  remindToFlipTent(color)
   rivalBusy = true
   startLuaCoroutine(Global, options.campaign and 'campaignEndTurnCoroutine' or 'rivalTurnCoroutine')
 end

@@ -1,0 +1,57 @@
+{
+  "AltLookAngle": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "Autoraise": true,
+  "ColorDiffuse": {
+    "b": 1.0,
+    "g": 1.0,
+    "r": 1.0
+  },
+  "CustomImage": {
+    "CustomToken": {
+      "MergeDistancePixels": 4,
+      "Stackable": false,
+      "StandUp": false,
+      "Thickness": 0.1
+    },
+    "ImageScalar": 1.0,
+    "ImageSecondaryURL": "https://steamusercontent-a.akamaihd.net/ugc/9599171064159908988/EAB65C0427FCB14E40BFB856D9165A1FC9AA8AEC/",
+    "ImageURL": "https://steamusercontent-a.akamaihd.net/ugc/9599171064159908988/EAB65C0427FCB14E40BFB856D9165A1FC9AA8AEC/",
+    "WidthScale": 0.0
+  },
+  "Description": "",
+  "DragSelectable": true,
+  "GMNotes": "",
+  "GUID": "def4ab",
+  "Grid": false,
+  "GridProjection": false,
+  "Hands": false,
+  "HideWhenFaceDown": false,
+  "IgnoreFoW": false,
+  "LayoutGroupSortIndex": 0,
+  "Locked": false,
+  "LuaScript": "",
+  "LuaScriptState": "",
+  "MeasureMovement": false,
+  "Name": "Custom_Token",
+  "Nickname": "Wave Tile",
+  "Snap": false,
+  "Sticky": true,
+  "Tooltip": true,
+  "Transform": {
+    "posX": 0.202,
+    "posY": 3.48,
+    "posZ": 44.951,
+    "rotX": 0,
+    "rotY": 180,
+    "rotZ": 0,
+    "scaleX": 0.53,
+    "scaleY": 1.0,
+    "scaleZ": 0.53
+  },
+  "Value": 0,
+  "XmlUI": ""
+}
