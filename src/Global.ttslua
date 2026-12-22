@@ -173,6 +173,42 @@ local manualLeaderNames = {
   "Journalist", "Mechanic", "Prospector", "Traveler", "Base"
 }
 
+-- Cards retain their original IDs for campaign codes. The other switches are
+-- standard-game options. Campaigns need their scripted decks and leader pool.
+local SetupParts = {
+  sets = {
+    {id='expeditionLeaders', name='Expedition Leaders', cards=true},
+    {id='missingExpedition', name='The Missing Expedition', cards=true},
+    {id='twistedPaths', name='Twisted Paths'},
+    {id='surpriseShipment', name='Surprise Shipment', cards=true},
+    {id='promos', name='Promos', cards=true}
+  }
+}
+
+function SetupParts.enabled(id)
+  return options.campaign or not options.components or options.components[id] ~= false
+end
+
+function SetupParts.leader(state)
+  if state <= 6 then return SetupParts.enabled('expeditionLeaders') end
+  if state <= 8 then return SetupParts.enabled('missingExpedition') end
+  return true -- Basic leaders and the Base layout
+end
+
+-- Budget extra idols beyond the 16 used on the base board. Owl removes the
+-- four draw/temple rewards and has four extra board spaces plus lantern rewards.
+function SetupParts.temple(track, parts, players)
+  if track <= 2 or track == 9 then return true end
+  local set = track <= 4 and 'expeditionLeaders' or track <= 6 and 'missingExpedition' or 'twistedPaths'
+  if not parts[set] then return false end
+  local extra = (parts.expeditionLeaders and 4 or 0) + (parts.twistedPaths and 10 or 0)
+    + (parts.missingExpedition and (track == 8 and 4 or 8) or 0)
+  if track == 8 then return extra >= 6 + (players == 4 and 3 or 2) + players end
+  if track == 5 then return extra >= 2 * players end
+  if track == 4 or track == 7 then return extra >= players end
+  return true
+end
+
 local BASIC_LEADERS = {
   Prospector = { exploration = 2, funding = 3, items = { "0130", "0136" } },
   Traveler   = { exploration = 1, funding = 4, items = { "0111", "0108" } },
@@ -635,7 +671,8 @@ function onLoad(saveState)
 
   createGlobalXml(function()
     if round == 0 then
-      menuOptions()
+      Turns.enable = false
+      if TEST_VARS.hideSplash then menuOptions() end
     else
       drawPlayAreas()
       setupButtons()
@@ -1116,8 +1153,8 @@ end
 
 -- MARK: START MENU UI
 
-local SETUP_LABEL_COLOR = "#202020"
-local SETUP_DISABLED_LABEL_COLOR = "#595959"
+local SETUP_LABEL_COLOR = "#382715"
+local SETUP_DISABLED_LABEL_COLOR = "#786D60"
 local SETUP_BACKGROUND_COLOR = "#F5F5F5"
 
 Campaign.tracks = { 1, 2, 1, 2, 6, 5 }
@@ -1157,9 +1194,13 @@ local function flatDropdown(field, choices)
   field.rectAlignment, field.offsetXY, field.active = 'MiddleCenter', '0 0', true
   field.color = '#FFFFFF00'
   field.colors = '#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00'
-  field.textColor, field.itemTextColor = '#203648', '#203648'
-  field.arrowColor, field.checkColor = '#295775', '#00649F'
-  field.dropdownBackgroundColor = '#FFFFFF'
+  local setup = field.id ~= 'plotSeat'
+  if setup then frame.color = '#FFFAEF' end
+  field.textColor = setup and SETUP_LABEL_COLOR or '#203648'
+  field.itemTextColor = field.textColor
+  field.arrowColor = setup and '#623820' or '#295775'
+  field.checkColor = setup and '#623820' or '#00649F'
+  field.dropdownBackgroundColor = frame.color
   return {tag='Panel', attributes=frame, children={
     {tag='Dropdown', attributes=field, children=choices}
   }}
@@ -1190,15 +1231,29 @@ end
 
 -- Keep the hint separate from the input so focusing an empty field hides it
 -- without changing the code, the caret or the colour of entered text.
+local function campaignHint(id,text,width,height,size,color)
+  return {tag='Text',attributes={id=id..'Hint',width=width-20,height=height,fontSize=size,
+    alignment='MiddleLeft',fontStyle='Italic',color=color or '#808080',raycastTarget=false,text=text}}
+end
+
+function editPlotHint(_,text,id)
+  UI.setAttribute(id..'Hint','active',(text or '')=='')
+end
+
+local function setPlotText(id,text)
+  UI.setAttribute(id,'text',text or '')
+  editPlotHint(nil,text,id)
+end
+
 local function campaignCodeField(id,width,y,active)
-  return {tag='Panel',attributes={id=id..'Frame',active=active,width=width,height=30,
-    rectAlignment='LowerCenter',offsetXY='0 '..y,color='#FFFFFF'},children={
-    {tag='Text',attributes={id=id..'Hint',width=width-20,height=30,fontSize=14,
-      alignment='MiddleLeft',fontStyle='Italic',color='#808080',raycastTarget=false,
-      text='Optional campaign code (case-sensitive)'}},
-    {tag='InputField',attributes={id=id,width=width,height=30,fontSize=14,
-      placeholder=' ', onMouseDown='focusCampaignCode',onEndEdit='blurCampaignCode',onValueChanged='editCampaignCode',
-      color='#FFFFFF00',textColor='#203648',characterLimit=96}}
+  local inline = id=='chapterCode'
+  local height,size = inline and 40 or 30, inline and 17 or 14
+  return {tag='Panel',attributes={id=id..'Frame',active=active,width=width,height=height,
+    rectAlignment='LowerCenter',offsetXY='0 '..y,color=inline and '#FFFAEF' or '#FFFFFF'},children={
+    campaignHint(id,'Optional campaign code (case-sensitive)',width,height,size,inline and '#786D60' or nil),
+    {tag='InputField',attributes={id=id,width=width,height=height,fontSize=size,
+      placeholder=' ', onMouseDown='focusCampaignField',onEndEdit='blurCampaignCode',onValueChanged='editCampaignCode',
+      color='#FFFFFF00',textColor=inline and SETUP_LABEL_COLOR or '#203648',characterLimit=96}}
   }}
 end
 
@@ -1388,8 +1443,8 @@ do
 
   function Campaign.validSheet(target)
     if not target.sheet or updateTotal(target.sheet) then return true end
-    UI.setAttribute('historyPanel','active',true)
     UI.setAttribute('storyMap','active',true)
+    Campaign.setHistoryVisible(true)
     return false
   end
 
@@ -1440,6 +1495,7 @@ do
     if not target then return end
     local open=tostring(UI.getAttribute('storyMap','active')):lower()~='true'
     UI.setAttribute('storyMap','active',open)
+    if round == 0 then Campaign.setHistoryVisible(true) end
     if open then
       refresh(target)
       showSheet(target,target.sheet)
@@ -1530,7 +1586,7 @@ do
         for _,n in ipairs(entered) do keep[#keep+1]=n end
       end
       target[field]=table.concat(keep,', ')
-      UI.setAttribute(field,'text',target[field])
+      setPlotText(field,target[field])
     end
     for _,n in ipairs(entered) do target.plotOrigins['p'..n]=chapter end
     Campaign.showStars(target)
@@ -1547,13 +1603,13 @@ do
       if found then
         if marked then return 'Plot '..number..' is already recorded.' end
         target[name]=table.concat(list,', ')
-        UI.setAttribute(name,'text',target[name])
+        setPlotText(name,target[name])
       end
     end
     if not marked then return 'Removed plot '..number..'.' end
     local old=target[field] or ''
     target[field]=(old:find('%d') and old..', ' or '')..number
-    UI.setAttribute(field,'text',target[field])
+    setPlotText(field,target[field])
     return 'Plot '..number..' recorded under Chapter '..(target.chapter-1)..'.'
   end
 
@@ -1585,17 +1641,80 @@ do
   end
 end
 
+local function setupPage(id, title)
+  local page = {tag="Panel", attributes={id=id, active=false, rectAlignment="MiddleCenter", offsetXY="0 0",
+    width=820, height=480, color="#382715"}, children={}}
+  local function add(tag, attrs, children)
+    table.insert(page.children,{tag=tag, attributes=attrs, children=children})
+  end
+  add("Panel", {width=814, height=474, color="#F6E7CB", rectAlignment="MiddleCenter"})
+  add("Text", {id=id.."Title", text=title, rectAlignment="UpperCenter", offsetXY="0 -10", width=380,
+    height=36, alignment="MiddleCenter", fontSize=22, fontStyle="Bold", color=SETUP_LABEL_COLOR})
+  add("Panel", {rectAlignment="UpperCenter", offsetXY="0 -53", width=780, height=1, color="#AB8456"})
+  return page, add
+end
+
+-- TTS stretches ToggleGroup artwork across the row and still draws a
+-- radio dot. Keep the art, caption and transparent click target separate.
+local idolChoices = {}
+
+local function idolColor(choice)
+  if choice.selected then return choice.disabled and "#FFFFFF66" or "#FFFFFF" end
+  return choice.disabled and "#00000019" or "#00000040"
+end
+
+local function idolControl(id, label, x, y, w, h, size, selected, group)
+  local choice = {selected=selected==true, group=group}
+  idolChoices[id] = choice
+  -- Fit the idol inside the shorter expansion and journal rows.
+  local iconHeight = math.min(28,h)
+  local iconWidth = math.floor(iconHeight * 227 / 276 + 0.5)
+  local labelX = iconWidth + 6
+  local children = {
+    {tag="Image", attributes={id=id.."Idol", image="arnakSetupIdol", color=idolColor(choice),
+      width=iconWidth, height=iconHeight, preserveAspect=true, raycastTarget=false,
+      rectAlignment=label and "MiddleLeft" or "MiddleCenter"}}
+  }
+  if label then
+    children[#children+1] = {tag="Text", attributes={id=id.."Label", text=label,
+      rectAlignment="MiddleLeft", offsetXY=labelX.." 0", alignment="MiddleLeft", width=w-labelX,
+      height=h, fontSize=size, color=SETUP_LABEL_COLOR, raycastTarget=false}}
+  end
+  children[#children+1] = {tag="Button", attributes={id=id.."Hit", onClick="clickSetupIdol",
+    width="100%", height="100%", color="#FFFFFF00",
+    colors="#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00"}}
+  return {tag="Panel", attributes={id=id, rectAlignment="UpperLeft", offsetXY=x.." "..-y,
+    width=w, height=h, color="#FFFFFF00", raycastTarget=false}, children=children}
+end
+
+local function setIdol(id, selected)
+  local choice = idolChoices[id]
+  if selected and choice.group then
+    for other, peer in pairs(idolChoices) do
+      if other~=id and peer.group==choice.group and peer.selected then
+        peer.selected=false
+        UI.setAttribute(other.."Idol","color",idolColor(peer))
+      end
+    end
+  end
+  choice.selected=selected
+  UI.setAttribute(id.."Idol","color",idolColor(choice))
+end
+
 function Campaign.history(picker,uiTable)
+  Campaign.historyMode=nil
   local rows={}
   local function add(tag,id,label,x,y,w)
-    local attr={id=id,rectAlignment='UpperLeft',offsetXY=x..' '..(-y),width=w,height=24,fontSize=13,
-      text=label,textColor='#203648',alignment='MiddleLeft'}
-    if tag=='Toggle' then attr.isOn=false else attr.color='#203648' end
-    rows[#rows+1]={tag=tag,attributes=attr}
+    if tag=='Idol' then
+      rows[#rows+1]=idolControl(id,label,x,y,w,24,13)
+    else
+      rows[#rows+1]={tag=tag,attributes={id=id,rectAlignment='UpperLeft',offsetXY=x..' '..(-y),
+        width=w,height=24,fontSize=13,text=label,color='#203648',alignment='MiddleLeft'}}
+    end
   end
   add('Text','earnedTitle','Earlier rewards to mix into the market',12,6,330)
   for i,entry in ipairs(Campaign.earned) do
-    add('Toggle','earned'..entry[1],entry[2],10+((i-1)%2)*178,34+math.floor((i-1)/2)*25,176)
+    add('Idol','earned'..entry[1],entry[2],10+((i-1)%2)*178,34+math.floor((i-1)/2)*25,176)
   end
   add('Text','plotLabel','Separate plot numbers with commas',12,267,338)
   add('Text','pastLabel','Previously earned',12,296,138)
@@ -1603,8 +1722,10 @@ function Campaign.history(picker,uiTable)
   for i,id in ipairs({'pastPlots','newPlots'}) do
     rows[#rows+1]={tag='Panel',attributes={id=id..'Frame',rectAlignment='UpperRight',offsetXY='-12 '..(-294-(i-1)*34),
       width=190,height=30,color='#FFFFFF'},children={
+      campaignHint(id,'13, 21',190,30,13),
       {tag='InputField',attributes={id=id,width=190,height=30,fontSize=13,color='#FFFFFF00',
-        textColor='#203648',placeholder='13, 21',onEndEdit='campaignSetting'}}
+        textColor='#203648',placeholder=' ',onMouseDown='focusCampaignField',
+        onValueChanged='editPlotHint',onEndEdit='campaignSetting'}}
     }}
   end
   add('Text','recipientLabel','New cards go to',12,367,140)
@@ -1613,14 +1734,17 @@ function Campaign.history(picker,uiTable)
     onValueChanged='campaignSetting(selectedIndex)'}, {{tag='Option',value='',attributes={selected=true}}})
   add('Text','rescueLabel','Previously rescued assistants',12,398,340)
   for i,entry in ipairs(Campaign.rescued) do
-    add('Toggle','rescue'..i,entry[2],10+((i-1)%2)*178,425+math.floor((i-1)/2)*25,174)
+    add('Idol','rescue'..i,entry[2],10+((i-1)%2)*178,425+math.floor((i-1)/2)*25,174)
   end
   rows[#rows+1]={tag='Button',attributes={id='openStoryMap',text='Story paths     0 of 8 complete',
     onClick='toggleStoryMap',rectAlignment='LowerCenter',offsetXY='0 5',width=342,height=30,
     color='#265675',textColor='White',fontSize=14}}
   local fields=rows
   rows={{tag='Panel',attributes={id='rewardFields',rectAlignment='UpperCenter',width=366,height=470},children=fields}}
-  rows[#rows+1]=Campaign.pathMap()
+  local paper,addPaper=setupPage('historyPaper','Custom Chapter Settings')
+  addPaper('Text',{id='scenarioNumber',rectAlignment='UpperRight',offsetXY='-24 -10',width=190,height=36,
+    alignment='MiddleRight',fontSize=17,fontStyle='Bold',color=SETUP_LABEL_COLOR})
+  table.insert(rows,1,paper)
   add('Text','codeTitle','Continue With Code:',12,0,342)
   rows[#rows+1]=campaignCodeField('campaignCode',342,64,true)
   rows[#rows+1]={tag='Text',attributes={id='codeHint',rectAlignment='LowerCenter',offsetXY='0 40',
@@ -1638,11 +1762,15 @@ function Campaign.history(picker,uiTable)
     onClick='showCampaignHistory',rectAlignment='LowerRight',width=142,height=28,offsetXY='-58 10',
     fontSize=14,color='#265675',textColor='white'}}
   uiTable[#uiTable+1]={tag='Panel',attributes={id='historyPanel',active=false,width=366,height=600,
-    rectAlignment='LowerRight',offsetXY='-318 0',color='#F4F4F4'},children=rows}
-  picker[#picker+1]={tag='Button',attributes={id='historyButton',active=false,width=288,height=30,
-    rectAlignment='LowerCenter',offsetXY='0 52',color='#536575',textColor='white',fontSize=14,
-    text='Custom Scenario Settings',onClick='showCampaignHistory'}}
-  picker[#picker+1]=campaignCodeField('chapterCode',288,52,false)
+    rectAlignment='LowerRight',offsetXY='-10 44',color='#FFFFFF00',raycastTarget=false},children={
+      {tag='Panel',attributes={id='historyContent',rectAlignment='MiddleCenter',width=366,height=600,
+        color='#F4F4F4'},children=rows},
+      Campaign.pathMap()
+    }}
+  picker[#picker+1]={tag='Button',attributes={id='historyButton',active=false,width=384,height=40,
+    rectAlignment='LowerRight',offsetXY='-20 94',color='#EAC58C',textColor=SETUP_LABEL_COLOR,fontSize=17,
+    text='Custom Chapter Settings',onClick='showCampaignHistory'}}
+  picker[#picker+1]=campaignCodeField('chapterCode',780,94,false)
 end
 
 function Campaign.hasCode()
@@ -1657,8 +1785,8 @@ function Campaign.updateCodeButtons()
   UI.setAttribute('loadCode','interactable',not inline and Campaign.hasCode())
 end
 
-function focusCampaignCode(_,_,id)
-  if round==0 then UI.setAttribute(id..'Hint','active',false) end
+function focusCampaignField(_,_,id)
+  UI.setAttribute(id..'Hint','active',false)
 end
 
 function blurCampaignCode(_,text,id)
@@ -1681,14 +1809,26 @@ function Campaign.clearCode()
   end
 end
 
+-- Settings and the story sheet replace the picker during setup. The in-game
+-- journal keeps its compact layout alongside the map.
+function Campaign.setHistoryVisible(visible)
+  if round==0 then
+    local mapOpen=visible and tostring(UI.getAttribute('storyMap','active')):lower()=='true'
+    if manualSeats then UI.setAttribute('continueMenu','active',not visible) end
+    UI.setAttribute('historyContent','active',not mapOpen)
+    if not visible then UI.setAttribute('storyMap','active',false) end
+  end
+  UI.setAttribute('historyPanel','active',visible)
+end
+
 function campaignCodeDone()
-  UI.setAttribute('historyPanel','active',false)
+  Campaign.setHistoryVisible(false)
 end
 
 function showCampaignHistory()
   if setupInProgress or not options.campaign or (not manualSeats and round<1) then return end
   local enabled=string.lower(tostring(UI.getAttribute('historyPanel','active')))~='true'
-  UI.setAttribute('historyPanel','active',enabled)
+  Campaign.setHistoryVisible(enabled)
   if enabled and round>0 and options.lastCampaignCode then Campaign.showFinalCode() end
 end
 
@@ -1701,13 +1841,16 @@ function Campaign.finish()
 end
 
 function Campaign.showFinalCode()
+  Campaign.styleHistory(true)
+  UI.setAttribute('historyContent','height',128)
   UI.setAttribute('storyMap','active',false)
   UI.setAttribute('loadCode','active',false)
   UI.setAttribute('rewardFields','active',false)
   UI.setAttribute('generateCode','active',false)
-  UI.setAttribute('codeTitle','text','Scenario '..math.min(options.chapter+1,6)..'  /  Campaign code')
+  UI.setAttribute('codeTitle','text','Chapter '..math.min(options.chapter+1,6)..'  /  Campaign code')
   UI.setAttribute('codeTitle','rectAlignment','LowerLeft')
   UI.setAttribute('codeTitle','offsetXY','12 95')
+  UI.setAttribute('historyPanel','rectAlignment','LowerRight')
   UI.setAttribute('historyPanel','offsetXY','-10 44')
   UI.setAttribute('historyPanel','height',128)
   UI.setAttribute('closeCode','text','Done')
@@ -1733,6 +1876,7 @@ function Campaign.readHistory(n,target)
     end
     if n==4 and #options.rescued>4-#getSeatedPlayers() then
       broadcastToAll('Leave one unrescued assistant per player for Chapter 4.')
+      Campaign.setHistoryVisible(true)
       return false
     end
   end
@@ -1747,7 +1891,7 @@ function Campaign.readHistory(n,target)
       local id=Campaign.plots[tonumber(number)]
       if not id or used[id] then
         broadcastToAll('Check the plot numbers. '..number..' is repeated or has no card.')
-        UI.setAttribute('historyPanel','active',true)
+        Campaign.setHistoryVisible(true)
         return false
       end
       used[id]=true
@@ -1764,67 +1908,146 @@ function Campaign.readHistory(n,target)
 end
 
 function Campaign.controls(picker,uiTable)
-  local function dropdown(id, y, labels)
+  local function label(id,text,x,y)
+    table.insert(picker,{tag='Text',attributes={id=id, text=text, rectAlignment='UpperLeft',
+      offsetXY=x..' '..-y, width=380, height=26, fontSize=17, fontStyle='Bold',
+      alignment='MiddleLeft', color=SETUP_LABEL_COLOR}})
+  end
+  local function dropdown(id,x,labels)
     local list = {}
-    for i, label in ipairs(labels) do
-      list[i] = {tag='Option', value=label, attributes={ selected=i==1 }}
+    for i, text in ipairs(labels) do
+      list[i] = {tag='Option', value=text, attributes={selected=i==1}}
     end
     table.insert(picker,flatDropdown({
-      id=id, active=false, rectAlignment='LowerCenter', offsetXY='0 '..y,
-      width=288, height=32, fontSize=15, itemHeight=30, dropdownHeight=30*#labels+4,
+      id=id, active=false, rectAlignment='UpperLeft', offsetXY=x..' -104',
+      width=384, height=40, fontSize=17, itemHeight=32, dropdownHeight=32*#labels+4,
       onValueChanged='campaignSetting'
-    }, list))
+    },list))
   end
-  local scenarios = {}
-  for i=1,6 do scenarios[i] = 'Scenario ' .. i end
-  dropdown('chapterChoice',92,scenarios)
-  dropdown('chapterMode',128,{'Normal','Student','Arnakologist'})
+  label('chapterLabel','Chapter',24,72)
+  label('difficultyLabel','Difficulty',420,72)
+  label('playerLabel','Player',24,168)
+  label('leaderLabel','Leader',420,168)
+  label('progressLabel','Continue With Code:',24,314)
+  local chapters = {}
+  for i=1,6 do chapters[i] = 'Chapter ' .. i end
+  dropdown('chapterChoice',20,chapters)
+  dropdown('chapterMode',416,{'Normal','Student','Arnakologist'})
   Campaign.history(picker,uiTable)
 end
 
 function Campaign.layout()
-  -- The picker is bottom aligned. Reserve one row above Back and Continue.
   local campaign=options.campaign
-  local y=campaign and 90 or 52
-  UI.setAttribute('historyPanel','active',false)
+  Campaign.setHistoryVisible(false)
+  UI.setAttribute('continueMenuTitle','text',campaign and 'Choose Chapter' or 'Choose your leader')
+  for _,id in ipairs({'chapterLabel','difficultyLabel','chapterModeFrame','chapterChoiceFrame','progressLabel'}) do
+    UI.setAttribute(id,'active',campaign)
+  end
   UI.setAttribute('chapterCodeFrame','active',campaign and options.chapter==1)
   UI.setAttribute('historyButton','active',campaign and options.chapter>1)
+  UI.setAttribute('progressLabel','text',options.chapter==1 and 'Continue With Code:' or 'Campaign progress')
+  UI.setAttribute('progressLabel','offsetXY',options.chapter==1 and '24 -314' or '24 -353')
+  local seats={}
   for _,color in ipairs(COLOR_LIST) do
-    if manualSeats[color] then
-      UI.setAttribute('manualTitle'..color,'text',campaign and 'Choose Chapter' or 'Choose your leader')
-      UI.setAttribute('manualRow'..color,'offsetXY','0 '..y)
-      y=y+40
-    end
+    if manualSeats[color] then table.insert(seats,color) end
   end
-  for _,id in ipairs({'chapterModeFrame','chapterChoiceFrame'}) do
-    UI.setAttribute(id,'active',campaign)
-    if campaign then
-      UI.setAttribute(id,'offsetXY','0 '..y)
-      y=y+36
-    end
+  local top=campaign and 168 or 86
+  -- Keep the fields separate even if extra players are seated before the campaign seat check.
+  local crowded=campaign and #seats>2
+  UI.setAttribute('playerLabel','active',not crowded)
+  UI.setAttribute('leaderLabel','active',not crowded)
+  UI.setAttribute('playerLabel','offsetXY','24 '..-top)
+  UI.setAttribute('leaderLabel','offsetXY','420 '..-top)
+  local start=crowded and 150 or top+32
+  local spacing=crowded and 41 or campaign and 52 or 70
+  for i,color in ipairs(seats) do
+    UI.setAttribute('manualRow'..color,'offsetXY','0 '..-(start+(i-1)*spacing))
   end
-  UI.setAttribute('continueMenu','height',y+(campaign and 42 or 40))
   Campaign.updateCodeButtons()
   if campaign then Campaign.historyLayout(options.chapter) end
+end
+
+-- The same inputs hold setup selections and end-of-chapter progress. Change
+-- only their presentation when switching between the two screen sizes.
+function Campaign.styleHistory(playing)
+  if Campaign.historyMode==playing then return end
+  Campaign.historyMode=playing
+  local function style(id,setup,journal)
+    for key,value in pairs(playing and journal or setup) do UI.setAttribute(id,key,value) end
+  end
+  local function position(id,x,y,w,h,size,oldX,oldY,oldW,oldH,oldSize)
+    style(id,{offsetXY=x..' '..y,width=w,height=h,fontSize=size},
+      {offsetXY=oldX..' '..oldY,width=oldW,height=oldH,fontSize=oldSize})
+  end
+  local function text(id,x,y,w,bold)
+    style(id,{offsetXY=x..' '..-y,width=w,fontSize=bold and 17 or 15,
+      fontStyle=bold and 'Bold' or 'Normal',color=SETUP_LABEL_COLOR},
+      {width=id=='earnedTitle' and 330 or id=='plotLabel' and 338 or id=='rescueLabel' and 340 or 140,
+       fontSize=13,fontStyle='Normal',color='#203648'})
+  end
+  style('historyPanel',{rectAlignment='MiddleCenter',offsetXY='0 0',width=820,height=480},
+    {rectAlignment='LowerRight',offsetXY='-10 44',width=366})
+  style('historyContent',{width=820,height=480},{width=366})
+  style('storyMap',{rectAlignment='MiddleCenter',offsetXY='0 0'},{rectAlignment='LowerLeft',offsetXY='-502 0'})
+  UI.setAttribute('historyPaper','active',not playing)
+  UI.setAttribute('historyContent','active',true)
+  style('rewardFields',{width=820,height=480},{width=366})
+  text('earnedTitle',24,66,390,true)
+  if playing then UI.setAttribute('earnedTitle','offsetXY','12 -6') end
+  for i,entry in ipairs(Campaign.earned) do
+    local col,row=(i-1)%2,math.floor((i-1)/2)
+    local id='earned'..entry[1]
+    style(id,{offsetXY=(22+col*198)..' '..(-96-row*28),width=198,height=26},
+      {offsetXY=(10+col*178)..' '..(-34-row*25),width=176,height=24})
+    style(id..'Label',{width=172,fontSize=15,color=SETUP_LABEL_COLOR},
+      {width=150,fontSize=13,color='#203648'})
+  end
+  text('plotLabel',430,66,364,true)
+  for i,id in ipairs({'pastPlots','newPlots','plotSeat'}) do
+    local y=97+(i-1)*40
+    text(({'pastLabel','newLabel','recipientLabel'})[i],430,y+5,159,false)
+    style(id..'Frame',{offsetXY='-20 '..-y,width=208,height=34,color='#FFFAEF'},
+      {width=190,height=id=='plotSeat' and 28 or 30,color='#FFFFFF'})
+    style(id,{width=208,height=34,fontSize=15,textColor=SETUP_LABEL_COLOR},
+      {width=190,height=id=='plotSeat' and 28 or 30,fontSize=id=='plotSeat' and 14 or 13,textColor='#203648'})
+    if id~='plotSeat' then
+      style(id..'Hint',{width=188,height=34,fontSize=15},{width=170,height=30,fontSize=13})
+    end
+  end
+  style('openStoryMap',{offsetXY='-198 82',width=384,height=38,fontSize=16,color='#EAC58C',textColor=SETUP_LABEL_COLOR},
+    {offsetXY='0 5',width=342,height=30,fontSize=14,color='#265675',textColor='White'})
+  style('codeTitle',{rectAlignment='LowerLeft',offsetXY='430 140',width=366,fontSize=17,color=SETUP_LABEL_COLOR},
+    {rectAlignment='LowerLeft',width=342,fontSize=13,color='#203648'})
+  style('campaignCodeFrame',{offsetXY='205 98',width=370,height=36,color='#FFFAEF'},
+    {offsetXY='0 64',width=342,height=30,color='#FFFFFF'})
+  for _,id in ipairs({'campaignCode','campaignCodeHint'}) do
+    local inset=id=='campaignCode' and 0 or 20
+    style(id,{width=370-inset,height=36,fontSize=15},{width=342-inset,height=30,fontSize=14})
+  end
+  style('codeHint',{offsetXY='205 72',width=370,resizeTextMaxSize=13,color='#786D60'},
+    {offsetXY='0 40',width=342,resizeTextMaxSize=12,color='#244D65'})
+  position('closeCode',198,16,384,42,17,117,8,108,30,14)
+  UI.setAttribute('closeCode','color',playing and '#265675' or '#623820')
+  position('loadCode',-198,16,384,42,17,-58,8,225,30,14)
+  UI.setAttribute('loadCode','color',playing and '#00649F' or '#623820')
 end
 
 function Campaign.historyLayout(n)
   local playing=round>0
   local history=n>1
   local chooseRecipient=history and #Campaign.plotRecipients()==2
-  UI.setAttribute('historyPanel','offsetXY',playing and '-10 44' or '-318 0')
+  Campaign.styleHistory(playing)
+  UI.setAttribute('scenarioNumber','text','Chapter '..n)
   UI.setAttribute('rewardFields','active',true)
-  UI.setAttribute('earnedTitle','text',playing and 'Check all rewards earned so far' or 'Earlier rewards to mix into the market')
+  UI.setAttribute('earnedTitle','text',playing and 'Check all rewards earned so far' or 'Earlier market rewards')
   UI.setAttribute('generateCode','active',playing)
   UI.setAttribute('campaignCodeFrame','active',not playing)
   UI.setAttribute('codeHint','active',not playing)
   UI.setAttribute('loadCode','active',not playing and history)
-  UI.setAttribute('closeCode','width',108)
-  UI.setAttribute('closeCode','offsetXY','117 8')
   UI.setAttribute('closeCode','text',playing and 'Later' or 'Done')
-  UI.setAttribute('codeTitle','text',playing and 'Scenario '..n..(options.chapter==6 and '  /  Replay setup' or '  /  Review next scenario') or 'Continue With Code:')
+  UI.setAttribute('codeTitle','text',playing and 'Chapter '..n..(options.chapter==6 and '  /  Replay setup' or '  /  Review next chapter') or 'Continue With Code:')
   UI.setAttribute('codeTitle','rectAlignment','LowerLeft')
-  UI.setAttribute('codeTitle','offsetXY',playing and '12 43' or '12 95')
+  UI.setAttribute('codeTitle','offsetXY',playing and '12 43' or '430 140')
   UI.setAttribute('codeTitle','fontStyle','Bold')
   for _,id in ipairs({'earnedTitle','plotLabel','pastLabel','newLabel','pastPlotsFrame','newPlotsFrame'}) do
     UI.setAttribute(id,'active',history)
@@ -1836,7 +2059,26 @@ function Campaign.historyLayout(n)
   for i,entry in ipairs(Campaign.earned) do
     UI.setAttribute('earned'..entry[1],'active',history and i<=3*n-1)
   end
-  -- Keep the code field just below the last applicable row.
+  UI.setAttribute('openStoryMap','active',history)
+  UI.setAttribute('storyMap','active',playing)
+  UI.setAttribute('plotLabel','text',playing and 'Separate plot numbers with commas' or 'Plot numbers (separate with commas)')
+  local rescueY=chooseRecipient and 218 or 196
+  UI.setAttribute('rescueLabel','fontSize',playing and 13 or 17)
+  UI.setAttribute('rescueLabel','fontStyle',playing and 'Normal' or 'Bold')
+  UI.setAttribute('rescueLabel','color',playing and '#203648' or SETUP_LABEL_COLOR)
+  for i=1,4 do
+    UI.setAttribute('rescue'..i..'Label','fontSize',playing and 13 or 15)
+    UI.setAttribute('rescue'..i..'Label','color',playing and '#203648' or SETUP_LABEL_COLOR)
+  end
+  if not playing then
+    UI.setAttribute('rescueLabel','offsetXY','430 '..-rescueY)
+    for i=1,4 do
+      UI.setAttribute('rescue'..i,'offsetXY',(430+((i-1)%2)*186)..' '..-(rescueY+28+math.floor((i-1)/2)*27))
+    end
+    return
+  end
+
+  -- Compact the in-game journal to fit the current chapter.
   local y=0
   if history then
     y=40+25*math.ceil((3*n-1)/2)
@@ -1853,18 +2095,17 @@ function Campaign.historyLayout(n)
     for i=1,4 do UI.setAttribute('rescue'..i,'offsetXY',(10+((i-1)%2)*178)..' '..-(y+26+math.floor((i-1)/2)*25)) end
     y=y+78
   end
-  UI.setAttribute('openStoryMap','active',history)
-  UI.setAttribute('storyMap','active',playing)
   local height=y+(history and 42 or 0)
   UI.setAttribute('rewardFields','height',math.max(1,height))
-  UI.setAttribute('historyPanel','height',height+(playing and 74 or 128))
+  UI.setAttribute('historyPanel','height',height+74)
+  UI.setAttribute('historyContent','height',height+74)
 end
 
 function campaignSetting(_,value,id)
   if not options.campaign or not (manualSeats or Campaign.journal) or setupInProgress then return end
   local options=Campaign.journal or options
   if id == 'chapterChoice' then
-    local chapter=tonumber(value:match('^Scenario ([1-6])$'))
+    local chapter=tonumber(value:match('^Chapter ([1-6])$'))
     if chapter and chapter~=options.chapter then
       Campaign.clearCode()
       options.chapter=chapter
@@ -1880,7 +2121,7 @@ function campaignSetting(_,value,id)
     end
   elseif id=='newPlots' or id=='pastPlots' then
     options[id]=value
-    UI.setAttribute(id,'text',value)
+    setPlotText(id,value)
     Campaign.showStars(options)
   end
 end
@@ -1897,6 +2138,113 @@ end
 function Campaign.lastRound()
   return options.campaign and options.chapter == 2 and 4 or 5
 end
+
+-- Keep the original control IDs
+-- so the same inputs drive standard setup, campaign settings and Back.
+local setupColumns = {
+  {
+    { title = "Board", group = "board", default = "board5", choices = {
+      {"board1","Bird Temple"}, {"board2","Snake Temple"}, {"board3","Spider Temple"},
+      {"board4","Owl Temple"}, {"board5","Random"}
+    } },
+    { title = "Moon Staff", group = "staff", default = "staff3", choices = {
+      {"staff1","Blue"}, {"staff2","Red"}, {"staff3","Random"}
+    } }
+  },
+  {
+    { title = "Research Track", group = "research", default = "research9", choices = {
+      {"research1","Bird Temple"}, {"research2","Snake Temple"}, {"research3","Monkey Temple"},
+      {"research4","Lizard Temple"}, {"research5","Tree Temple"}, {"research6","Waterfall Temple"},
+      {"research9","Random"}
+    } },
+    { title = "Table Options", choices = { {"time1","Track time",false} } }
+  },
+  {
+    { title = "Leader Selection", group = "leaders", default = "leaders1", choices = {
+      {"leaders4","Draw 2, Pick 1"}, {"leaders2","Manual"}, {"leaders3","None"}, {"leaders1","Random"}
+    } }
+  }
+}
+
+local function setupAction(text, callback, right, seat)
+  local attrs={text=text, onClick=callback, rectAlignment="LowerCenter",
+    offsetXY=right and "198 16" or "-198 16", width=384, height=42, fontSize=17,
+    color="#623820", textColor="#FFF3DC"}
+  if seat then attrs.id,attrs.visibility="manualContinue"..seat,seat end
+  return {tag="Button",attributes=attrs}
+end
+
+local function setupMenuPanel()
+  local page,add = setupPage("optionsMenu","Game Setup")
+  local rowHeight = 31
+  for column, sections in ipairs(setupColumns) do
+    local x, top = 24 + (column-1)*210, 62
+    for _, section in ipairs(sections) do
+      add("Text", {id=section.title:gsub("%s+", "").."Title", text=section.title,
+        rectAlignment="UpperLeft", offsetXY=x.." "..-top, width=202, height=26, alignment="MiddleLeft",
+        fontSize=17, fontStyle="Bold", color=SETUP_LABEL_COLOR})
+      top = top + 26
+      for _, choice in ipairs(section.choices) do
+        local selected = choice[1]==section.default or choice[3]==true
+        table.insert(page.children,idolControl(choice[1],choice[2],x,top,202,rowHeight,16,selected,section.group))
+        top = top + rowHeight
+      end
+      top = top + 14
+    end
+  end
+
+  local function label(text, x, y, width, align, style)
+    add("Text", {text=text, rectAlignment="UpperLeft", offsetXY=x.." "..-y, width=width, height=26,
+      alignment=align, fontSize=15, fontStyle=style, color=SETUP_LABEL_COLOR})
+  end
+  local function checkbox(id, x, y)
+    table.insert(page.children,idolControl(id,nil,x-13,y,26,26,nil,true))
+  end
+  label("Expansions",444,226,185,"MiddleLeft","Bold")
+  label("Cards",630,226,60,"MiddleCenter","Bold")
+  label("Components",690,226,110,"MiddleCenter","Bold")
+  for row,set in ipairs(SetupParts.sets) do
+    local y = 253 + (row-1)*27
+    label(set.name,444,y,189,"MiddleLeft","Normal")
+    if set.cards then checkbox(set.id,660,y) end
+    if EXPANSION_DECKS[set.id] then
+      checkbox(set.id.."_components",745,y)
+    end
+  end
+  label("Campaigns use the card settings and their own chapter components.",24,388,772,"MiddleCenter","Italic")
+  table.insert(page.children,setupAction("Set Up Campaign","menuStart(1)",false))
+  table.insert(page.children,setupAction("Set Up Standard Game","menuStart(2)",true))
+  return page
+end
+
+local function leaderSetupPage(uiTable)
+  local page,add = setupPage("continueMenu","Choose your leader")
+  local picker = page.children
+  Campaign.controls(picker,uiTable)
+  table.insert(picker,setupAction("Back","menuOptions",false))
+  local palette = {Blue="#00649F", Green="#247322", Red="#B52D33", Yellow="#DC9B12"}
+  for _, color in ipairs(COLOR_LIST) do
+    table.insert(picker,setupAction("Continue","menuStart(4)",true,color))
+    local choices = {}
+    for i, name in ipairs(manualLeaderNames) do
+      choices[i] = {tag="Option", value=name, attributes={selected=i == 11}}
+    end
+    add("Panel", {id="manualRow"..color, active=false, rectAlignment="UpperCenter",
+      width=780, height=40, color="#FFFFFF00"}, {
+      {tag="Panel", attributes={rectAlignment="MiddleLeft", offsetXY="4 0",
+        width=14, height=14, color=palette[color], raycastTarget=false}},
+      {tag="Text", attributes={id="manualName"..color, rectAlignment="MiddleLeft",
+        offsetXY="30 0", width=350, height=40, alignment="MiddleLeft", resizeTextForBestFit=true,
+        resizeTextMinSize=12, resizeTextMaxSize=17, text=color, fontSize=17, color=SETUP_LABEL_COLOR}},
+      flatDropdown({id="manualChoice"..color, onValueChanged="pickManualLeader",
+        rectAlignment="MiddleRight", width=384, height=40, fontSize=17,
+        dropdownHeight=334, itemHeight=30, scrollSensitivity=30},choices)
+    })
+  end
+  return page
+end
+
+local splashOpen = false
 
 function createGlobalXml(onReady)
   local uiTable = {}
@@ -2023,322 +2371,9 @@ function createGlobalXml(onReady)
 
   table.insert(uiTable, mainTable)
 
-  --- Options Menu Top Panel
-  table.insert(uiTable, {
-    tag        = "Panel",
-    attributes = {
-      id            = "optionsMenuTop",
-      active        = false,
-      rectAlignment = "LowerRight",
-      offsetXY      = "0 515",
-      height        = 40,
-      width         = 435,
-      color         = "rgb(0, 0.39, 0.65)"
-    },
-    children   = {
-      {
-        tag = "Text",
-        attributes = {
-          color    = "White",
-          fontSize = 16,
-          text     = "Select Game Options"
-        }
-      }
-    }
-  })
+  table.insert(uiTable, setupMenuPanel())
 
-  --- Options Menu Left Table
-  local leftOptions = {
-    {
-      title   = "Board",
-      height  = 206,
-      toggles = {
-        { id = "board1", text = "Bird Temple" },
-        { id = "board2", text = "Snake Temple" },
-        { id = "board3", text = "Spider Temple" },
-        { id = "board4", text = "Owl Temple" },
-        { id = "board5", text = "Random",       isOn = "True" }
-      }
-    },
-    {
-      title   = "Research Track",
-      height  = 271,
-      toggles = {
-        { id = "research1", text = "Bird Temple" },
-        { id = "research2", text = "Snake Temple" },
-        { id = "research3", text = "Monkey Temple" },
-        { id = "research4", text = "Lizard Temple" },
-        { id = "research5", text = "Tree Temple" },
-        { id = "research6", text = "Waterfall Temple" },
-        { id = "research9", text = "Randomize Temple", isOn = "True" }
-      }
-    }
-  }
-
-  local optionsMenuLeft = {
-    tag = "TableLayout",
-    attributes = {
-      id                  = "optionsMenuLeft",
-      active              = false,
-      rectAlignment       = "LowerRight",
-      offsetXY            = "-210 10",
-      height              = 505,
-      width               = 225,
-      cellPadding         = "24 0 12 12",
-      cellBackgroundColor = "clear",
-      rowBackgroundColor  = SETUP_BACKGROUND_COLOR,
-    },
-    children = {}
-  }
-
-  for _, section in ipairs(leftOptions) do
-    -- base vertical layout structure for the section
-    local verticalLayoutChildren = {
-      {
-        tag = "Text",
-        attributes = {
-          id        = section.title:gsub("%s+", "") .. "Title",
-          fontStyle = "Bold",
-          color     = SETUP_LABEL_COLOR,
-          alignment = "MiddleLeft",
-          text      = section.title
-        }
-      }
-    }
-
-    -- toggles in this section
-    for _, toggle in ipairs(section.toggles) do
-      table.insert(verticalLayoutChildren, {
-        tag        = "Toggle",
-        attributes = {
-          onValueChanged = "uiToggle",
-          id             = toggle.id,
-          text           = toggle.text,
-          textColor      = SETUP_LABEL_COLOR,
-          isOn           = toggle.isOn
-        }
-      })
-    end
-
-    -- row structure using the complete verticalLayoutChildren
-    local row = {
-      tag = "Row",
-      attributes = { preferredheight = section.height },
-      children = {
-        {
-          tag = "Cell",
-          children = {
-            tag = "ToggleGroup",
-            children = {
-              tag      = "VerticalLayout",
-              children = verticalLayoutChildren
-            }
-          }
-        }
-      }
-    }
-
-    table.insert(optionsMenuLeft.children, row)
-  end
-
-  table.insert(uiTable, optionsMenuLeft)
-
-  ---Options Menu Right Table
-  local rightOptions = {
-    {
-      title   = "Moon Staff",
-      height  = 103,
-      group   = true,
-      toggles = {
-        { id = "staff1", text = "Blue" },
-        { id = "staff2", text = "Red" },
-        { id = "staff3", text = "Random", isOn = "True" }
-      }
-    },
-    {
-      title   = "Leader Selection",
-      height  = 140,
-      group   = true,
-      toggles = {
-        { id = "leaders1", text = "Random", isOn = "True" },
-        { id = "leaders2", text = "Manual" },
-        { id = "leaders4", text = "Draw 2, Pick 1" },
-        { id = "leaders3", text = "None" }
-      }
-    },
-    {
-      title         = "Table Options",
-      height        = 75,
-      elementHeight = 22,
-      group         = false,
-      toggles       = {
-        { id = "time1", text = "Track Time", isOn = "False" }
-      }
-    },
-    {
-      title   = "Card Expansions",
-      height  = 153,
-      group   = false,
-      toggles = {
-        { id = "expeditionLeaders", text = "Expedition Leaders",     isOn = "True" },
-        { id = "missingExpedition", text = "The Missing Expedition", isOn = "True" },
-        { id = "surpriseShipment",  text = "Surprise Shipment",      isOn = "True" },
-        { id = "promos",            text = "Promos",                 isOn = "True" }
-      }
-    }
-  }
-
-  local optionsMenuRight = {
-    tag = "TableLayout",
-    attributes = {
-      id                  = "optionsMenuRight",
-      active              = false,
-      rectAlignment       = "LowerRight",
-      offsetXY            = "0 10",
-      height              = 505,
-      width               = 210,
-      cellPadding         = "0 0 12 12",
-      cellBackgroundColor = "clear",
-      rowBackgroundColor  = SETUP_BACKGROUND_COLOR
-    },
-    children = {}
-  }
-
-  for _, section in ipairs(rightOptions) do
-    local rowContent = {
-      tag = (section.group and "ToggleGroup" or "VerticalLayout"),
-      children = {
-        tag = "VerticalLayout",
-        attributes = { childForceExpandHeight = section.elementHeight == nil },
-        children = {
-          {
-            tag = "Text",
-            attributes = {
-              fontStyle = "Bold",
-              color     = SETUP_LABEL_COLOR,
-              alignment = "MiddleLeft",
-              text      = section.title,
-              preferredHeight = section.elementHeight
-            }
-          }
-        }
-      }
-    }
-
-    for _, toggle in ipairs(section.toggles) do
-      table.insert(rowContent.children.children, {
-        tag        = "Toggle",
-        attributes = {
-          onValueChanged = "uiToggle",
-          id             = toggle.id,
-          text           = toggle.text,
-          textColor       = SETUP_LABEL_COLOR,
-          isOn            = toggle.isOn,
-          preferredHeight = section.elementHeight
-        }
-      })
-    end
-
-    table.insert(optionsMenuRight.children, {
-      tag = "Row",
-      attributes = { preferredheight = section.height },
-      children = {
-        {
-          tag = "Cell",
-          children = rowContent
-        }
-      }
-    })
-  end
-
-  -- Final empty row in optionsMenuRight
-  table.insert(optionsMenuRight.children, { tag = "Row", attributes = { preferredheight = 54 } })
-
-  table.insert(uiTable, optionsMenuRight)
-
-  --- Options Menu Buttons Panel
-  table.insert(uiTable, {
-    tag = "Panel",
-    attributes = {
-      id            = "optionsMenuButtons",
-      active        = false,
-      rectAlignment = "LowerRight",
-      height        = 40,
-      width         = 435,
-      color         = "rgba(1, 1, 1, 0.85)"
-    },
-    children = {
-      tag = "HorizontalLayout",
-      children = {
-        {
-          tag = "Button",
-          attributes = {
-            onClick   = "menuStart(1)",
-            color     = "Green",
-            textColor = "white",
-            fontSize  = 16,
-            text      = "Setup Campaign"
-          }
-        },
-        {
-          tag = "Button",
-          attributes = {
-            onClick   = "menuStart(2)",
-            color     = "Green",
-            textColor = "white",
-            fontSize  = 16,
-            text      = "Setup Standard Game"
-          }
-        }
-      }
-    }
-  })
-
-  local picker = {
-    { tag = "Button", attributes = {
-      rectAlignment = "LowerLeft", offsetXY = "10 10", width = 94, height = 34,
-      onClick = "menuOptions", text = "Back", color = "#536575", textColor = "white", fontSize = 15
-    } },
-  }
-  Campaign.controls(picker,uiTable)
-  for _, color in ipairs(COLOR_LIST) do
-    table.insert(picker, { tag = "Button", attributes = {
-      id = "manualContinue" .. color, visibility = color,
-      rectAlignment = "LowerRight", offsetXY = "-10 10", width = 180, height = 34,
-      onClick = "menuStart(4)", text = "Continue", fontSize = 15
-    } })
-    table.insert(picker, { tag = "Panel", attributes = {
-      id = "manualHeader" .. color, visibility = color,
-      rectAlignment = "UpperCenter", width = 310, height = 36
-    }, children = {
-      { tag = "Text", attributes = {
-        id = "manualTitle" .. color, text = "Choose your leader", fontSize = 16, alignment = "MiddleCenter"
-      } }
-    } })
-    local choices = {}
-    for i, name in ipairs(manualLeaderNames) do
-      choices[i] = { tag = "Option", value = name, attributes = { selected = i == 11 } }
-    end
-    table.insert(picker, { tag = "Panel", attributes = {
-      id = "manualRow" .. color, active = false, rectAlignment = "LowerCenter", width = 290, height = 34
-    }, children = {
-      { tag = "Text", attributes = {
-        id = "manualName" .. color, rectAlignment = "MiddleLeft", width = 110, height = 34,
-        alignment = "MiddleLeft", resizeTextForBestFit = true, resizeTextMinSize = 9, resizeTextMaxSize = 15,
-        text = color, fontSize = 15, fontStyle = "Bold", color = "#243646"
-      } },
-      flatDropdown({
-        id = "manualChoice" .. color, onMouseDown = "focusManualLeader",
-        onValueChanged = "pickManualLeader",
-        rectAlignment = "MiddleRight", width = 174, height = 34, fontSize = 15,
-        dropdownHeight = 340, itemHeight = 28, scrollSensitivity = 28
-      }, choices)
-    } })
-  end
-  table.insert(uiTable, { tag = "Panel", attributes = {
-    id = "continueMenu", active = false, rectAlignment = "LowerRight",
-    width = 310, height = 132, color = "#F4F4F4"
-  }, children = picker })
+  table.insert(uiTable, leaderSetupPage(uiTable))
 
   for _, color in ipairs(COLOR_LIST) do
     local buttons = {
@@ -2359,7 +2394,7 @@ function createGlobalXml(onReady)
     } })
     table.insert(uiTable, { tag = "Panel", attributes = {
       id = "leaderDraft" .. color, active = false, visibility = color,
-      rectAlignment = "LowerRight", width = 290, height = 215, color = "#F4F4F4",
+      rectAlignment = "MiddleCenter", width = 324, height = 236, color = SETUP_BACKGROUND_COLOR,
     }, children = {
       { tag = "VerticalLayout", attributes = { padding = "8 8 8 8", spacing = 4 }, children = buttons },
     } })
@@ -2399,7 +2434,7 @@ function createGlobalXml(onReady)
     attributes = {
       id                  = "soloMenu",
       active              = false,
-      rectAlignment       = "LowerRight",
+      rectAlignment       = "MiddleCenter",
       height              = 279,
       width               = 270,
       columnWidths        = "20 230 20",
@@ -2572,7 +2607,7 @@ function createGlobalXml(onReady)
           tag = "Button",
           attributes = {
             onClick   = "menuStartSolo",
-            color     = "Green",
+            color     = "#623820",
             textColor = "white",
             fontSize  = 16,
             text      = "Start Game"
@@ -2584,9 +2619,7 @@ function createGlobalXml(onReady)
 
   table.insert(uiTable, soloMenu)
 
-  if round > 0 then
-    TEST_VARS.hideSplash = true
-  end
+  splashOpen = round == 0 and not TEST_VARS.hideSplash
 
   local splashAsset = "arnak-solo-splash"
   local splashWidth, splashHeight = 911, 750
@@ -2600,7 +2633,7 @@ function createGlobalXml(onReady)
       rectAlignment   = "MiddleCenter",
       color           = "#000000FF",
       padding         = "20 20 20 20",
-      active          = not TEST_VARS.hideSplash
+      active          = splashOpen
     },
     children = {
       {
@@ -2688,6 +2721,7 @@ Surprise Shipment are from Juice.]]
 
   local assets = UI.getCustomAssets()
   local needed = {
+    arnakSetupIdol = 'https://steamusercontent-a.akamaihd.net/ugc/2450601762292603667/2EB5C4C210DE7B65E9797AAB2C52DFFB7ABDC13D/',
     arnakStorySheet = 'https://steamusercontent-a.akamaihd.net/ugc/2496761664832541999/794EE8DA614FB4125B2793467EEC9EC399C3E014/',
     [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/10016604095502543646/4AF7C76B2795B7C31CB413F8A88FE5777CFB2D13/",
     arnakHandoff1 = "https://steamusercontent-a.akamaihd.net/ugc/9600850421565120404/E5830CFFF7B95BFCADC4AA01667FD0AF9304403F/",
@@ -2713,7 +2747,10 @@ end
 
 -- Function called by the button to hide the UI
 function closeSplashScreen()
+  if not splashOpen then return end
+  splashOpen = false
   UI.setAttribute("SplashScreen", "active", false)
+  if round == 0 and not setupInProgress then menuOptions() end
 end
 
 function uiOff()
@@ -2732,10 +2769,7 @@ function uiOff()
     if board then board.interactable = wasInteractable end
   end
   leaderDraftMatInteraction = {}
-  UI.setAttribute('optionsMenuTop', 'active', false)
-  UI.setAttribute('optionsMenuLeft', 'active', false)
-  UI.setAttribute('optionsMenuRight', 'active', false)
-  UI.setAttribute('optionsMenuButtons', 'active', false)
+  UI.setAttribute('optionsMenu', 'active', false)
   UI.setAttribute('continueMenu', 'active', false)
   UI.setAttribute('historyPanel','active',false)
   manualSeats = nil
@@ -2749,43 +2783,62 @@ function menuClose()
 end
 
 function menuOptions()
-  if Campaign.pending then return end
+  if splashOpen or Campaign.pending then return end
   if options.leaders == 'draft' then leaderDraftOffers, leaderDraftPicks = {}, {} end
   uiOff()
   if round == 0 then Turns.enable = false end
-  UI.setAttribute('optionsMenuTop', 'active', true)
-  UI.setAttribute('optionsMenuLeft', 'active', true)
-  UI.setAttribute('optionsMenuRight', 'active', true)
-  UI.setAttribute('optionsMenuButtons', 'active', true)
+  UI.setAttribute('optionsMenu', 'active', true)
+  SetupParts.refresh()
 end
 
 local function incompatibleBaseTrack(board, track)
   return (board == 1 and track == 2) or (board == 2 and track == 1)
 end
 
-function uiToggle(_, value, id)
-  UI.setAttribute(id, 'isOn', value)
-
-  local board = tonumber(id:match('^board([1-5])$'))
-  if not board or not (value == "True" or value == "true" or value == true) then return end
-
-  local fixedTrack = board == 3 or board == 4
-  UI.setAttribute("ResearchTrackTitle", "color", fixedTrack and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
-  UI.setAttribute("ResearchTrackTitle", "text", fixedTrack and "Research Track (disabled)" or "Research Track")
-
-  local incompatibleSelection
-  for _, track in ipairs({ 1, 2, 3, 4, 5, 6, 9 }) do
-    local trackId = 'research' .. track
-    local incompatible = incompatibleBaseTrack(board, track)
-    local disabled = fixedTrack or incompatible
-    UI.setAttribute(trackId, 'interactable', not disabled)
-    UI.setAttribute(trackId, 'textColor', disabled and SETUP_DISABLED_LABEL_COLOR or SETUP_LABEL_COLOR)
-    if incompatible and checkToggle(trackId) then incompatibleSelection = trackId end
+function SetupParts.read()
+  local parts = {}
+  for id in pairs(EXPANSION_DECKS) do
+    parts[id] = checkToggle(id..'_components')
   end
-  if incompatibleSelection then
-    UI.setAttribute(incompatibleSelection, 'isOn', false)
-    UI.setAttribute('research' .. board, 'isOn', true)
+  return parts
+end
+
+function SetupParts.refresh()
+  local parts = SetupParts.read()
+  local players = math.max(2,#getSeatedPlayers())
+  local function enable(id,allowed,fallback)
+    local choice = idolChoices[id]
+    choice.disabled = not allowed
+    UI.setAttribute(id..'Hit','interactable',allowed)
+    UI.setAttribute(id..'Label','color',allowed and SETUP_LABEL_COLOR or SETUP_DISABLED_LABEL_COLOR)
+    UI.setAttribute(id..'Idol','color',idolColor(choice))
+    if not allowed and fallback and choice.selected then setIdol(fallback,true) end
   end
+  for i=3,4 do
+    enable('board'..i,SetupParts.temple(i+4,parts,players),'board5')
+  end
+  local board
+  for i=1,5 do if checkToggle('board'..i) then board=i break end end
+  local fixed = board == 3 or board == 4
+  UI.setAttribute('ResearchTrackTitle','text',fixed and 'Research Track (fixed)' or 'Research Track')
+  for _,i in ipairs({1,2,3,4,5,6,9}) do
+    local incompatible = incompatibleBaseTrack(board,i)
+    local valid = SetupParts.temple(i,parts,players)
+    enable('research'..i,not fixed and not incompatible and valid,
+      incompatible and ('research'..board) or (not valid and 'research9' or nil))
+  end
+  local leaders = parts.expeditionLeaders or parts.missingExpedition
+  enable('leaders1',leaders,'leaders3')
+  enable('leaders2',leaders,'leaders3')
+  enable('leaders4',leaders,'leaders3')
+end
+
+function clickSetupIdol(_, _, buttonId)
+  local id = buttonId:match('^(.*)Hit$')
+  local choice = idolChoices[id]
+  if not choice or choice.disabled or (choice.group and choice.selected) then return end
+  setIdol(id,not choice.selected)
+  if id:match('_components$') or choice.group=='board' then SetupParts.refresh() end
 end
 
 function uiSlider(_, value, id)
@@ -2807,8 +2860,7 @@ function uiSlider(_, value, id)
 end
 
 function checkToggle(id, tbl)
-  local setting = UI.getAttribute(id, 'isOn')
-  local value = setting == true or (type(setting) == 'string' and setting:lower() == 'true')
+  local value = idolChoices[id].selected
   if tbl ~= nil then tbl[id] = value end
   return value
 end
@@ -2844,7 +2896,7 @@ function setupGame()
   else
     optionOverride()
     wait(0.1)
-    setupDecks()
+    if setupDecks() == 1 then setupInProgress = false return 1 end
     wait(0.1)
     setupBoard()
     wait(0.1)
@@ -2876,14 +2928,14 @@ function checkDoneSpawning()
 end
 
 local function readCardExpansions()
-  local expansions = { 'expeditionLeaders', 'missingExpedition', 'surpriseShipment', 'promos' }
-  for _, expansion in ipairs(expansions) do
-    checkToggle(expansion, options.expansions)
+  for _,set in ipairs(SetupParts.sets) do
+    if set.cards then checkToggle(set.id,options.expansions) end
   end
 end
 
 function getOptionsFromUI()
   readCardExpansions()
+  options.components = SetupParts.read()
   options.board = nil
   for i = 1, 4 do
     if checkToggle('board' .. i) then
@@ -3105,6 +3157,10 @@ function detectSeatedPlayers()
       local stateId = playerBoard.getStateId()
       options.playerBoards[color] = stateId
       if options.leaders == 'choose' and stateId ~= 11 then
+        if not SetupParts.leader(stateId) then
+          broadcastToAll('Choose a leader from an enabled expansion or select Base.')
+          return false
+        end
         if leaders[stateId] then
           broadcastToAll('Duplicate expedition leaders were chosen.')
           return false
@@ -3158,9 +3214,19 @@ function detectSeatedPlayers()
     end
   end
   if not options.campaign then
+    local participants = math.max(2,#seatedPlayerColors)
+    local function available(track)
+      return SetupParts.temple(track,options.components,participants)
+    end
+    if options.board and options.board >= 3 and not available(options.board+4) or
+       (not options.board or options.board <= 2) and options.researchTrack and not available(options.researchTrack) then
+      broadcastToAll('This temple needs more idols. Enable Expedition Leaders or The Missing Expedition components, or choose another temple.')
+      return false
+    end
     if not options.board then
       for i = #availableBoards, 1, -1 do
-        if incompatibleBaseTrack(availableBoards[i], options.researchTrack) then
+        if incompatibleBaseTrack(availableBoards[i], options.researchTrack) or
+           (availableBoards[i] >= 3 and not available(availableBoards[i]+4)) then
           table.remove(availableBoards, i)
         end
       end
@@ -3172,7 +3238,7 @@ function detectSeatedPlayers()
     elseif not options.researchTrack then
       local tracks = {}
       for track = 1, 6 do
-        if not incompatibleBaseTrack(options.board, track) then table.insert(tracks, track) end
+        if available(track) and not incompatibleBaseTrack(options.board, track) then table.insert(tracks, track) end
       end
       options.researchTrack = tracks[math.random(#tracks)]
     end
@@ -3200,6 +3266,22 @@ function detectSeatedPlayers()
   return true
 end
 
+-- With exactly 16 idols the deck becomes a loose card on the penultimate draw.
+local function placeSetupIdol(position,rotation)
+  local pile = decks.idols
+  if pile.type == 'Deck' then
+    local pair = pile.getQuantity() == 2
+    pile.takeObject({position=position,rotation=rotation})
+    if pair then decks.idols = pile.remainder end
+  else
+    decks.idols = nil
+    Wait.condition(function()
+      pile.setRotation(rotation)
+      pile.setPosition(position)
+    end,function() return not pile.spawning end)
+  end
+end
+
 function setupBoard()
   -- Check the current board and if its not what was chosen via options, change it
   local board = getObjectByTag("MainBoard")
@@ -3210,7 +3292,9 @@ function setupBoard()
 
   Wait.frames(function()
     createBoardButtons(board)
+  end, 20)
 
+  do
     -- remove temple tile and draw reward idols when playing Owl Temple
     if options.researchTrack == 8 then
       printToAll("Owl Temple: Automatically removed idols with 2-point temple tile or card draw reward.")
@@ -3224,18 +3308,18 @@ function setupBoard()
     end
 
     -- distribute idols to the tier 1 and tier 2 sites. Tier 2 sites get 2 (one face up one face down)
-    local data = getBoardData()
+    local data = getBoardData(board)
     for _, siteType in ipairs({ "lvl1", "lvl2" }) do
       for _, site in ipairs(data[siteType]) do
         if siteType == "lvl2" or site.doubleIdol then
-          decks.idols.takeObject({ position = site.pos + SITE_OFFSETS.idolLeft, rotation = faceup })
-          decks.idols.takeObject({ position = site.pos + SITE_OFFSETS.idolRight, rotation = facedown })
+          placeSetupIdol(site.pos + SITE_OFFSETS.idolLeft, faceup)
+          placeSetupIdol(site.pos + SITE_OFFSETS.idolRight, facedown)
         else
-          decks.idols.takeObject({ position = site.pos + SITE_OFFSETS.idolMiddle, rotation = faceup })
+          placeSetupIdol(site.pos + SITE_OFFSETS.idolMiddle, faceup)
         end
       end
     end
-  end, 20)
+  end
 
   -- place dark tablet reserve
   if options.researchTrack == 7 then
@@ -3323,6 +3407,12 @@ function setupResearchTrack()
   -- place boni
   local bonusBag = getObjectFromGUID(BAG_GUIDS.researchBonus)
 
+  if not SetupParts.enabled('twistedPaths') then
+    local tiles = bonusBag.getData().ContainedObjects
+    for i=#tiles,1,-1 do
+      if tiles[i].Memo == 'tp' then bonusBag.takeObject({index=i-1}).destruct() end
+    end
+  end
   bonusBag.shuffle()
 
   local skipBonuses = options.campaign and (options.chapter == 1 or options.chapter == 4)
@@ -3381,12 +3471,12 @@ function setupResearchTrack()
     if #seatedPlayerColors > 1 then
       local IDOL_COUNT = { 0, 2, 2, 3 }
       for i = 1, IDOL_COUNT[#seatedPlayerColors] do
-        decks.idols.takeObject({ position = { 20.16, 1.6, 22.46 }, rotation = facedown })
+        placeSetupIdol({ 20.16, 1.6, 22.46 }, facedown)
       end
     end
 
-    decks.idols.takeObject({ position = { 8.37, 1.6, 16.72 }, rotation = facedown })
-    decks.idols.takeObject({ position = { 10.54, 1.6, 16.75 }, rotation = facedown })
+    placeSetupIdol({ 8.37, 1.6, 16.72 }, facedown)
+    placeSetupIdol({ 10.54, 1.6, 16.75 }, facedown)
 
     -- place lanterns
     local miscBag = getObjectFromGUID(BAG_GUIDS.miscTokens)
@@ -3508,7 +3598,7 @@ function setupResearchTrack()
   if trackInfo.idolPositions then
     for _, idolPos in ipairs(trackInfo.idolPositions) do
       for i = 1, #seatedPlayerColors do
-        decks.idols.takeObject({ position = idolPos, rotation = facedown })
+        placeSetupIdol(idolPos, facedown)
       end
     end
   end
@@ -3629,7 +3719,11 @@ function addCardsToList(list, cards)
 end
 
 local function regularLeaderPool()
-  return { 1, 2, 3, 4, 5, 6, 7, 8 }
+  local pool = {}
+  for state=1,8 do
+    if SetupParts.leader(state) then table.insert(pool,state) end
+  end
+  return pool
 end
 
 -- Deck setup uses 9 for the Base layout, independent of the board menu order.
@@ -3764,42 +3858,38 @@ function setupDecks()
     decks.fear = searchResult[1]
   end
 
-  -- Go through the expansion dictionary which holds multiple dictionaries containing the guids for various expansion decks/items
-  for expansion, subTable in pairs(EXPANSION_DECKS) do
-    for option, guid in pairs(subTable) do
-      local expansionDeck = getObjectFromGUID(guid)
-      local deck = nil
-      if option == 'idols' then
-        deck = getObjectFromGUID(IDOL_DECK_GUID)
-      elseif option == 'assistants' then
-        deck = getObjectFromGUID(ASSISTANT_DECK_GUID)
-      else
-        for _, object in ipairs(getObjectFromGUID(DECK_ZONE_GUIDS[option]).getObjects()) do
-          if object.type == 'Deck' then
-            deck = object
-            break
-          end
-        end
-      end
+  -- Always register the base piles, even when no expansions are selected.
+  decks.idols = getObjectFromGUID(IDOL_DECK_GUID)
+  decks.assistants = getObjectFromGUID(ASSISTANT_DECK_GUID)
+  for _,kind in ipairs({'sites1','sites2','guardians'}) do
+    for _,obj in ipairs(getObjectFromGUID(DECK_ZONE_GUIDS[kind]).getObjects()) do
+      if obj.type == 'Deck' then decks[kind]=obj break end
+    end
+  end
+  for _,kind in ipairs({'sites1','sites2','guardians','idols','assistants'}) do
+    if not decks[kind] then
+      broadcastToAll('Cannot find '..kind..' deck. Please reload the mod.')
+      return 1
+    end
+    decks[kind].unlock()
+  end
 
-      if not expansionDeck then
-        broadcastToAll('Missing '..expansion..' '..option..' pile. Please reload before setup.')
+  for expansion, piles in pairs(EXPANSION_DECKS) do
+    for kind, guid in pairs(piles) do
+      local pile = getObjectFromGUID(guid)
+      local group = kind:match('^sites') or kind
+      if not SetupParts.enabled(expansion) then
+        if pile then pile.destruct() end
+      elseif not pile then
+        broadcastToAll('Missing '..expansion..' '..kind..' pile. Please reload before setup.')
         return 1
-      end
-      if options.campaign and expansion == 'missingExpedition' and option ~= 'guardians' and option ~= 'idols' then
-        if option == 'assistants' then
-          expansionDeck.shuffle()
-          expansionDeck.setPosition(Vector(-32,1.7,47))
-        else
-          expansionDeck.destruct()
-        end
-      elseif deck == nil then
-        broadcastToAll('Cannot find ' .. option .. ' deck. Please reload the mod.')
-        return 1
+      elseif options.campaign and expansion == 'missingExpedition' and kind == 'assistants' then
+        pile.shuffle()
+        pile.setPosition(Vector(-32,1.7,47))
+      elseif options.campaign and expansion == 'missingExpedition' and group == 'sites' then
+        pile.destruct()
       else
-        deck.unlock()
-        decks[option] = deck
-        deck.putObject(expansionDeck)
+        decks[kind].putObject(pile)
       end
     end
   end
@@ -3901,7 +3991,9 @@ function setupMiscThings()
   for i = 1, 5 do
     local zone = getObjectFromGUID(DECK_ZONE_GUIDS["bonus" .. i])
     for _, obj in ipairs(zone.getObjects()) do
-      if obj.type == "Deck" then obj.shuffle() end
+      if obj.type == "Deck" then
+        if SetupParts.enabled('missingExpedition') then obj.shuffle() else obj.destruct() end
+      end
     end
   end
 
@@ -4462,8 +4554,14 @@ function Campaign.chapter()
     reward(1,8,38)
     reward(2,-26,-8)
     reward(3,-26,1)
-    for _,z in ipairs({-20.5,-11.45,-3.16}) do
-      for i=1,humans do campaignTile(2,Vector(13.4,1.9+i*0.25,z)) end
+    -- Each research cost bar has its own center, from bottom to top.
+    local tilePositions = {
+      Vector(12.125,1.66,-16.234),
+      Vector(13.261,1.66,-7.586),
+      Vector(13.674,1.66,4.450)
+    }
+    for _,pos in ipairs(tilePositions) do
+      for i=1,humans do campaignTile(2,pos+Vector(0,(i-1)*0.25,0)) end
     end
     campaignTile(11,Vector(solo.acquiredStuffPositions.templeTileGold))
     if student then
@@ -5005,7 +5103,7 @@ function prepareLeaderDraftCoroutine()
   -- Draft regular board states independently of the market card expansions.
   local pool = regularLeaderPool()
   if #colors == 0 or #pool < 2 * #colors then
-    broadcastToAll('Draw 2, Pick 1 requires one to four players.')
+    broadcastToAll('Draw 2, Pick 1 needs two leaders per player. Enable more leaders or change leader selection.')
     setupInProgress = false
     menuOptions()
     return 1
@@ -5149,7 +5247,7 @@ local function updateManualDropdowns()
       local attr = node.attributes or {}
       local color = (attr.id or ""):match("^manualChoice(%a+)$")
       if options.campaign and (attr.id=='chapterMode' or attr.id=='chapterChoice') then
-        local current=attr.id=='chapterMode' and options.chapterMode or 'Scenario '..options.chapter
+        local current=attr.id=='chapterMode' and options.chapterMode or 'Chapter '..options.chapter
         for i,choice in ipairs(node.children) do
           local active=choice.value==current
           choice.attributes=choice.attributes or {}
@@ -5164,7 +5262,7 @@ local function updateManualDropdowns()
         local choices, index = {}, 0
         for state, name in ipairs(manualLeaderNames) do
           local current = selected[color] == state
-          if current or not claimed[state] then
+          if SetupParts.leader(state) and (current or not claimed[state]) then
             if current then index = #choices end
             choices[#choices + 1] = { tag = "Option", value = name, attributes = { selected = current } }
             local old = node.children[#choices]
@@ -5173,7 +5271,7 @@ local function updateManualDropdowns()
         end
         if #node.children ~= #choices then changed = true end
         attr.value = tostring(index)
-        attr.dropdownHeight = tostring(28 * #choices + 4)
+        attr.dropdownHeight = tostring(30 * #choices + 4)
         node.children = choices
         UI.setAttribute(attr.id, "value", index)
       elseif node.children then
@@ -5196,24 +5294,6 @@ refreshManualChoices = function()
   end, 1)
 end
 
-local function tintManualPicker(color)
-  local palette = { Blue = "#00649F", Green = "#247322", Red = "#B52D33", Yellow = "#F4D541" }
-  local ink = color == "Yellow" and "#182331" or "#FFFFFF"
-  for seat in pairs(manualSeats) do
-    if ownsManualSeat(Player[seat], color) then
-      UI.setAttribute("manualHeader" .. seat, "color", palette[color])
-      UI.setAttribute("manualTitle" .. seat, "color", ink)
-      UI.setAttribute("manualContinue" .. seat, "color", palette[color])
-      UI.setAttribute("manualContinue" .. seat, "textColor", ink)
-    end
-  end
-end
-
-function focusManualLeader(player, _, id)
-  local color = id:match("^manualChoice(%a+)$")
-  if color and ownsManualSeat(player, color) then tintManualPicker(color) end
-end
-
 function pickManualLeader(player, value, id)
   if not manualSeats or setupInProgress then return end
   local color = id:match("^manualChoice(%a+)$")
@@ -5221,13 +5301,12 @@ function pickManualLeader(player, value, id)
     refreshManualChoices()
     return
   end
-  tintManualPicker(color)
   -- An index can point to a different leader after another seat makes a pick.
   local choice
   for state, name in ipairs(manualLeaderNames) do
     if name == value then choice = state break end
   end
-  if not choice then refreshManualChoices() return end
+  if not choice or not SetupParts.leader(choice) then refreshManualChoices() return end
   local boards = PlayermatApi.getPlayermats()
   local board = boards[color]
   if not board then return end
@@ -5254,8 +5333,6 @@ local function showManualChoices()
     end
     UI.setAttribute("manualRow" .. color, "active", Player[color].seated)
   end
-  for color in pairs(manualSeats) do tintManualPicker(color) end
-  if manualSeats[Turns.turn_color] then tintManualPicker(Turns.turn_color) end
   Campaign.layout()
   refreshManualChoices()
   UI.setAttribute("continueMenu", "active", true)
@@ -5461,11 +5538,11 @@ do
   end
   local function setFields(data)
     for i,entry in ipairs(Campaign.earned) do
-      UI.setAttribute('earned'..entry[1],'isOn',data.unlocked[entry[1]]==true)
+      setIdol('earned'..entry[1],data.unlocked[entry[1]]==true)
     end
-    for i=1,4 do UI.setAttribute('rescue'..i,'isOn',data.assistants[i]==true) end
+    for i=1,4 do setIdol('rescue'..i,data.assistants[i]==true) end
     Campaign.setPaths(data)
-    for _,key in ipairs({'pastPlots','newPlots'}) do UI.setAttribute(key,'text',data[key]) end
+    for _,key in ipairs({'pastPlots','newPlots'}) do setPlotText(key,data[key]) end
   end
 
   local function roster()
@@ -5503,7 +5580,7 @@ do
     end
     local code=Campaign.encode(data)
     options.lastCampaignCode=code
-    printToAll('Scenario '..data.chapter..' campaign code (case-sensitive)  '..code)
+    printToAll('Chapter '..data.chapter..' campaign code (case-sensitive)  '..code)
     Campaign.showFinalCode()
   end
 
@@ -5537,7 +5614,7 @@ do
     if round~=0 or not manualSeats or not options.campaign or setupInProgress then return end
     if not Campaign.hasCode() then return end
     local text=Campaign.code
-    UI.setAttribute('historyPanel','active',false)
+    Campaign.setHistoryVisible(false)
     local ok,data=pcall(Campaign.decode,text)
     if not ok then
       broadcastToAll('Invalid code. Codes are case-sensitive. Check the capitalization and symbols.')
@@ -5620,16 +5697,16 @@ do
     options.pastPlots,options.newPlots=data.pastPlots,data.newPlots
     for _,key in ipairs(expansions) do
       options.expansions[key]=data.expansions[key]==true
-      UI.setAttribute(key,'isOn',options.expansions[key])
+      setIdol(key,options.expansions[key])
     end
     UI.setAttribute('chapterChoice','value',data.chapter-1)
     UI.setAttribute('chapterMode','value',index(modes,data.chapterMode)-1)
     setFields(data)
     Campaign.clearCode()
     showManualChoices()
-    UI.setAttribute('historyPanel','active',data.chapter>1)
+    Campaign.setHistoryVisible(data.chapter>1)
     setupInProgress=false
-    broadcastToAll('Loaded Scenario '..data.chapter..' for '..table.concat(data.players,' and ')..'.')
+    broadcastToAll('Loaded Chapter '..data.chapter..' for '..table.concat(data.players,' and ')..'.')
     return 1
   end
 end
@@ -5639,7 +5716,9 @@ function prepareLeaderSelectionCoroutine()
   setupInProgress = false
   if seated then
     for _, board in ipairs(getObjectsWithTag("Playermat")) do
-      if not addBasicLeaderStates(board) then
+      local ready = addBasicLeaderStates(board)
+      if ready and not SetupParts.leader(ready.getStateId()) then selectBaseBoard(ready) end
+      if not ready then
         broadcastToAll("Could not prepare the leader choices. Please retry setup.")
         menuOptions()
         return 1
@@ -5665,12 +5744,14 @@ function menuStart(_, value, _)
     return
   end
   uiOff()
-  closeSplashScreen()
   if menuChoice == 1 or menuChoice == 2 then
     options.basicLeaders = {}
     leaderDraftOffers, leaderDraftPicks = {}, {}
   end
-  if menuChoice == 2 then options.campaign = false end
+  if menuChoice == 2 then
+    options.campaign = false
+    options.components = SetupParts.read()
+  end
   if menuChoice == 1 then
     -- If the player chose campaign set a variety of options then show the manual leader choosing UI
     options.campaign                     = true

@@ -5,6 +5,14 @@ The mod has all (currently) released cards and is scripted to support the gamepl
 
 It can also be found in Steam's Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3282455004
 
+## Game setup
+
+Close the splash to open **Game Setup**. In each expansion row, **Cards** adds market items and artifacts. **Components** adds everything else from that set, including its sites, guardians, idols, assistants, leaders, temples, and bonus tiles where available. You can choose either box, both, or neither. Twisted Paths has only components and Promos has only cards.
+
+For the base game, uncheck all expansion boxes and choose **Set Up Standard Game**. Random setup will use Bird or Snake with its matching research track.
+
+**Set Up Campaign** keeps the market card settings and uses the component pools required by the campaign.
+
 ## Standard Solo
 
 For standard Solo, seat one player. Setup moves a lone Red player to Blue so the rival can use Red. The rival moves first each round. Use **End Turn** in your play area to refill the market and hand play to the rival. The button moves to the rival play area during its turn and returns to yours when you can act. Use **Setup Round** after both sides pass. In the fifth round, use **Calculate Scores** and confirm it by clicking again. The Bird and Snake boards use the available rival deck. Spider and Owl Solo setup automatically takes the matching rival action card from the two-card deck in the Solo Components bag.
@@ -13,9 +21,9 @@ For standard Solo, seat one player. Setup moves a lone Red player to Blue so the
 
 Start each chapter from the original table. Choose **Setup Campaign** with one or two human players. Select a leader for each player, a chapter from 1 to 6, and a shared difficulty. **Continue** sets up the board, research track, encounters, chapter components, assistant supply, and rival action stack. Red plays the rival. Chapter Two lasts four rounds.
 
-To resume a campaign, paste the code from chat into the field under the player names on **Scenario 1** and click **Load Code**. You can also load it from **Custom Scenario Settings** in Chapters 2 through 6. Review the chapter, difficulty, seats, leaders, and rewards. Click **Done** to close the settings, then **Continue** to start.
+To resume a campaign, paste the code from chat into the field under the player names on **Chapter 1** and click **Load Code**. You can also load it from **Custom Chapter Settings** in Chapters 2 through 6. Review the chapter, difficulty, seats, leaders, and rewards. Click **Done** to close the settings, then **Continue** to start.
 
-If you use a paper campaign sheet, enter earlier rewards and rescued assistants in **Custom Scenario Settings**. Separate plot numbers with commas. Older plot cards go into the market decks. Cards earned in the last chapter start under the chosen player's deck.
+If you use a paper campaign sheet, enter earlier rewards and rescued assistants in **Custom Chapter Settings**. Separate plot numbers with commas. Older plot cards go into the market decks. Cards earned in the last chapter start under the chosen player's deck.
 
 At the end of the chapter, review your rewards and open **Story paths** to mark symbols, check goals and achievements, and enter chapter scores beside the trophy. The sheet records plot numbers under the chapter that earned them. Click **Confirm and post code** once you finish, then copy the code from chat before leaving the table.
 

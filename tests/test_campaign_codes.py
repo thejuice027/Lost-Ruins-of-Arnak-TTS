@@ -45,52 +45,105 @@ UI={
 function register(list)
  for _,node in ipairs(list) do
   local a=node.attributes
+  if a.id=='chapterChoice' then
+   assert(#node.children==6)
+   for i,option in ipairs(node.children) do assert(option.value=='Chapter '..i) end
+  end
   if a.id then assert(not attrs[a.id],a.id) attrs[a.id]=a end
   if node.children then register(node.children) end
  end
 end
-"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('Campaign.tracks =','function createGlobalXml')+part('function checkToggle','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
-local picker={}
-Campaign.controls(picker,xml)
+"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
+local page=leaderSetupPage(xml)
+table.insert(xml,page)
 register(xml)
-register(picker)
-for _,c in ipairs(COLOR_LIST) do
- for _,k in ipairs({'manualRow','manualName','manualTitle','manualContinue','manualHeader'}) do attrs[k..c]={} end
-end
-for _,k in ipairs({'continueMenu','promos','missingExpedition','expeditionLeaders','surpriseShipment'}) do attrs[k]={} end
+register({setupMenuPanel()})
+assert(attrs.continueMenu.width==820 and attrs.continueMenu.height==480)
 Campaign.layout()
 assert(attrs.historyButton.active and attrs.plotSeatFrame.active)
-assert(attrs.manualTitleBlue.text=='Choose Chapter' and attrs.historyButton.text=='Custom Scenario Settings')
-assert(attrs.chapterChoiceFrame.offsetXY=='0 206' and attrs.chapterModeFrame.offsetXY=='0 170')
-assert(attrs.manualRowGreen.offsetXY=='0 130' and attrs.manualRowBlue.offsetXY=='0 90' and attrs.historyButton.offsetXY=='0 52')
+assert(attrs.continueMenuTitle.text=='Choose Chapter' and attrs.historyButton.text=='Custom Chapter Settings')
+assert(attrs.chapterChoiceFrame.offsetXY=='20 -104' and attrs.chapterModeFrame.offsetXY=='416 -104')
+assert(attrs.manualRowGreen.offsetXY=='0 -252' and attrs.manualRowBlue.offsetXY=='0 -200' and attrs.historyButton.offsetXY=='-20 94')
 assert(attrs.loadCode.active and not attrs.loadCode.interactable and not attrs.generateCode.active)
+for _,n in ipairs({1,3,4,5,6,2}) do
+ campaignSetting(nil,'Chapter '..n,'chapterChoice')
+ assert(options.chapter==n)
+end
+-- Check the most crowded layout with every reward and the co-op recipient.
+Campaign.historyLayout(6)
+local boxes={}
+local function checkBox(id)
+ local field=attrs[id]
+ assert(field.active~=false,id)
+ local x,y=field.offsetXY:match('^(%-?%d+) (%-?%d+)$')
+ x,y=tonumber(x),tonumber(y)
+ local w,h=field.width,field.height
+ if field.rectAlignment:find('Right') then x=x+820-w end
+ if field.rectAlignment:find('Center') then x=x+(820-w)/2 end
+ y=field.rectAlignment:find('Lower') and 480-y-h or -y
+ assert(x>=0 and x+w<=820 and y>=54 and y+h<=480,id)
+ for other,b in pairs(boxes) do
+  assert(x+w<=b[1] or x>=b[3] or y+h<=b[2] or y>=b[4],id..' overlaps '..other)
+ end
+ boxes[id]={x,y,x+w,y+h}
+end
+for _,entry in ipairs(Campaign.earned) do checkBox('earned'..entry[1]) end
+for _,id in ipairs({'earnedTitle','plotLabel','pastLabel','newLabel','pastPlotsFrame','newPlotsFrame',
+ 'plotSeatFrame','recipientLabel','rescueLabel','rescue1','rescue2','rescue3','rescue4','codeTitle',
+ 'campaignCodeFrame','codeHint','openStoryMap','closeCode','loadCode'}) do checkBox(id) end
+Campaign.historyLayout(2)
 assert(attrs.closeCode.onClick=='campaignCodeDone' and attrs.loadCode.onClick=='loadCampaignCode')
 showCampaignHistory()
+assert(not attrs.continueMenu.active and attrs.historyPanel.active and attrs.historyContent.active)
+assert(attrs.historyPanel.width==820 and attrs.historyPanel.height==480 and attrs.historyPanel.offsetXY=='0 0')
+assert(attrs.historyPaper.active and attrs.historyPaperTitle.text=='Custom Chapter Settings')
+assert(attrs.scenarioNumber.text=='Chapter 2' and attrs.loadCode.width==attrs.manualContinueBlue.width)
+assert(attrs.earned2118.offsetXY=='22 -96' and attrs.pastPlotsFrame.offsetXY=='-20 -97')
+for _,id in ipairs({'pastPlots','newPlots'}) do
+ local hint=attrs[id..'Hint']
+ assert(hint.text=='13, 21' and hint.color==attrs.campaignCodeHint.color and hint.fontStyle=='Italic')
+ assert(attrs[id].placeholder==' ' and attrs[id].textColor~=hint.color)
+ focusCampaignField(nil,nil,id)
+ assert(not hint.active)
+ editPlotHint(nil,'13',id)
+ assert(not hint.active)
+ campaignSetting(nil,'',id)
+ assert(hint.active)
+end
+toggleStoryMap()
+assert(attrs.storyMap.active and not attrs.continueMenu.active and not attrs.historyContent.active and attrs.storyMap.rectAlignment=='MiddleCenter')
+toggleStoryMap()
+assert(not attrs.storyMap.active and not attrs.continueMenu.active and attrs.historyContent.active)
 editCampaignCode(nil,'   ','campaignCode')
 assert(not attrs.loadCode.interactable)
 editCampaignCode(nil,'not a code','campaignCode')
 assert(attrs.loadCode.interactable)
 campaignCodeDone()
-assert(not attrs.historyPanel.active and #messages==0 and options.chapter==2)
+assert(attrs.continueMenu.active and not attrs.historyPanel.active and #messages==0 and options.chapter==2)
 makeCampaignCode()
 assert(not options.lastCampaignCode and #chat==0)
 round=4 manualSeats=nil
 Campaign.finish()
 assert(#chat==0 and attrs.historyPanel.active and not attrs.campaignCodeFrame.active and attrs.generateCode.active and not attrs.loadCode.active)
+assert(not attrs.historyPaper.active and attrs.historyPanel.width==366 and attrs.storyMap.offsetXY=='-502 0')
+assert(attrs.earned2118.offsetXY=='10 -34' and attrs.historyContent.height==attrs.historyPanel.height)
 assert(Campaign.journal.pastPlots=='13, 21' and Campaign.journal.newPlots=='')
-assert(attrs.earned2118.isOn and not attrs.earned2112.isOn)
+assert(checkToggle('earned2118') and not checkToggle('earned2112'))
+assert(attrs.earned2118Idol.color=='#FFFFFF' and attrs.earned2112Idol.color=='#00000040')
 markChapterBox(nil,nil,'check_2_1')
 markChapterBox(nil,nil,'check_2_4')
 editChapterScore(nil,'-3.5','sheetScore1')
 editChapterScore(nil,'0','sheetScore2')
 assert(attrs.tick_2_1.active and attrs.tick_2_4.active and attrs.sheetTotal.text=='-3.5')
-attrs.earned2112.isOn=true attrs.rescue3.isOn=true
+clickSetupIdol(nil,nil,'earned2112Hit')
+clickSetupIdol(nil,nil,'rescue3Hit')
 campaignSetting(nil,'13, 21','newPlots')
 makeCampaignCode()
 assert(#chat==0)
 campaignSetting(nil,'36, 18','newPlots')
 makeCampaignCode()
 local code=options.lastCampaignCode
+assert(chat[1]:find('Chapter 3 campaign code',1,true))
 assert(#chat==1 and chat[1]:find(code,1,true) and attrs.campaignCode.readOnly)
 assert(not attrs.generateCode.active and attrs.closeCode.width==342)
 campaignCodeDone()
@@ -132,8 +185,9 @@ menuStart(nil,'4')
 assert(attrs.historyPanel.active and attrs.campaignCode.text=='' and attrs.chapterCode.text=='' and Campaign.code=='')
 assert(attrs.manualContinueBlue.text=='Continue' and attrs.manualContinueGreen.text=='Continue')
 assert(not attrs.chapterCodeFrame.active and attrs.historyButton.active and attrs.loadCode.active)
-assert(attrs.pastPlots.text=='13, 21' and attrs.newPlots.text=='36, 18' and attrs.rescue3.isOn)
-assert(attrs.earned2118.isOn and attrs.earned2112.isOn and not attrs.loadCode.interactable)
+assert(not attrs.pastPlotsHint.active and not attrs.newPlotsHint.active)
+assert(attrs.pastPlots.text=='13, 21' and attrs.newPlots.text=='36, 18' and checkToggle('rescue3'))
+assert(checkToggle('earned2118') and checkToggle('earned2112') and not attrs.loadCode.interactable)
 campaignCodeDone()
 assert(not attrs.historyPanel.active and not setupInProgress)
 print('Menu order, inline Load Code, error handling and editable review passed')
@@ -141,7 +195,8 @@ assert(options.chapter==3 and options.chapterMode=='Student' and Player.Blue.ste
 assert(boards.Blue.getStateId()==9 and boards.Green.getStateId()==2)
 assert(Campaign.readHistory(3) and options.unlocked['2112'] and options.unlocked['2213'] and options.unlocked['2102'] and options.plotCards[1]=='2121' and options.plotCards[2]=='2211')
 assert(options.plotSeat=='Green' and options.rescued[1]=='b22096')
-assert(attrs.chapterChoice.value==2 and attrs.chapterMode.value==1)
+assert(messages[#messages]:find('Loaded Chapter 3',1,true))
+assert(tonumber(attrs.chapterChoice.value)==2 and tonumber(attrs.chapterMode.value)==1)
 print('Co-op seat swap, leader restore and setup readback passed')
 for count=1,2 do
  Player.Green.seated=count==2
@@ -208,25 +263,25 @@ end
 print('Compact map plots, card order, score limits and chapter origins passed')
 options.campaign=false
 showManualChoices()
-assert(attrs.manualTitleBlue.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
-assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 52')
+assert(attrs.continueMenuTitle.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
+assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -118')
 options.campaign=true
 Player.Green.seated=false
 showManualChoices()
-assert(attrs.chapterChoiceFrame.offsetXY=='0 166' and attrs.chapterModeFrame.offsetXY=='0 130')
+assert(attrs.chapterChoiceFrame.offsetXY=='20 -104' and attrs.chapterModeFrame.offsetXY=='416 -104')
 showCampaignHistory()
 editCampaignCode(nil,'24_8TI047BU','campaignCode')
 loadCampaignCode()
-assert(attrs.historyPanel.active and options.chapter==2 and attrs.earned2118.isOn and attrs.earned2113.isOn)
+assert(attrs.historyPanel.active and options.chapter==2 and checkToggle('earned2118') and checkToggle('earned2113'))
 assert(attrs.circle_h4.active and attrs.circle_f1.active and not attrs.circle_h5.active)
-assert(attrs.sheetStars1.text=='16' and attrs.newPlots.text=='16')
+assert(attrs.sheetStars1.text=='16' and attrs.newPlots.text=='16' and not attrs.newPlotsHint.active)
 markStoryPath(nil,nil,'pathMark_h4')
-assert(attrs.sheetStars1.text=='' and attrs.newPlots.text=='')
+assert(attrs.sheetStars1.text=='' and attrs.newPlots.text=='' and attrs.newPlotsHint.active)
 markStoryPath(nil,nil,'pathMark_h4')
-assert(attrs.sheetStars1.text=='16' and attrs.newPlots.text=='16')
+assert(attrs.sheetStars1.text=='16' and attrs.newPlots.text=='16' and not attrs.newPlotsHint.active)
 assert(attrs.tick_1_1.active and not attrs.tick_1_2.active and attrs.tick_1_3.active and attrs.tick_1_4.active)
 assert(attrs.sheetScore1.text=='5' and attrs.sheetTotal.text=='5')
-attrs.earned2113.isOn=false
+clickSetupIdol(nil,nil,'earned2113Hit')
 campaignCodeDone()
 assert(not attrs.historyPanel.active and not setupInProgress)
 local started=false
@@ -273,7 +328,7 @@ end
 function campaignCard()return {setPosition=empty,setRotation=empty,setLock=empty,addTag=empty} end
 wait=empty
 watchEncounterReward=empty
-"""+part('local function takeCampaignSite(','local function campaignFigure')+"""
+"""+part('local function campaignTile(','local function campaignFigure')+"""
 for _,mode in ipairs({'Normal','Arnakologist'}) do
  options.chapterMode=mode
  count=0
@@ -281,10 +336,20 @@ for _,mode in ipairs({'Normal','Arnakologist'}) do
 end
 assert(locked['5f46af'])
 print('Chapter 2 supply positions and locked research overlay passed')
-options.chapter=3
+"""+part('function Campaign.chapter()', 'function setupCampaignMisc()')+"""
+options={chapter=3,chapterMode='Normal',researchTrack=1}
+RESEARCH_TRACK_DATA={}
+solo={acquiredStuffPositions={templeTileGold={-62.10,1.93,10.15}}}
+faceup='up'
+function getResearchToken()return {} end
+function Campaign.storyDecks()return {isDestroyed=function()return false end} end
 SITE_OFFSETS.idolLeft,SITE_OFFSETS.idolRight=SITE_OFFSETS.idolMiddle,SITE_OFFSETS.idolMiddle
 decks.sites1,decks.sites2,decks.guardians={},{},{}
-function getObjectFromGUID()return {putObject=empty} end
+function getObjectFromGUID()
+ return {putObject=empty,getData=function() return {ContainedObjects={
+  {Tags={'temple'},Description='2'},{Tags={'temple'},Description='11'}
+ }} end}
+end
 for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
  seatedPlayerColors=players
  local sites,guardians={},0
@@ -305,7 +370,18 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
    guardians=guardians+1
   end
  end
- assert(Campaign.sites({isDestroyed=function()return false end}))
+ local expected={[12.125]=-16.234,[13.261]=-7.586,[13.674]=4.45}
+ local stacks={}
+ function spawnObjectData(args)
+  if args.data.Description~='2' then return end
+  local p=args.position
+  assert(expected[p.x]==p.z and args.rotation==faceup)
+  local count=stacks[p.x] or 0
+  assert(math.abs(p.y-(1.66+count*0.25))<0.001)
+  stacks[p.x]=count+1
+ end
+ assert(Campaign.chapter())
+ for x in pairs(expected) do assert(stacks[x]==#players-1) end
  assert(guardians==7*(#players-1))
  -- Left column from bottom to top: compass + ruby, tablet + ruby, level II.
  assert(sites[1]=='db2bf3' and sites[5]=='f71379' and sites[9]=='3b6bd8')
@@ -315,12 +391,11 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
   assert(not sites[4] and not sites[8] and not sites[12])
  end
 end
-print('Chapter 3 tunnel order and co-op level 2 site passed')
+print('Chapter 3 tunnel order, co-op level 2 site and solo/co-op temple stacks passed')
 options={chapter=4,chapterMode='Normal',researchTrack=2}
 RESEARCH_TRACK_DATA=(function()
 """+(Path(__file__).resolve().parents[1]/'src/ResearchTrackData.ttslua').read_text(encoding='utf8')+"""
 end)()
-"""+part('function Campaign.chapter()', 'function setupCampaignMisc()')+"""
 function campaignFigure()end
 function Campaign.storyDecks()
  return {getQuantity=function()return (#seatedPlayerColors-1)*4 end,setRotation=empty,setPosition=empty}
