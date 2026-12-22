@@ -1,0 +1,58 @@
+{
+  "AltLookAngle": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "Autoraise": true,
+  "CardID": 73300,
+  "ColorDiffuse": {
+    "b": 0.713235259,
+    "g": 0.713235259,
+    "r": 0.713235259
+  },
+  "CustomDeck": {
+    "733": {
+      "BackIsHidden": true,
+      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/17629000332763449941/D767A9A68080C40F851D505175201EECC70D359F/",
+      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/18434211252785732137/F3ABEE1036C2FB4753A47955D4F29B752EDC9BBD/",
+      "NumHeight": 1,
+      "NumWidth": 1,
+      "Type": 0,
+      "UniqueBack": false
+    }
+  },
+  "Description": "spider",
+  "DragSelectable": true,
+  "GMNotes": "",
+  "GUID": "af9de2",
+  "Grid": true,
+  "GridProjection": false,
+  "Hands": true,
+  "HideWhenFaceDown": true,
+  "IgnoreFoW": false,
+  "LayoutGroupSortIndex": 0,
+  "Locked": false,
+  "LuaScript": "",
+  "LuaScriptState": "",
+  "MeasureMovement": false,
+  "Name": "CardCustom",
+  "Nickname": "Action",
+  "SidewaysCard": false,
+  "Snap": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "Transform": {
+    "posX": -72.96842,
+    "posY": 1.53260374,
+    "posZ": 10.6902552,
+    "rotX": -0.00118878565,
+    "rotY": 180.016785,
+    "rotZ": -0.00274997856,
+    "scaleX": 1.79350007,
+    "scaleY": 1.0,
+    "scaleZ": 1.71552
+  },
+  "Value": 0,
+  "XmlUI": ""
+}

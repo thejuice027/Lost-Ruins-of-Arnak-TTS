@@ -1,0 +1,75 @@
+{
+  "AltLookAngle": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "Autoraise": true,
+  "ColorDiffuse": {
+    "b": 0.713235259,
+    "g": 0.713235259,
+    "r": 0.713235259
+  },
+  "ContainedObjects_order": [
+    "Action.73f558",
+    "Action.af9de2"
+  ],
+  "ContainedObjects_path": "Deck.e2e79a",
+  "CustomDeck": {
+    "723": {
+      "BackIsHidden": true,
+      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/12947858837902458126/7B93DEF933403B0A515E85A9C36CF16B7AB4744E/",
+      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/17623319613062300529/44CE71FDBE6A2A78C2951B6C978D6CFA7D1AA5A5/",
+      "NumHeight": 1,
+      "NumWidth": 1,
+      "Type": 0,
+      "UniqueBack": false
+    },
+    "733": {
+      "BackIsHidden": true,
+      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/17629000332763449941/D767A9A68080C40F851D505175201EECC70D359F/",
+      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/18434211252785732137/F3ABEE1036C2FB4753A47955D4F29B752EDC9BBD/",
+      "NumHeight": 1,
+      "NumWidth": 1,
+      "Type": 0,
+      "UniqueBack": false
+    }
+  },
+  "DeckIDs": [
+    72300,
+    73300
+  ],
+  "Description": "",
+  "DragSelectable": true,
+  "GMNotes": "",
+  "GUID": "e2e79a",
+  "Grid": true,
+  "GridProjection": false,
+  "Hands": false,
+  "HideWhenFaceDown": true,
+  "IgnoreFoW": false,
+  "LayoutGroupSortIndex": 0,
+  "Locked": false,
+  "LuaScript": "",
+  "LuaScriptState": "",
+  "MeasureMovement": false,
+  "Name": "Deck",
+  "Nickname": "",
+  "SidewaysCard": false,
+  "Snap": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "Transform": {
+    "posX": 32.98715,
+    "posY": 2.35293055,
+    "posZ": 36.5710144,
+    "rotX": -2.43280525e-08,
+    "rotY": 180.0167,
+    "rotZ": -5.655456e-08,
+    "scaleX": 1.79350007,
+    "scaleY": 1.0,
+    "scaleZ": 1.71552
+  },
+  "Value": 0,
+  "XmlUI": ""
+}
