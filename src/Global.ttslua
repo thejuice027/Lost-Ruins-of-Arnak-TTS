@@ -1154,7 +1154,7 @@ end
 -- MARK: START MENU UI
 
 local SETUP_LABEL_COLOR = "#382715"
-local SETUP_DISABLED_LABEL_COLOR = "#786D60"
+local SETUP_DISABLED_LABEL_COLOR = "#AC9D88"
 local SETUP_BACKGROUND_COLOR = "#F5F5F5"
 
 Campaign.tracks = { 1, 2, 1, 2, 6, 5 }
@@ -1659,8 +1659,8 @@ end
 local idolChoices = {}
 
 local function idolColor(choice)
-  if choice.selected then return choice.disabled and "#FFFFFF66" or "#FFFFFF" end
-  return choice.disabled and "#00000019" or "#00000040"
+  if choice.selected then return choice.disabled and "#FFFFFF3D" or "#FFFFFF" end
+  return choice.disabled and "#0000000E" or "#00000040"
 end
 
 local function idolControl(id, label, x, y, w, h, size, selected, group)
@@ -2211,7 +2211,6 @@ local function setupMenuPanel()
       checkbox(set.id.."_components",745,y)
     end
   end
-  label("Campaigns use the card settings and their own chapter components.",24,388,772,"MiddleCenter","Italic")
   table.insert(page.children,setupAction("Set Up Campaign","menuStart(1)",false))
   table.insert(page.children,setupAction("Set Up Standard Game","menuStart(2)",true))
   return page
@@ -2676,9 +2675,9 @@ function createGlobalXml(onReady)
         tag = "Panel",
         attributes = {
           ignoreLayout = true,
-          offsetXY     = "200 -270",
+          offsetXY     = "200 -259",
           width        = 470,
-          height       = 168,
+          height       = 190,
           color        = "#FFFFFF55"
         },
         children = {
@@ -2687,14 +2686,15 @@ function createGlobalXml(onReady)
             attributes = {
               id                 = "SplashCredits",
               width              = 438,
-              height             = 148,
+              height             = 170,
               rectAlignment      = "MiddleCenter",
               alignment          = "MiddleLeft",
               fontSize           = 17,
               color              = "#202020",
               horizontalOverflow = "Wrap",
               verticalOverflow   = "Truncate",
-              text               = [[Some component images are from the mod by Splooze.
+              text               = [[Original Mod by BigToe
+Some component images are from the mod by Splooze.
 Thanks to MrStump for the table.
 Original scripted mod by jkk.
 Complete edition by Chr1Z and Zenith
@@ -2723,7 +2723,7 @@ Surprise Shipment are from Juice.]]
   local needed = {
     arnakSetupIdol = 'https://steamusercontent-a.akamaihd.net/ugc/2450601762292603667/2EB5C4C210DE7B65E9797AAB2C52DFFB7ABDC13D/',
     arnakStorySheet = 'https://steamusercontent-a.akamaihd.net/ugc/2496761664832541999/794EE8DA614FB4125B2793467EEC9EC399C3E014/',
-    [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/10016604095502543646/4AF7C76B2795B7C31CB413F8A88FE5777CFB2D13/",
+    [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/10552605408644276766/FE467B74EDEDB2DA55E23E358FBB8B118D7F30D4/",
     arnakHandoff1 = "https://steamusercontent-a.akamaihd.net/ugc/9600850421565120404/E5830CFFF7B95BFCADC4AA01667FD0AF9304403F/",
     arnakHandoff2 = "https://steamusercontent-a.akamaihd.net/ugc/11784461133615971590/AE86FE136A0D2906B85EC01460AC2F7E1A5AAE40/"
   }
@@ -2791,6 +2791,15 @@ function menuOptions()
   SetupParts.refresh()
 end
 
+-- Bird and Snake are printed on the board. Only tracks 3-6 can overlay
+-- either side. Spider and Owl have their own fixed tracks.
+local function hasOverlayTrack(parts, players)
+  for track = 3, 6 do
+    if SetupParts.temple(track,parts,players) then return true end
+  end
+  return false
+end
+
 local function incompatibleBaseTrack(board, track)
   return (board == 1 and track == 2) or (board == 2 and track == 1)
 end
@@ -2803,7 +2812,7 @@ function SetupParts.read()
   return parts
 end
 
-function SetupParts.refresh()
+function SetupParts.refresh(printedTrack)
   local parts = SetupParts.read()
   local players = math.max(2,#getSeatedPlayers())
   local function enable(id,allowed,fallback)
@@ -2817,15 +2826,22 @@ function SetupParts.refresh()
   for i=3,4 do
     enable('board'..i,SetupParts.temple(i+4,parts,players),'board5')
   end
+  -- The Bird and Snake tracks always require their matching board face.
+  if printedTrack then setIdol('board'..printedTrack,true) end
+  local printedOnly = not hasOverlayTrack(parts,players)
   local board
   for i=1,5 do if checkToggle('board'..i) then board=i break end end
   local fixed = board == 3 or board == 4
+  -- Match a printed selection to the board, but keep both faces clickable.
+  local printedSelected = checkToggle('research1') or checkToggle('research2')
+  if not fixed and (printedOnly or printedSelected) then
+    setIdol(board == 5 and 'research9' or 'research'..board,true)
+  end
   UI.setAttribute('ResearchTrackTitle','text',fixed and 'Research Track (fixed)' or 'Research Track')
   for _,i in ipairs({1,2,3,4,5,6,9}) do
-    local incompatible = incompatibleBaseTrack(board,i)
     local valid = SetupParts.temple(i,parts,players)
-    enable('research'..i,not fixed and not incompatible and valid,
-      incompatible and ('research'..board) or (not valid and 'research9' or nil))
+    local singleTrack = printedOnly and board ~= 5 and i == 9
+    enable('research'..i,not fixed and valid and not singleTrack,not valid and 'research9' or nil)
   end
   local leaders = parts.expeditionLeaders or parts.missingExpedition
   enable('leaders1',leaders,'leaders3')
@@ -2838,7 +2854,10 @@ function clickSetupIdol(_, _, buttonId)
   local choice = idolChoices[id]
   if not choice or choice.disabled or (choice.group and choice.selected) then return end
   setIdol(id,not choice.selected)
-  if id:match('_components$') or choice.group=='board' then SetupParts.refresh() end
+  local printedTrack = id:match('^research([12])$')
+  if printedTrack or id:match('_components$') or choice.group=='board' then
+    SetupParts.refresh(printedTrack)
+  end
 end
 
 function uiSlider(_, value, id)
@@ -3217,6 +3236,10 @@ function detectSeatedPlayers()
     local participants = math.max(2,#seatedPlayerColors)
     local function available(track)
       return SetupParts.temple(track,options.components,participants)
+    end
+    -- Ignore stale track choices when only the printed board faces are available.
+    if (not options.board or options.board <= 2) and not hasOverlayTrack(options.components,participants) then
+      options.researchTrack = options.board
     end
     if options.board and options.board >= 3 and not available(options.board+4) or
        (not options.board or options.board <= 2) and options.researchTrack and not available(options.researchTrack) then

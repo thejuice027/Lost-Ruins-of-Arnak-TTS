@@ -141,7 +141,8 @@ assert(checkToggle('leaders2'))
 clearExpansions()
 click('leaders2')
 assert(not checkToggle('leaders2') and checkToggle('leaders3'))
-assert(a.leaders2Idol.color=='#00000019')
+assert(a.leaders2Idol.color=='#0000000E')
+assert(a.leaders2Label.color=='#AC9D88' and a.leaders3Label.color=='#382715')
 checkIdol('leaders3')
 getOptionsFromUI()
 assert(options.leaders=='none' and not options.board and not options.researchTrack)
@@ -149,7 +150,43 @@ for id,value in pairs(options.components) do assert(not value,id) end
 for id,value in pairs(options.expansions) do assert(not value,id) end
 assert(not a.board3Hit.interactable and not a.board4Hit.interactable)
 assert(not a.research4Hit.interactable and not a.research5Hit.interactable)
-for i=1,2 do assert(a['board'..i..'Hit'].interactable~=false and a['research'..i..'Hit'].interactable) end
+-- Either printed track can select its board from Random.
+for i=1,2 do
+  assert(a.research1Hit.interactable and a.research2Hit.interactable)
+  click('research'..i)
+  assert(checkToggle('board'..i))
+  checkIdol('board'..i)
+  assert(checkToggle('research'..i) and a['research'..i..'Hit'].interactable)
+  assert(not a.research9Hit.interactable and a['research'..(3-i)..'Hit'].interactable)
+  assert(a.research9Label.color=='#AC9D88' and a.research9Idol.color=='#0000000E')
+  click('research9')
+  checkIdol('research'..i)
+  getOptionsFromUI()
+  assert(options.board==i and options.researchTrack==i)
+  selectOption('board5',true)
+  assert(checkToggle('research9') and not checkToggle('research'..i))
+  checkIdol('research9')
+end
+selectOption('missingExpedition',true)
+selectOption('surpriseShipment',true)
+selectOption('expeditionLeaders_components',true)
+selectOption('research2',true)
+assert(checkToggle('board2'))
+selectOption('expeditionLeaders_components',false)
+assert(checkToggle('research2') and not a.research9Hit.interactable)
+-- Removing the last overlay restores the current board's printed track.
+selectOption('board2',true)
+assert(checkToggle('research2') and not a.research9Hit.interactable)
+selectOption('expeditionLeaders_components',true)
+assert(a.research9Hit.interactable)
+selectOption('research3',true)
+selectOption('expeditionLeaders_components',false)
+assert(checkToggle('research2') and not a.research9Hit.interactable)
+selectOption('board1',true)
+assert(checkToggle('research1') and not a.research9Hit.interactable)
+selectOption('board5',true)
+assert(checkToggle('research9') and a.research9Hit.interactable)
+selectOption('surpriseShipment',false)
 selectOption('expeditionLeaders_components',true)
 selectOption('missingExpedition',true)
 getOptionsFromUI()
@@ -215,6 +252,24 @@ for mask=0,255 do
   end
   local leaders=(options.components.expeditionLeaders and 6 or 0)+(options.components.missingExpedition and 2 or 0)
   assert(#regularLeaderPool()==leaders)
+  assert(checkToggle('board5') and a.research1Hit.interactable and a.research2Hit.interactable)
+  assert(a.research1Label.color=='#382715' and a.research2Label.color=='#382715')
+  local overlays=options.components.expeditionLeaders or options.components.missingExpedition
+  for i=1,2 do
+    selectOption('research'..i,true)
+    getOptionsFromUI()
+    assert(options.board==i and options.researchTrack==i)
+    assert(a.research9Hit.interactable==overlays)
+    local other=3-i
+    assert(a['research'..other..'Hit'].interactable)
+    click('research'..other)
+    getOptionsFromUI()
+    assert(options.board==other and options.researchTrack==other)
+    checkIdol('board'..other)
+    checkIdol('research'..other)
+    selectOption('board5',true)
+    assert(checkToggle('research9') and a.research9Hit.interactable)
+  end
   assert(a.leaders2Hit.interactable==(leaders>0))
   assert(a.leaders2Label.color==a.leaders1Label.color and a.leaders2Label.color==a.leaders4Label.color)
 end
@@ -245,6 +300,36 @@ for i=1,100 do
   optionOverride()
   assert(options.board<=2 and options.researchTrack==options.board)
 end
+
+-- Even stale base selections must allow both board faces in a random game.
+local random=math.random
+for stale=1,2 do
+  for face=1,2 do
+    getOptionsFromUI()
+    options.researchTrack=stale
+    math.random=function(n) return n==2 and face or 1 end
+    assert(detectSeatedPlayers())
+    math.random=random
+    optionOverride()
+    assert(options.board==face and options.researchTrack==face)
+  end
+end
+-- With expansion tracks available, random boards still obey the printed sides.
+selectOption('expeditionLeaders_components',true)
+for _,pair in ipairs({{5,1},{5,2},{5,3},{5,9},{1,9},{2,9}}) do
+  local board,track=pair[1],pair[2]
+  selectOption('board'..board,true)
+  selectOption('research'..track,true)
+  for i=1,20 do
+    getOptionsFromUI()
+    assert(detectSeatedPlayers())
+    optionOverride()
+    assert(options.researchTrack>2 or options.board==options.researchTrack)
+    if track~=9 then assert(options.researchTrack==track) end
+  end
+end
+selectOption('board5',true)
+clearExpansions()
 
 -- Solo has the two Twisted Paths rival cards available but should never use
 -- them when their temples are off.
@@ -283,12 +368,14 @@ loadMenu()
 closeSplashScreen()
 selectOption('board3',true)
 assert(not a.research1Hit.interactable and not a.research9Hit.interactable)
+assert(a.research9Idol.color=='#FFFFFF3D')
 selectOption('board5',true)
+assert(a.research9Idol.color=='#FFFFFF' and a.research9Label.color=='#382715')
 selectOption('research2',true)
 selectOption('board1',true)
-assert(checkToggle('research1') and not a.research2Hit.interactable)
+assert(checkToggle('research1') and a.research2Hit.interactable)
 checkIdol('research1')
-assert(a.research2Idol.color=='#00000019')
+checkIdol('research2')
 selectOption('time1',true)
 selectOption('leaders4',true)
 selectOption('promos',false)
