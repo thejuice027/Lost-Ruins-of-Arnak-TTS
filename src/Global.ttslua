@@ -1753,7 +1753,7 @@ function Campaign.history(picker,uiTable)
   rows[#rows+1]={tag='Button',attributes={id='loadCode',active=false,interactable=false,text='Load Code',
     onClick='loadCampaignCode',rectAlignment='LowerCenter',offsetXY='-58 8',width=225,height=30,
     color='#00649F',textColor='white',fontSize=14}}
-  rows[#rows+1]={tag='Button',attributes={id='generateCode',active=false,text='Confirm and post code',
+  rows[#rows+1]={tag='Button',attributes={id='generateCode',active=false,text='Confirm',
     onClick='makeCampaignCode',rectAlignment='LowerCenter',offsetXY='-58 8',width=225,height=30,
     color='#247322',textColor='white',fontSize=14}}
   rows[#rows+1]={tag='Button',attributes={id='closeCode',text='Done',onClick='campaignCodeDone',

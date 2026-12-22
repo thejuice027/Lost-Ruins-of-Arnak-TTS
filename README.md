@@ -25,7 +25,7 @@ To resume a campaign, paste the code from chat into the field under the player n
 
 If you use a paper campaign sheet, enter earlier rewards and rescued assistants in **Custom Chapter Settings**. Separate plot numbers with commas. Older plot cards go into the market decks. Cards earned in the last chapter start under the chosen player's deck.
 
-At the end of the chapter, review your rewards and open **Story paths** to mark symbols, check goals and achievements, and enter chapter scores beside the trophy. The sheet records plot numbers under the chapter that earned them. Click **Confirm and post code** once you finish, then copy the code from chat before leaving the table.
+At the end of the chapter, review your rewards and open **Story paths** to mark symbols, check goals and achievements, and enter chapter scores beside the trophy. The sheet records plot numbers under the chapter that earned them. Click **Confirm** once you finish, then copy the code from chat before leaving the table.
 
 Chapter One uses four Fear tokens in solo or seven in co-op as repair markers. In Chapter Two, digging at a site with a supply card puts it on top of your deck. In Chapter Four, each player chooses a starting assistant from the available piles. The five camp blockers serve as wave markers. Chapter Six uses encounters only for completed story paths. Leave the paths blank if you completed none.
 
