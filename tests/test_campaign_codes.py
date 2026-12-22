@@ -97,7 +97,8 @@ campaignCodeDone()
 assert(not attrs.historyPanel.active)
 showCampaignHistory() Campaign.finish() makeCampaignCode()
 assert(#chat==1 and attrs.campaignCode.text==code and options.chapter==2 and options.unlocked['2112']==nil)
-local data=Campaign.decode(code:lower())
+local data=Campaign.decode(' '..code..' ')
+assert(not pcall(Campaign.decode,code:lower()))
 assert(data.sheet[1].score=='-3.5' and data.sheet[2].score=='0' and data.sheet[3].score=='')
 assert(data.sheet[2].checks==9)
 assert(data.plotOrigins.p13==1 and data.plotOrigins.p21==1 and data.plotOrigins.p36==2)
@@ -105,10 +106,10 @@ assert(attrs.sheetStars1.text=='13,21' and attrs.sheetStars2.text=='36,18')
 assert(data.chapter==3 and data.chapterMode=='Student' and data.plotSeat=='Green' and data.assistants[3])
 assert(data.unlocked['2118'] and data.unlocked['2112'] and data.pastPlots=='13, 21' and data.newPlots=='36, 18')
 assert(data.leaders.Blue==9 and data.leaders.Green==2 and data.expansions.promos and not data.expansions.surpriseShipment)
-for i=1,#code do if code:sub(i,i)~='-' then
+for i=1,#code do
  local typo=code:sub(1,i-1)..(code:sub(i,i)=='9' and '8' or '9')..code:sub(i+1)
  assert(not pcall(Campaign.decode,typo))
-end end
+end
 print('End review, one chat post, carry-forward, input validation and co-op decode passed')
 round=0 Campaign.journal=nil manualSeats={Blue=true,Green=true}
 options={campaign=true,chapter=1,chapterMode='Normal',expansions={}}
@@ -187,6 +188,24 @@ for count=1,2 do
  end
 end
 print('All 36 chapter, difficulty and player combinations passed')
+local d=Campaign.decode('24_8TI047BU')
+assert(Campaign.encode(d)=='24_8TI047BU')
+d.chapter=6
+d.storyMarks=Campaign.unpackPaths(21772799)
+d.pastPlots='21, 13, 23, 20, 16'
+d.newPlots='18, 15, 30, 31, 25, 29, 19, 26, 36'
+d.plotOrigins={p21=1,p13=2,p23=3,p20=4,p16=4}
+for i,score in ipairs({'-8192','-31','0','31.5','32','8191.5'}) do
+ d.sheet[i]={checks=i,score=score}
+end
+local packed=Campaign.encode(d)
+local restored=Campaign.decode(packed)
+assert(restored.pastPlots==d.pastPlots and restored.newPlots==d.newPlots)
+for key,v in pairs(d.plotOrigins) do assert(restored.plotOrigins[key]==v) end
+for i,row in ipairs(d.sheet) do
+ assert(restored.sheet[i].checks==row.checks and restored.sheet[i].score==row.score)
+end
+print('Compact map plots, card order, score limits and chapter origins passed')
 options.campaign=false
 showManualChoices()
 assert(attrs.manualTitleBlue.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
@@ -196,7 +215,7 @@ Player.Green.seated=false
 showManualChoices()
 assert(attrs.chapterChoiceFrame.offsetXY=='0 166' and attrs.chapterModeFrame.offsetXY=='0 130')
 showCampaignHistory()
-editCampaignCode(nil,'COMPASS-48W7-03RY-A400-4E1Q','campaignCode')
+editCampaignCode(nil,'24_8TI047BU','campaignCode')
 loadCampaignCode()
 assert(attrs.historyPanel.active and options.chapter==2 and attrs.earned2118.isOn and attrs.earned2113.isOn)
 assert(attrs.circle_h4.active and attrs.circle_f1.active and not attrs.circle_h5.active)
