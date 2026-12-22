@@ -241,7 +241,10 @@ print('Standard picker, solo custom settings, Done and Continue with edited rewa
 lua.execute("""
 local function empty()end
 local vec={__add=function(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end}
-function Vector(x,y,z) return setmetatable({x=x,y=y,z=z},vec) end
+function Vector(x,y,z)
+ if type(x)=='table' then x,y,z=x[1],x[2],x[3] end
+ return setmetatable({x=x,y=y,z=z},vec)
+end
 local data={lvl1={},lvl2={}}
 local cards={}
 for i=1,12 do
@@ -255,12 +258,14 @@ function getBoardData()return data end
 BAG_GUIDS={}
 function getObjectFromGUID()return {} end
 JSON={decode=function()return {cost=3} end}
-SITE_OFFSETS={idolMiddle=Vector(0,0,0)}
+SITE_OFFSETS={idolMiddle=Vector(0,0,0),guardian=Vector(0,0.05,0.7)}
 local market={getObjects=function()return cards end}
 decks={items=market,artifacts=market,idols={}}
-local count=0
-function campaignTake(stack,p)
- if stack==market then
+local count,locked=0,{}
+function campaignTake(stack,p,rot,id)
+ if id=='5f46af' or id=='78827c' then
+  return {setLock=function(value) locked[id]=value end}
+ elseif stack==market then
   count=count+1
   assert(p.x==count and p.y==1 and p.z==count+(count<=8 and 0.95 or 0))
  end
@@ -268,11 +273,157 @@ end
 function campaignCard()return {setPosition=empty,setRotation=empty,setLock=empty,addTag=empty} end
 wait=empty
 watchEncounterReward=empty
-"""+part('function Campaign.sites(enc)','local function campaignFigure')+"""
+"""+part('local function takeCampaignSite(','local function campaignFigure')+"""
 for _,mode in ipairs({'Normal','Arnakologist'}) do
  options.chapterMode=mode
  count=0
  assert(Campaign.sites({getQuantity=function()return 4 end,setRotation=empty,setPosition=empty}) and count==12)
 end
-print('Chapter 2 all eight level 1 items and artifacts raised, four level 2 placements unchanged')
+assert(locked['5f46af'])
+print('Chapter 2 supply positions and locked research overlay passed')
+options.chapter=3
+SITE_OFFSETS.idolLeft,SITE_OFFSETS.idolRight=SITE_OFFSETS.idolMiddle,SITE_OFFSETS.idolMiddle
+decks.sites1,decks.sites2,decks.guardians={},{},{}
+function getObjectFromGUID()return {putObject=empty} end
+for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
+ seatedPlayerColors=players
+ local sites,guardians={},0
+ -- The two level 2 tiles share a GUID. The wrong one appears first.
+ local tiles={{guid='4bae7c',gm_notes='jz',index=0},{guid='4bae7c',gm_notes='fsaj',index=1}}
+ function decks.sites2.getObjects() return tiles end
+ function decks.sites2.takeObject(args)
+  assert(args.position.x==12 and args.position.z==12 and args.guid==nil)
+  sites[12]=tiles[args.index+1].gm_notes
+  return {}
+ end
+ function campaignTake(stack,p,rot,id)
+  if stack==decks.sites1 or stack==decks.sites2 then
+   assert(p.z==p.x)
+   sites[p.x]=id
+  elseif stack==decks.guardians then
+   assert(p.z==p.x+SITE_OFFSETS.guardian.z)
+   guardians=guardians+1
+  end
+ end
+ assert(Campaign.sites({isDestroyed=function()return false end}))
+ assert(guardians==7*(#players-1))
+ -- Left column from bottom to top: compass + ruby, tablet + ruby, level II.
+ assert(sites[1]=='db2bf3' and sites[5]=='f71379' and sites[9]=='3b6bd8')
+ if #players==3 then
+  assert(sites[4]=='1d796c' and sites[8]=='b52560' and sites[12]=='fsaj')
+ else
+  assert(not sites[4] and not sites[8] and not sites[12])
+ end
+end
+print('Chapter 3 tunnel order and co-op level 2 site passed')
+options={chapter=4,chapterMode='Normal',researchTrack=2}
+RESEARCH_TRACK_DATA=(function()
+"""+(Path(__file__).resolve().parents[1]/'src/ResearchTrackData.ttslua').read_text(encoding='utf8')+"""
+end)()
+"""+part('function Campaign.chapter()', 'function setupCampaignMisc()')+"""
+function campaignFigure()end
+function Campaign.storyDecks()
+ return {getQuantity=function()return (#seatedPlayerColors-1)*4 end,setRotation=empty,setPosition=empty}
+end
+PLAYER_VARS={Blue={},Green={}}
+local blockers={}
+BAG_GUIDS.blocking='blocking'
+local waveZ={-23.36,-19.26,-10.84,-6.02,2.38}
+faceup,facedown='up','down'
+for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
+ seatedPlayerColors=players
+ local markers=0
+ -- The plane, a Twisted Paths site and a Missing Expedition site all use 1eee42.
+ local tiles=#players==2 and {'sz','ssi','t3','cssv','ctt'} or {'cssv','ctt','ssi','sz','t3'}
+ local guardians,sites={},{}
+ function decks.sites1.getObjects()
+  local list={}
+  for i,notes in ipairs(tiles) do
+   list[i]={gm_notes=notes,index=i-1,guid=({ssi='604de9',ctt='4e4290'})[notes] or '1eee42'}
+  end
+  return list
+ end
+ function decks.sites1.takeObject(args)
+  local p=args.position
+  assert(args.guid==nil and args.rotation==facedown and guardians[p.x]<p.y)
+  sites[p.x]=table.remove(tiles,args.index+1)
+  return {}
+ end
+ local tilePlaced,glasses,journals=false,{},{}
+ function getResearchToken(kind,color)
+  if color=='Red' then assert(kind=='magnifying') return {setPosition=empty} end
+  if kind=='journal' then return {setPosition=function(p) journals[color]=p end} end
+  local glass={pos=Vector(color=='Blue' and 18.37 or 15.23,1.73,-27.1)}
+  glasses[color]=glass
+  glass.getPosition=function()return glass.pos end
+  glass.setPosition=function(p)glass.pos=p end
+  glass.setLock=function(v)assert(v~=tilePlaced) glass.locked=v end
+  return glass
+ end
+ locked['78827c']=false
+ function getObjectFromGUID(id)
+  if id=='blocking' then return blockers end
+  return {getPosition=function()return {setAt=function()return Vector(0,2,0) end} end}
+ end
+ function campaignTake(stack,p,rot,id)
+  if stack==decks.guardians then
+   assert(rot==facedown and id==nil)
+   guardians[p.x]=p.y
+  end
+  if id=='78827c' then return {setLock=function(v) locked[id]=v end} end
+  if id=='3d25c6' then
+   for i=1,#players-1 do
+    local g=glasses[players[i]]
+    assert(g.locked and g.pos.y>p.y and journals[players[i]].z>p.z)
+    assert(g.pos.z==p.z)
+   end
+   tilePlaced=true
+  end
+  if stack==blockers then
+   markers=markers+1
+   assert(p.x==7 and p.z==waveZ[markers])
+   return {setName=empty,removeTag=empty,setLock=function(v)assert(v==false)end}
+  end
+ end
+ assert(Campaign.chapter() and markers==5 and locked['78827c'] and tilePlaced)
+ assert(sites[6]=='cssv' and sites[7]=='ctt')
+ if #players==2 then
+  assert(glasses.Blue.pos.x==13)
+ else
+  assert(math.abs(glasses.Blue.pos.x-14.57)<0.001)
+  assert(math.abs(glasses.Green.pos.x-11.43)<0.001)
+ end
+ for _,glass in pairs(glasses) do assert(glass.locked==false) end
+end
+print('Chapter 4 five movable blockers on the left and locked research overlay passed')
+options={chapter=6,chapterMode='Normal',chapterPaths={}}
+Campaign.pathCards={}
+for i=1,8 do options.chapterPaths[i]=true Campaign.pathCards[i]=i end
+local remaining=8
+local enc={type='Deck',getQuantity=function()return remaining end,isDestroyed=function()return remaining==1 end}
+local placed={}
+local function card(id)
+ local c={type='Card'}
+ c.setPosition=function(p) c.pos=p end
+ c.setRotation=function(r) c.rot=r end
+ c.addTag=function(tag) assert(tag=='chapterEncounter') placed[id]=c end
+ return c
+end
+function getObjectFromGUID(id) if id==4 then return card(id) end end
+function campaignTake(stack,p,rot,id)
+ if stack==decks.idols then return end
+ assert(stack==enc and remaining>1)
+ remaining=remaining-1
+ local c=card(id)
+ c.setPosition(p)
+ c.setRotation(rot)
+ return c
+end
+assert(Campaign.sites(enc))
+for i,site in ipairs(data.lvl1) do
+ local c=placed[i>4 and i-4 or i+4]
+ assert(c.rot.x==0 and c.rot.y==90 and c.rot.z==180)
+ assert(c.pos.x==site.pos.x and math.abs(c.pos.z-site.pos.z-1.1)<0.001)
+end
+print('Chapter 6 portrait encounters including the last loose card passed')
 """)

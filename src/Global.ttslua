@@ -2589,24 +2589,37 @@ function createGlobalXml(onReady)
   end
 
   local splashAsset = "arnak-solo-splash"
+  local splashWidth, splashHeight = 911, 750
+  local goldBorder, blackBorder = 5, 3
   local splashXml = {
     tag = "Panel",
     attributes = {
       id              = "SplashScreen",
-      width           = 750,
-      height          = 750,
+      width           = splashWidth + 2 * (goldBorder + blackBorder),
+      height          = splashHeight + 2 * (goldBorder + blackBorder),
       rectAlignment   = "MiddleCenter",
-      backgroundColor = "rgba(0,0,0,0.9)",
+      color           = "#000000FF",
       padding         = "20 20 20 20",
       active          = not TEST_VARS.hideSplash
     },
     children = {
       {
+        tag = "Panel",
+        attributes = {
+          width = splashWidth + 2 * goldBorder,
+          height = splashHeight + 2 * goldBorder,
+          color = "#F3B94EFF",
+          rectAlignment = "MiddleCenter",
+          ignoreLayout = true,
+          raycastTarget = false
+        }
+      },
+      {
         tag = "Image",
         attributes = {
           image = splashAsset,
-          width = 750,
-          height = 750,
+          width = splashWidth,
+          height = splashHeight,
           color = "#FFFFFFFF",
           rectAlignment = "MiddleCenter",
           ignoreLayout = true,
@@ -2617,7 +2630,7 @@ function createGlobalXml(onReady)
         tag = "Button",
         attributes = {
           ignoreLayout = true,
-          offsetXY     = "335 335",
+          offsetXY     = "415 335",
           width        = 40,
           height       = 40,
           fontSize     = 35,
@@ -2630,8 +2643,8 @@ function createGlobalXml(onReady)
         tag = "Panel",
         attributes = {
           ignoreLayout = true,
-          offsetXY     = "0 -270",
-          width        = 700,
+          offsetXY     = "200 -270",
+          width        = 470,
           height       = 168,
           color        = "#FFFFFF55"
         },
@@ -2640,7 +2653,7 @@ function createGlobalXml(onReady)
             tag = "Text",
             attributes = {
               id                 = "SplashCredits",
-              width              = 652,
+              width              = 438,
               height             = 148,
               rectAlignment      = "MiddleCenter",
               alignment          = "MiddleLeft",
@@ -2676,7 +2689,7 @@ Surprise Shipment are from Juice.]]
   local assets = UI.getCustomAssets()
   local needed = {
     arnakStorySheet = 'https://steamusercontent-a.akamaihd.net/ugc/2496761664832541999/794EE8DA614FB4125B2793467EEC9EC399C3E014/',
-    [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/13096551624794766537/6416EC140C05C9F0FCB4FEAFA9CF2F228F0D7109/",
+    [splashAsset] = "https://steamusercontent-a.akamaihd.net/ugc/10016604095502543646/4AF7C76B2795B7C31CB413F8A88FE5777CFB2D13/",
     arnakHandoff1 = "https://steamusercontent-a.akamaihd.net/ugc/9600850421565120404/E5830CFFF7B95BFCADC4AA01667FD0AF9304403F/",
     arnakHandoff2 = "https://steamusercontent-a.akamaihd.net/ugc/11784461133615971590/AE86FE136A0D2906B85EC01460AC2F7E1A5AAE40/"
   }
@@ -4102,7 +4115,13 @@ local function takeTempleAction(bag, entry, actionDeck)
   if source ~= bag then bag.putObject(remainder or source) end
 end
 
+local function removeRivalNotebook()
+  local notebook = getResearchToken('journal','Red')
+  if notebook then notebook.destruct() end
+end
+
 local function prepareRivalDeck(bag, actions, actionCounts, templeCard)
+  local needsNotebook = false
   soloStatus.actionArrows = actions.arrows
   local actionDeck = bag.takeObject({ guid = actions.archaeologistDeck, position = solo.setupPositions[1], rotation = facedown })
   local otherActionCards = bag.takeObject({ guid = actions.coloredDeck, position = solo.setupPositions[2], rotation = facedown })
@@ -4116,11 +4135,15 @@ local function prepareRivalDeck(bag, actions, actionCounts, templeCard)
       local replacement = ({[1]='item',[2]='research',[6]='research'})[chapter]
       local replace = (actionType=='site' and (chapter==1 or chapter==6)) or (actionType=='guardian' and chapter==2)
       local guid = replace and actions.colored[replacement].green or actions.colored[actionType][SOLO_ACTION_COLORS[i]]
+      if guid == actions.colored.guardian.purple then needsNotebook = true end
       local card = otherActionCards.takeObject({ guid = guid, smooth = false })
       repeat coroutine.yield(0) until not card.spawning
       if chapter==4 and actionType=="guardian" then bag.putObject(card) else actionDeck.putObject(card) end
     end
   end
+
+  -- Only the purple Guardian action advances the Rival's notebook.
+  if not options.campaign and not needsNotebook then removeRivalNotebook() end
 
   if options.campaign and options.chapter==5 then
     wait(0.2)
@@ -4145,9 +4168,9 @@ end
 
 -- Each chapter starts from the same unplayed save. Keep unused story assets in the bag.
 local function campaignTake(stack, pos, rotation, id)
-  if type(id) == 'number' or id == '1eee42' then
+  if type(id) == 'number' then
     for _, card in ipairs(stack.getData().ContainedObjects) do
-      if card.CardID == id or (id == '1eee42' and (card.CardID == 72100 or card.CardID == 1803)) then
+      if card.CardID == id then
         id = card.GUID
         break
       end
@@ -4162,6 +4185,8 @@ local function campaignTake(stack, pos, rotation, id)
 end
 
 function Campaign.prepare()
+  -- Campaigns use red actions. Clear the starting space before placing any overlays.
+  removeRivalNotebook()
   local n = options.chapter
   local main = getObjectByTag('MainBoard')
   if main.getStateId() ~= options.board then boards.board = main.setState(options.board) end
@@ -4234,6 +4259,26 @@ local function campaignTile(value,pos)
   end
 end
 
+-- The plane and co-op tunnel share GUIDs with expansion tiles. Use the
+-- current index for each draw, since removing a tile can renumber the rest.
+local function takeCampaignSite(deck,pos,rotation,site)
+  local effect=({plane='cssv',tree='ctt',tunnel='fsaj'})[site]
+  local index
+  for _,card in ipairs(deck.getObjects()) do
+    if card.gm_notes==effect then
+      index=card.index
+      break
+    end
+    -- Prefer the updated plane even when the original appears first.
+    if site=='plane' and card.gm_notes=='ssi' then index=card.index end
+  end
+  if index==nil then
+    broadcastToAll('Missing campaign site ('..site..'). Reload before setup.')
+    return false
+  end
+  return deck.takeObject({index=index,position=pos,rotation=rotation,smooth=false})
+end
+
 function Campaign.sites(enc)
   local n, humans = options.chapter, #seatedPlayerColors-1
   local data = getBoardData()
@@ -4252,8 +4297,9 @@ function Campaign.sites(enc)
       return false
     end
   end
+  local encounterRotation = n==6 and Vector(0,90,180) or facedown
   local function encounter(pos,id)
-    local piece = campaignTake(enc,pos,facedown,id)
+    local piece = campaignTake(enc,pos,encounterRotation,id)
     if piece then piece.addTag('chapterEncounter') end
   end
   for level,sites in ipairs({data.lvl1,data.lvl2}) do
@@ -4272,26 +4318,38 @@ function Campaign.sites(enc)
         if level==2 then idol(SITE_OFFSETS.idolMiddle,faceup) end
       elseif n==3 and (col==1 or (col==4 and humans==2)) then
         local row=level==2 and 3 or (i>4 and 2 or 1)
-        local ids=col==1 and {'f71379','db2bf3','3b6bd8'} or {'1d796c','b52560','4bae7c'}
+        local sitePos=p+Vector(0,0.35,0)
         encounter(p)
-        campaignTake(level==2 and decks.sites2 or decks.sites1,p+Vector(0,0.35,0),faceup,ids[row])
+        if col==4 and row==3 then
+          if not takeCampaignSite(decks.sites2,sitePos,faceup,'tunnel') then return false end
+        else
+          local ids=col==1 and {'db2bf3','f71379','3b6bd8'} or {'1d796c','b52560'}
+          campaignTake(level==2 and decks.sites2 or decks.sites1,sitePos,faceup,ids[row])
+        end
         for j=1,(row==3 and 3 or 2) do
-          campaignTake(decks.guardians,p+Vector(0,0.45+j*0.2,0),facedown)
+          campaignTake(decks.guardians,p+Vector(0,0.45+j*0.2,SITE_OFFSETS.guardian.z),facedown)
         end
       elseif n==4 and level==1 and (i==6 or i==7) then
         campaignTake(decks.guardians,p,facedown)
-        campaignTake(decks.sites1,p+Vector(0,0.4,0),facedown,i==6 and '1eee42' or '4e4290')
+        local site=i==6 and 'plane' or 'tree'
+        if not takeCampaignSite(decks.sites1,p+Vector(0,0.4,0),facedown,site) then return false end
       elseif n==5 and level==1 then
         encounter(p)
       elseif n==6 and level==1 then
         local path=i>4 and i-4 or i+4
         if options.chapterPaths[path] then
+          -- Keep the bottom edge of the portrait card above the travel icon.
+          local cardPos=p+Vector(0,0,1.1)
           if enc.isDestroyed() or enc.type~='Deck' then
             local last=getObjectFromGUID(Campaign.pathCards[path])
-            if last then last.setPosition(p) last.setRotation(facedown) last.addTag('chapterEncounter') end
+            if last then
+              last.setPosition(cardPos)
+              last.setRotation(encounterRotation)
+              last.addTag('chapterEncounter')
+            end
           else
             local pair=enc.getQuantity()==2
-            encounter(p,Campaign.pathCards[path])
+            encounter(cardPos,Campaign.pathCards[path])
             if pair then wait(0.15) end
           end
         else idol(SITE_OFFSETS.idolMiddle,facedown) end
@@ -4315,7 +4373,13 @@ function Campaign.sites(enc)
     enc.setRotation(facedown)
     enc.setPosition(Vector(26,1.85,-11))
     watchEncounterReward(reward)
-    campaignTake(bag,Vector(20.2,1.78,n==2 and -15 or -6),faceup,n==2 and '5f46af' or '78827c')
+    local overlay=campaignTake(bag,Vector(20.2,1.78,n==2 and -15 or -6),faceup,n==2 and '5f46af' or '78827c')
+    if not overlay then
+      broadcastToAll('Missing research track overlay. Reload before setup.')
+      return false
+    end
+    wait(0.3) -- Let the overlay settle onto the track before locking it.
+    overlay.setLock(true)
   elseif not enc.isDestroyed() then
     bag.putObject(enc)
   elseif n==6 then
@@ -4355,10 +4419,10 @@ function Campaign.chapter()
   end
   local red=getResearchToken('magnifying','Red')
   if n==1 then
-    local camp=data.camp[2].pos
+    local camp=data.camp[2].pos+Vector(0,0,0.95) -- Keep the boot spaces clear under the whole repair stack.
     campaignCard('2118',camp)
     wait(0.25)
-    campaignTake(decks.sites1,camp+Vector(0,0.4,0),faceup,'1eee42')
+    if not takeCampaignSite(decks.sites1,camp+Vector(0,0.4,0),faceup,'plane') then return false end
     -- The reverse of a Fear token is the repair marker. Four solo, seven in co-op.
     for j=1,humans*3+1 do
       local row = math.floor((j-1)/4)
@@ -4414,19 +4478,33 @@ function Campaign.chapter()
     reward(3,-26,1)
     red.setPosition(Vector(-34,2,40))
     -- The five camp blockers double as wave markers in this chapter.
-    local waves = getObjectFromGUID(BAG_GUIDS.blocking)
+    local blockers = getObjectFromGUID(BAG_GUIDS.blocking)
     for _,row in ipairs({1,2,4,5,7}) do
-      local pos = Vector(18.8,2,Vector(track.rows[9-row].paths[1].pos).z)
-      local marker = campaignTake(waves,pos,faceup)
+      -- Line up on the left edge. The top row has bonus positions instead of a single space.
+      local path = track.rows[9-row].paths[1]
+      local pos = Vector(7,2,Vector(path.pos or path.bonusPos[1]).z)
+      local marker = campaignTake(blockers,pos,faceup)
       marker.setName('Wave')
       marker.removeTag('blocked')
       marker.setLock(false)
     end
-    campaignTake(getObjectFromGUID(BAG_GUIDS.campaignItems),Vector(13,1.9,-27.3),facedown,'3d25c6')
+    -- Center the solo glass or the co-op pair above the flood tile as it settles.
+    local floodPos=Vector(13,1.9,-27.3)
+    local glasses={}
     for i=1,humans do
       local color=seatedPlayerColors[i]
+      local glass=getResearchToken('magnifying',color)
+      glasses[i]=glass
+      glass.setLock(true)
+      local offset=humans==1 and 0 or (i==1 and 1.57 or -1.57)
+      glass.setPosition(floodPos+Vector(offset,0.65,0))
       local pos=Vector(track.rows[hard and 7 or 6].paths[i].pos)
       getResearchToken('journal',color).setPosition(pos)
+    end
+    campaignTake(getObjectFromGUID(BAG_GUIDS.campaignItems),floodPos,facedown,'3d25c6')
+    wait(0.3)
+    for _,glass in ipairs(glasses) do glass.setLock(false) end
+    for i=1,humans do
       for j=1,(student and 2 or 1) do
         campaignTake(decks.idols,play(i)+Vector(4*j,0,0),facedown)
       end
@@ -4444,7 +4522,8 @@ function Campaign.chapter()
     red.setPosition(track.templePositions[1])
     for j=1,2 do
       campaignTile(11,Vector(solo.acquiredStuffPositions.templeTileGold)+Vector(0,j*0.25,0))
-      campaignFear(getMarketPos(j+1)+Vector(0,0.5,4.4))
+      -- Place Fear between market cards below II and III, clear of Take / Buy.
+      campaignFear(getMarketPos(j+1.5)+Vector(0,0.5,2.95))
     end
     local pos=Vector(16,2,12)
     local reserve=moveSetupCardsToTrack(decks.guardians,9*humans,pos,facedown)
