@@ -774,6 +774,70 @@ function getBoardData(board)
   return MAIN_BOARD_DATA.base
 end
 
+local BoardSpaces = {moves={}, sites={}}
+
+-- Keep button indices stable. Hide UI changes position and tint separately.
+function BoardSpaces.hide(name, hidden)
+  local button = BoardSpaces.buttons[name]
+  if button.hidden == hidden then return end
+  button.hidden = hidden
+  BoardSpaces.board.editButton({
+    index=button.index, width=hidden and 0 or button.width,
+    height=hidden and 0 or button.height, label=hidden and '' or button.label
+  })
+end
+
+function BoardSpaces.discover(site)
+  -- The options table survives save/load, even if the tile is later removed.
+  options.discoveredSites = options.discoveredSites or {}
+  options.discoveredSites[site.key] = true
+  BoardSpaces.hide(site.only, true)
+  BoardSpaces.hide(site.both, true)
+  BoardSpaces.sites[site.key] = nil
+end
+
+-- Scan tagged pieces once per refresh, including manual drops and rival moves.
+function BoardSpaces.refresh()
+  local board = BoardSpaces.board
+  if not board or board.isDestroyed() or setupInProgress then return end
+  local occupied = {}
+  for _,tag in ipairs({'pawn','blocked'}) do
+    for _,piece in ipairs(getObjectsWithTag(tag)) do
+      if not piece.held_by_color and not piece.isSmoothMoving() then
+        local p = piece.getPosition()
+        if p.y > 1 and p.y < 3.5 then
+          for name,move in pairs(BoardSpaces.moves) do
+            -- Camp centers are 2.2 units apart. Never claim both from one pawn.
+            if math.abs(p.x-move.pos.x)<1.1 and math.abs(p.z-move.pos.z)<1.2 then
+              occupied[name] = true
+            end
+          end
+        end
+      end
+    end
+  end
+  for name,move in pairs(BoardSpaces.moves) do
+    if move.pawn and (move.pawn.isDestroyed() or not move.pawn.isSmoothMoving()) then move.pawn = nil end
+    BoardSpaces.hide(name, occupied[name] or move.pawn~=nil)
+  end
+
+  if not next(BoardSpaces.sites) then return end
+  for _,tag in ipairs({'site1','site2'}) do
+    for _,tile in ipairs(getObjectsWithTag(tag)) do
+      if (tile.type=='Card' or tile.type=='Deck') and not tile.held_by_color
+          and (tile.resting or tile.getLock()) and not tile.isSmoothMoving() then
+        local p = tile.getPosition()
+        for _,site in pairs(BoardSpaces.sites) do
+          if p.y>1 and p.y<3.5 and math.abs(p.x-site.pos.x)<1.6 and math.abs(p.z-site.pos.z)<1.6 then
+            BoardSpaces.discover(site)
+            break
+          end
+        end
+      end
+    end
+  end
+end
+
 function createBoardButtons(board)
   board = board or getObjectByTag("MainBoard")
 
@@ -783,6 +847,8 @@ function createBoardButtons(board)
   end
 
   board.clearButtons()
+  BoardSpaces.board, BoardSpaces.buttons = board, {}
+  BoardSpaces.moves, BoardSpaces.sites = {}, {}
   componentUiObjects[board] = nil
 
   local data = getBoardData(board)
@@ -803,16 +869,14 @@ function createBoardButtons(board)
   for i, site in ipairs(data.lvl1) do
     local offset = (isSpiderTemple and (i == 4 or i == 8)) and SITE_OFFSETS.below or SITE_OFFSETS.right
     addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl1, offset, site.reward)
-    addSiteButton(board, site.pos, 1)
-    addSiteAndGuardianButton(board, site.pos, 1)
+    addSiteButton(board, site.pos, 1, i)
   end
 
   -- lvl 2 site buttons
   for i, site in ipairs(data.lvl2) do
     local offset = (isSpiderTemple and i == 4) and SITE_OFFSETS.below or SITE_OFFSETS.right
     addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl2, offset, site.reward)
-    addSiteButton(board, site.pos, 2)
-    addSiteAndGuardianButton(board, site.pos, 2)
+    addSiteButton(board, site.pos, 2, i)
   end
 
   -- buy buttons
@@ -847,6 +911,16 @@ function createBoardButtons(board)
       height         = 600
     })
   end
+  for _,button in ipairs(board.getButtons() or {}) do
+    if button.click_function:match('^boardButton%d+$') then
+      button.hidden = false
+      BoardSpaces.buttons[button.click_function] = button
+    end
+  end
+  for key,site in pairs(BoardSpaces.sites) do
+    if options.discoveredSites and options.discoveredSites[key] then BoardSpaces.discover(site) end
+  end
+  BoardSpaces.refresh()
   registerComponentUi(board)
 end
 
@@ -1079,6 +1153,7 @@ function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
   if reward then
     deliverRewards(playerColor, nil, reward)
   end
+  return pawn
 end
 
 function getSitePawns(sitePos, lvl)
@@ -1158,7 +1233,13 @@ function addMoveButton(board, sitePos, spotOffset, buttonOffset, reward, campInd
   local funcName = getBoardFuncName()
   local spotPos  = sitePos + spotOffset
 
-  _G[funcName]   = function(_, playerColor) attemptMove(playerColor, spotPos, sitePos, reward, campIndex) end
+  local move = {pos=spotPos}
+  BoardSpaces.moves[funcName] = move
+  _G[funcName] = function(_, playerColor)
+    if BoardSpaces.buttons[funcName].hidden then return end
+    move.pawn = attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
+    if move.pawn then BoardSpaces.hide(funcName, true) end
+  end
 
   board.createButton({
     click_function = funcName,
@@ -1171,43 +1252,35 @@ function addMoveButton(board, sitePos, spotOffset, buttonOffset, reward, campInd
   })
 end
 
-function addSiteButton(board, sitePos, lvl)
-  local funcName = getBoardFuncName()
-
-  _G[funcName]   = function(_, playerColor) placeSite(playerColor, sitePos, lvl) end
-
-  board.createButton({
-    click_function = funcName,
-    label          = "+ Site Only",
-    position       = convertGlobalPosToBoard(sitePos - SITE_OFFSETS.buttonShift + SITE_OFFSETS.buttonUpShift),
-    scale          = INVERSE_BOARD_SCALE,
-    font_size      = 325,
-    width          = 2250,
-    height         = 420
-  })
-end
-
-function addSiteAndGuardianButton(board, sitePos, lvl)
-  local funcName    = getBoardFuncName()
+function addSiteButton(board, sitePos, lvl, index)
+  local site = {key=lvl..':'..index, pos=sitePos, only=getBoardFuncName(), both=getBoardFuncName()}
+  BoardSpaces.sites[site.key] = site
   local guardianPos = sitePos + SITE_OFFSETS.guardian
 
-  _G[funcName]      = function(_, playerColor)
-    local success = placeSite(playerColor, sitePos, lvl)
-    placeGuardian(playerColor, guardianPos, success)
-
-    if not success then
-      broadcastToAll("Flip the Guardian after resolving choices from the rewards.")
+  local function discover(playerColor, withGuardian)
+    if not BoardSpaces.sites[site.key] then return end
+    -- A tile can arrive manually between refreshes.
+    if #SearchLib.atPosition(sitePos, "isSite") > 0 then return end
+    local delivered = placeSite(playerColor, sitePos, lvl)
+    if delivered == nil then return end -- placement failed; false means a reward choice is pending
+    BoardSpaces.discover(site)
+    if withGuardian then
+      placeGuardian(playerColor, guardianPos, delivered)
+      if not delivered then broadcastToAll("Flip the Guardian after resolving choices from the rewards.") end
     end
   end
 
+  _G[site.only] = function(_, color) discover(color, false) end
+  _G[site.both] = function(_, color) discover(color, true) end
   board.createButton({
-    click_function = funcName,
-    label          = "+ Site & Guardian",
-    position       = convertGlobalPosToBoard(guardianPos + SITE_OFFSETS.buttonShift + SITE_OFFSETS.buttonUpShift),
-    scale          = INVERSE_BOARD_SCALE,
-    font_size      = 275,
-    width          = 2250,
-    height         = 420
+    click_function = site.only, label = "+ Site Only",
+    position = convertGlobalPosToBoard(sitePos - SITE_OFFSETS.buttonShift + SITE_OFFSETS.buttonUpShift),
+    scale = INVERSE_BOARD_SCALE, font_size = 325, width = 2250, height = 420
+  })
+  board.createButton({
+    click_function = site.both, label = "+ Site & Guardian",
+    position = convertGlobalPosToBoard(guardianPos + SITE_OFFSETS.buttonShift + SITE_OFFSETS.buttonUpShift),
+    scale = INVERSE_BOARD_SCALE, font_size = 275, width = 2250, height = 420
   })
 end
 
@@ -6073,6 +6146,7 @@ function setupButtons()
   end
   -- Physical tent flips can happen without a turn change, including after the last rival action.
   Wait.time(function()
+    BoardSpaces.refresh()
     Hotseat.refresh()
     refreshRoundControls()
   end, 0.4, -1)

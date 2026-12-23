@@ -845,3 +845,139 @@ nextRoundButton(nil,'Blue')
 assert(starts==4)
 print('Passed last End Turn setup, market delay, hand warning, scoring and solo review')
 """)
+
+# Exercise the board button callbacks and live piece scan on each board layout.
+LuaRuntime().execute("""
+local vec={}
+function Vector(x,y,z)
+  return setmetatable({x=x,y=y,z=z},vec)
+end
+vec.__add=function(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
+vec.__sub=function(a,b) return Vector(a.x-b.x,a.y-b.y,a.z-b.z) end
+local function noop() end
+local function same(p) return p end
+local componentUiObjects,registerComponentUi={},noop
+local getDarkTabletBucketPos=function() return Vector(0,0,0) end
+local getMarketPos=function(i) return Vector(i,0,0) end
+local convertGlobalPosToBoard=same
+local pieces,buttons,edits={},{}
+local board={
+  getStateId=function()return options.board end,
+  clearButtons=function() buttons={} edits=0 end,
+  createButton=function(b) b.index=#buttons buttons[#buttons+1]=b end,
+  getButtons=function()
+    local result={}
+    for i,b in ipairs(buttons) do
+      local copy={}
+      for k,v in pairs(b) do copy[k]=v end
+      result[i]=copy
+    end
+    return result
+  end,
+  editButton=function(b)
+    edits=edits+1
+    local actual=buttons[b.index+1]
+    actual.label,actual.width,actual.height=b.label,b.width,b.height
+  end,
+  isDestroyed=function()return false end
+}
+local function getObjectsWithTag(tag) return pieces[tag] or {} end
+local function piece(pos,kind)
+  local obj={type=kind or 'Generic',pos=pos,resting=true}
+  obj.getPosition=function() return obj.pos end
+  obj.isDestroyed=function()return false end
+  obj.isSmoothMoving=function()return obj.moving end
+  obj.getLock=function()return obj.locked end
+  return obj
+end
+local function hidden(i)
+  local b=buttons[i]
+  return b.width==0 and b.height==0 and b.label==''
+end
+local function click(i) _G[buttons[i].click_function](board,'Blue') end
+local moves,placed,guardians=0,0,0
+local function attemptMove(_,pos)
+  moves=moves+1
+  local pawn=piece(pos)
+  pawn.moving=true
+  pieces.pawn={pawn}
+  return pawn
+end
+local Hotseat={actor=same}
+local function isSeated()return true end
+local function getSitePawns()return {{getDescription=function()return 'Blue' end}} end
+local function broadcastToColor()end
+local function broadcastToAll()end
+local function deliverRewards()return false end
+local SearchLib={atPosition=function()return {} end}
+local DECK_ZONE_GUIDS={sites1='one',sites2='two',guardians='guardian'}
+local empty
+local function placeCardFromZone(zone)
+  if empty then return nil end
+  if zone=='guardian' then guardians=guardians+1 else placed=placed+1 end
+  return {setLock=noop}
+end
+vec.__index={setAt=function(v,k,n) v[k]=n return v end}
+""" + part('MAIN_BOARD_DATA ', 'solo                        = {') + part(
+    'function getBoardData(', '-- Only cards placed by campaign setup') + part(
+    'function placeSite(', 'function placeCardFromZone(') + part(
+    'function getBoardFuncName()', 'function convertGlobalPosToBoard(') + """
+for state=1,4 do
+  pieces,options={},{board=state}
+  moves,placed,guardians=0,0,0
+  createBoardButtons(board)
+  local data=getBoardData(board)
+  assert(buttons[1].label=='+' and buttons[47].label=='Take / Buy')
+  local left=data.camp[1].pos+SITE_OFFSETS.spotLeft
+  local right=data.camp[1].pos+SITE_OFFSETS.spotRight
+  local pawn=piece(left+Vector(0.45,0.7,0.25))
+  pieces.pawn={pawn}
+  BoardSpaces.refresh()
+  assert(hidden(1) and not hidden(2) and edits==1)
+  BoardSpaces.refresh()
+  assert(edits==1)
+  pawn.pos=right
+  BoardSpaces.refresh()
+  assert(buttons[1].label=='+' and buttons[1].width==520 and buttons[1].height==520 and hidden(2))
+  pawn.held_by_color='Blue'
+  pieces.blocked={piece(left)}
+  BoardSpaces.refresh()
+  assert(hidden(1) and not hidden(2))
+  click(2)
+  click(2)
+  assert(moves==1 and hidden(2))
+  BoardSpaces.refresh()
+  assert(hidden(2))
+  pieces.pawn[1].moving=false
+  pieces.pawn[1].pos=data.lvl1[1].pos+SITE_OFFSETS.spotLvl1
+  BoardSpaces.refresh()
+  assert(not hidden(2) and hidden(11) and not hidden(12) and not hidden(13))
+  empty=true
+  click(13)
+  assert(guardians==0 and not hidden(12) and not hidden(13))
+  empty=false
+  click(13)
+  click(12)
+  assert(placed==1 and guardians==1 and hidden(12) and hidden(13))
+  click(15)
+  assert(placed==2 and guardians==1 and hidden(15) and hidden(16))
+  local tile=piece(data.lvl2[1].pos,'Card')
+  tile.held_by_color='Blue'
+  pieces.site2={tile}
+  pieces.pawn={}
+  BoardSpaces.refresh()
+  assert(not hidden(11) and hidden(12) and not hidden(36))
+  tile.held_by_color=nil
+  tile.resting=false
+  BoardSpaces.refresh()
+  assert(not hidden(36))
+  tile.locked=true
+  BoardSpaces.refresh()
+  assert(hidden(36) and hidden(37) and not hidden(35))
+  pieces={site1={piece(data.lvl1[3].pos,'Card')}}
+  createBoardButtons(board)
+  assert(not hidden(1) and hidden(12) and hidden(16) and hidden(18) and hidden(19) and hidden(36))
+  assert(buttons[47].label=='Take / Buy')
+end
+print('Passed worker movement, blocked spaces, discovery buttons and board reload on all four boards')
+""")

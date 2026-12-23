@@ -558,7 +558,11 @@ function Vector(x,y,z)
 end
 local camp=Vector(-12.5,1.6,-20.4)
 local buttons={}
-local board={createButton=function(b) buttons[#buttons+1]=b.click_function end}
+local BoardSpaces={moves={},buttons={},hide=noop}
+local board={createButton=function(b)
+ buttons[#buttons+1]=b.click_function
+ BoardSpaces.buttons[b.click_function]=b
+end}
 local data={camp={{pos=camp,reward='cc'},{pos=camp,reward='ss'}}}
 SITE_OFFSETS={spotLeft=Vector(-1,0,0),spotRight=Vector(1,0,0),below=Vector(0,0,-1)}
 boardButtonIndex=0
