@@ -11,9 +11,11 @@ setup = ''.join([
     part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID '),
     part('local SETUP_LABEL_COLOR','-- MARK: SETUP\n'),
     part('local function readCardExpansions()', 'function optionOverride()'),
-    part('function menuStart(_,','function menuStartSolo()'),
-    part('function setupDecks()', 'local hotseatCoverSteamId'),
     part('local function regularLeaderPool()', '-- Deck setup uses'),
+    part('local function draftIsReady(', 'local function ownsManualSeat('),
+    part('function menuStart(_,','function drawPlayAreas()'),
+    part('function setupDecks()', 'local hotseatCoverSteamId'),
+    part('function setupMiscThings()', '  -- distribute blocking') + 'end\n',
     part('local function placeSetupIdol(', 'function setupBoard()'),
     part('function detectSeatedPlayers()', '-- With exactly 16 idols'),
     part('function optionOverride()', 'local function getCardBackArrow'),
@@ -82,7 +84,7 @@ closeSplashScreen()
 assert(not a.optionsMenu.active)
 menuOptions()
 local switches={'expeditionLeaders','missingExpedition','surpriseShipment','promos',
-  'expeditionLeaders_components','missingExpedition_components','twistedPaths_components','surpriseShipment_components'}
+  'expeditionLeaders_components','missingExpedition_components','twistedPaths_components','surpriseShipment_components','campaignSites_components'}
 for _,id in ipairs(switches) do assert(checkToggle(id),id) end
 assert(images.arnakSetupIdol:find('2EB5C4C210DE7B65E9797AAB2C52DFFB7ABDC13D'))
 local function checkIdol(id)
@@ -132,6 +134,13 @@ checkIdol('time1')
 click('time1')
 assert(not checkToggle('time1') and checkToggle('staff3'))
 assert(not a.twistedPaths and not a.promos_components and not a.twistedPaths_bonus)
+assert(not a.campaignSites and a.campaignSites_components and not a.campaignSitesHit)
+assert(EXPANSION_DECKS.campaignSites.sites1=='408800' and EXPANSION_DECKS.campaignSites.sites2=='10d945')
+assert(not EXPANSION_DECKS.missingExpedition.sites1 and not EXPANSION_DECKS.missingExpedition.sites2)
+for _,id in ipairs(switches) do
+  local y=tonumber(a[id].offsetXY:match(' (%S+)$'))
+  assert(-y+a[id].height<=a.optionsMenu.height-16-42,id)
+end
 assert(not a.expeditionLeaders_guardians and not a.missingExpedition_sites)
 local function clearExpansions()
   for _,id in ipairs(switches) do selectOption(id,false) end
@@ -220,13 +229,24 @@ local function verifyPiles()
   end
   getOptionsFromUI()
   assert(not setupDecks() and baseShuffles==5)
+  if not options.campaign then
+    local shuffled,removed=0,0
+    for i=1,5 do
+      local deck={type='Deck',shuffle=function() shuffled=shuffled+1 end,
+        destruct=function() removed=removed+1 end}
+      objects['bonus'..i]={getObjects=function() return {deck} end}
+    end
+    setupMiscThings()
+    local include=checkToggle('campaignSites_components')
+    assert(options.components.campaignSites==include and options.expansions.campaignSites==nil)
+    assert(shuffled==(include and 5 or 0) and removed==5-shuffled)
+  end
   for set,piles in pairs(EXPANSION_DECKS) do
     for kind,guid in pairs(piles) do
       local p=objects[guid]
-      local group=(kind=='sites1' or kind=='sites2') and 'sites' or kind
       if options.campaign then
-        if set=='missingExpedition' and group=='sites' then assert(p.removed)
-        elseif set=='missingExpedition' and group=='assistants' then assert(p.rescued)
+        if set=='campaignSites' then assert(p.removed and not p.merged)
+        elseif set=='missingExpedition' and kind=='assistants' then assert(p.rescued)
         else assert(p.merged) end
       elseif checkToggle(set..'_components') then assert(p.merged and not p.removed)
       else assert(p.removed and not p.merged) end
@@ -239,10 +259,12 @@ verifyPiles()
 assert(#regularLeaderPool()==0)
 options.campaign=true
 verifyPiles()
+selectOption('campaignSites_components',true)
+verifyPiles()
 assert(#regularLeaderPool()==8)
 options.campaign=false
--- Exercise all 256 card/component mixes, including cards alone and pieces alone.
-for mask=0,255 do
+-- Exercise all card/component mixes, including independent encounter sites.
+for mask=0,2^#switches-1 do
   for i,id in ipairs(switches) do selectOption(id,math.floor(mask/2^(i-1))%2==1) checkIdol(id) end
   verifyPiles()
   for i=1,4 do
@@ -402,6 +424,8 @@ round=1
 soloSetupPending=true
 loadMenu()
 assert(not a.SplashScreen.active and not a.optionsMenu.active and a.soloMenu.active)
+assert(not a.soloBack.active and a.soloStart.offsetXY=='0 16')
+soloSetupPending=false
 round=0
 TEST_VARS.hideSplash=true
 loadMenu()
@@ -409,11 +433,234 @@ assert(not a.SplashScreen.active and a.optionsMenu.active)
 local launched
 startLuaCoroutine=function(_,name) launched=name end
 getObjectByTag=function() return {getStateId=function()return 1 end} end
+-- Standard solo asks before any board or leader setup. The last slider moved wins.
+TEST_VARS.defineSeated=false
+Player={getPlayers=function()return {{color='Red'}} end}
 menuStart(nil,'2')
-assert(launched=='setupGame' and not a.optionsMenu.active and not options.campaign)
+assert(not launched and not setupInProgress and not a.optionsMenu.active and a.soloMenu.active)
+assert(a.soloMenu.width==a.optionsMenu.width and a.soloMenu.height==a.optionsMenu.height)
+assert(a.soloMenuTitle.text=='Choose Rival Strength' and a.soloStart.text=='Start Game')
+assert(a.soloBack.onClick=='menuOptions' and a.soloStart.onClick=='menuStartSolo')
+assert(tonumber(a.objectiveSlider.value)==3 and tonumber(a.objectiveSlider.maxValue)==4)
+assert(images.arnakJewel:find('E6F33CD8BB661A571DCB183740B1510FB3BAF0D8'))
+assert(images.arnakArrowhead:find('B29A083BA9F234815232969D3D56BA1E643BFD39'))
+assert(images.arnakCoin:find('F80B3376B4F669D3006E52FE72E2FC8F66ED2086'))
+local function checkTrack(id,art,y)
+  local slider,token,fill=a[id],a[id..'Token'],a[id..'Fill']
+  local selected=tonumber(slider.value)
+  local step=108
+  local rail=a[id..'Rail']
+  assert(rail.width==step*tonumber(slider.maxValue) and slider.width==rail.width+20)
+  assert(rail.offsetXY:match('^%S+')=='228' and slider.offsetXY:match('^%S+')=='218')
+  assert(token.image==art and token.preserveAspect and not token.raycastTarget)
+  local x,top=token.offsetXY:match('^(%S+) (%S+)$')
+  local center=tonumber(x)+token.width/2-(id=='purpleSlider' and 7 or 0)
+  assert(center==228+selected*step and tonumber(top)-token.height/2==-y)
+  assert(fill.active==(selected>0) and tonumber(fill.width)==math.max(1,selected*step))
+  for tick=0,tonumber(slider.maxValue) do
+    local label=a[id..'Tick'..tick]
+    assert(tonumber(label.offsetXY:match('^%S+'))+label.width/2==228+tick*step)
+    assert(label.fontStyle==(tick==selected and 'Bold' or 'Normal'))
+  end
+end
+local function checkTracks()
+  checkTrack('redSlider','arnakJewel',102)
+  checkTrack('purpleSlider','arnakArrowhead',188)
+  checkTrack('objectiveSlider','arnakCoin',274)
+end
+checkTracks()
+local function adjust(id,value)
+  _G[a[id].onValueChanged](nil,tostring(value),id)
+  local red,purple=tonumber(a.redSlider.value),tonumber(a.purpleSlider.value)
+  assert(red+purple<=5 and tonumber(a[id].value)==value)
+  assert(a.greenText.text=='Green Actions: '..(5-red-purple))
+  assert(a.rivalDifficulty.text=='Difficulty: '..(red+2*purple)..' / 10')
+  checkTracks()
+end
+for i=0,5 do
+  for j=0,5 do
+    adjust('redSlider',i)
+    adjust('purpleSlider',j)
+    assert(tonumber(a.redSlider.value)==math.min(i,5-j))
+    adjust('redSlider',i)
+    assert(tonumber(a.purpleSlider.value)==math.min(j,5-i))
+  end
+end
+adjust('redSlider',5)
+adjust('purpleSlider',1)
+assert(tonumber(a.redSlider.value)==4)
+adjust('purpleSlider',5)
+adjust('redSlider',1)
+assert(tonumber(a.purpleSlider.value)==4)
+adjust('purpleSlider',2)
+assert(tonumber(a.redSlider.value)==1)
+for i=0,4 do adjust('objectiveSlider',i) end
+menuOptions()
+menuStartSolo()
+assert(not launched and a.optionsMenu.active and not a.soloMenu.active)
+menuStart(nil,'2')
+assert(a.soloMenu.active and tonumber(a.objectiveSlider.value)==4)
+menuStartSolo()
+assert(launched=='setupGame' and not a.soloMenu.active and not options.campaign)
+-- Exercise the actual handoff after market setup. No second button press.
+options.solo=true
+options.board=1
+SOLO_BOARD_ACTIONS={}
+BAG_GUIDS.solo='solo'
+solo={objectives='objectives'}
+local taken,shuffled,dealt,acted=0,0,0,0
+local bag={takeObject=function(p)assert(p.guid=='objectives') taken=taken+1 end}
+getObjectFromGUID=function(id)
+  if id=='solo' then return bag end
+  assert(id=='objectives')
+  return {shuffle=function()shuffled=shuffled+1 end}
+end
+findSoloActions=function()return {temple={}} end
+prepareRivalDeck=function(b,_,counts)
+  assert(b==bag and counts[1]==2 and counts[2]==1 and counts[3]==2)
+end
+seatedPlayerColors={'Blue','Red'}
+dealStartingHand=function(c)assert(c=='Blue') dealt=dealt+1 end
+rivalTurnCoroutine=function()acted=acted+1 end
+broadcastToAll=noop
+local function finishMarket()
+""" + part('    soloSetupPending = true', '  else\n    local hotseatCovered') + """
+end
+finishMarket()
+assert(launched=='menuStartSoloCoroutine' and not a.soloMenu.active and not soloSetupPending)
+assert(options.objectives==4 and menuStartSoloCoroutine()==1)
+assert(taken==1 and shuffled==1 and dealt==1 and acted==1)
+-- Old saves at the previous prompt can still start without rebuilding the board.
+round=1
+soloSetupPending=true
+setupInProgress=true
+adjust('objectiveSlider',0)
+menuStartSolo()
+assert(options.objectives==0 and menuStartSoloCoroutine()==1)
+assert(taken==1 and shuffled==1 and dealt==2 and acted==2)
+round=0
+-- Manual and draft show the rival page only once, before choosing leaders.
+local function testDraft()
+  local seats={'Blue'}
+  getSeatedPlayers=function()return seats end
+  seatPlayersForSetup=function()return true end
+  getPlayerName=function(c)return Player[c].steam_name end
+  Player.Blue={color='Blue',steam_name='Juice',steam_id='1'}
+  Player.Red={color='Red',steam_name='Second',steam_id='2'}
+  Turns.getTurnOrder=getSeatedPlayers
+  Turns.turn_color='Blue'
+  Time={time=0}
+  local function art(prefix,n) return {CustomImage={ImageURL=prefix..n}} end
+  local ref=art('page',1)
+  ref.States={}
+  for n=2,16 do ref.States[tostring(n)]=art('page',n) end
+  BAG_GUIDS.leaderRef='refs'
+  getObjectFromGUID=function(guid)
+    assert(guid=='refs')
+    return {getData=function()return {ContainedObjects={ref}} end}
+  end
+  PLAYERMAT_STATE_TO_LEADER=manualLeaderNames
+  local boards={}
+  for _,color in ipairs(COLOR_LIST) do
+    local state=1
+    local board={interactable=true}
+    board.getStateId=function()return state end
+    board.setState=function(n)state=n return board end
+    board.getData=function()
+      local d=art('mat',state)
+      d.States={}
+      for n=1,8 do if n~=state then d.States[n]=art('mat',n) end end
+      return d
+    end
+    boards[color]=board
+  end
+  PlayermatApi.getPlayermats=function(c)return boards[c] end
+  local function prepare()
+    assert(launched=='prepareLeaderDraftCoroutine')
+    local co=coroutine.create(prepareLeaderDraftCoroutine)
+    local ok,v=coroutine.resume(co)
+    assert(ok,v)
+    if coroutine.status(co)=='suspended' then ok,v=coroutine.resume(co) end
+    assert(ok and v==1,v)
+    assert(a.leaderDraftBlue.active and not a.soloMenu.active and not a.optionsMenu.active)
+    assert(a.leaderDraftBlueTitle.text=='Draw 2, Pick 1' and a.leaderDraftBluePrompt.text=='Juice, choose your leader.')
+    assert(a.leaderDraftBlue.width==a.optionsMenu.width and a.leaderDraftBlue.height==a.optionsMenu.height)
+    assert(not a.leaderDraftBlueAid.active and not boards.Blue.interactable)
+    assert(a.leaderDraftBlue1Idol.color==a.leaderDraftBlue2Idol.color)
+    assert(clicks.advanceLeaderDraft and clicks['viewDraftAid(0)'])
+  end
+  local function choose(color)
+    local prefix='leaderDraft'..color
+    local player=Player[color]
+    for i,n in ipairs(leaderDraftOffers[color]) do
+      local row=prefix..i
+      assert(a[row..'Name'].text==manualLeaderNames[n])
+      assert(images[a[row..'Mat'].image]=='mat'..n)
+      assert(a[row..'Pick'].onClick=='pickDraftLeader('..i..')')
+      assert(a[row..'View'].active and a[row..'View'].onClick=='viewDraftAid('..i..')')
+      local old=boards[color].getStateId()
+      local pick=leaderDraftPicks[color]
+      viewDraftAid(player,tostring(i))
+      assert(a[prefix..'Aid'].active)
+      for j=1,2 do assert(images[a[prefix..'Sheet'..j].image]=='page'..(2*n-2+j)) end
+      viewDraftAid(player,'0')
+      assert(not a[prefix..'Aid'].active and a[prefix].active)
+      assert(leaderDraftPicks[color]==pick and boards[color].getStateId()==old)
+      pickDraftLeader(player,tostring(i))
+      assert(boards[color].getStateId()==n and a[row..'Idol'].color=='#FFFFFF')
+      assert(a[prefix..(3-i)..'Idol'].color=='#00000040')
+    end
+    advanceLeaderDraft(player)
+    assert(not a[prefix].active)
+  end
+  prepare()
+  choose('Blue')
+  assert(launched=='setupGame' and boards.Blue.interactable and not a.soloMenu.active)
+  setupInProgress=false
+  seats={'Blue','Red'}
+  Player.getPlayers=function()return {Player.Blue,Player.Red} end
+  menuOptions()
+  menuStart(nil,'2')
+  prepare()
+  assert(a.leaderDraftBlue.visibility=='Blue' and not a.leaderDraftRed.active)
+  viewDraftAid(Player.Red,'1')
+  pickDraftLeader(Player.Red,'1')
+  assert(not a.leaderDraftBlueAid.active and not leaderDraftPicks.Blue)
+  choose('Blue')
+  assert(a.leaderDraftRed.active and a.leaderDraftRed.visibility=='Red')
+  choose('Red')
+  assert(launched=='setupGame' and boards.Blue.interactable and boards.Red.interactable)
+  setupInProgress=false
+  menuOptions()
+  seats={'Blue'}
+  print('Passed solo and multiplayer drafts, player mat previews and two-page leader aids')
+end
+for _,mode in ipairs({'leaders2','leaders4'}) do
+  launched=nil
+  menuOptions()
+  selectOption(mode,true)
+  menuStart(nil,'2')
+  assert(not launched and a.soloMenu.active and a.soloStart.text=='Continue')
+  menuStartSolo()
+  assert(launched==(mode=='leaders2' and 'prepareLeaderSelectionCoroutine' or 'prepareLeaderDraftCoroutine'))
+  if mode=='leaders4' then
+    testDraft()
+  else
+    setupInProgress=false
+    menuStart(nil,'4')
+  end
+  assert(launched=='setupGame' and not a.soloMenu.active)
+  setupInProgress=false
+end
+menuOptions()
+selectOption('leaders1',true)
+Player.getPlayers=function()return {{color='Blue'},{color='Red'}} end
+launched=nil
+menuStart(nil,'2')
+assert(launched=='setupGame' and not a.soloMenu.active)
 setupInProgress=false
 menuOptions()
 menuStart(nil,'1')
 assert(launched=='prepareLeaderSelectionCoroutine' and options.campaign and not a.optionsMenu.active)
-print('Passed splash, defaults, 256 expansion mixes, centering, saved game, skip splash and both setup actions')
+print('Passed splash, defaults, 512 expansion mixes, centering, saved game, skip splash and both setup actions')
 """)

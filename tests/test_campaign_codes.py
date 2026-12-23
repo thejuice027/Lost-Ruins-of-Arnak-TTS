@@ -14,7 +14,7 @@ round=0
 Player={}
 Time={time=1}
 Turns={}
-local boards,attrs,messages,chat={},{},{},{}
+local boards,attrs,messages,chat,pickers={},{},{},{},{}
 for _,color in ipairs(COLOR_LIST) do
  local state=11
  boards[color]={getStateId=function()return state end,setState=function(v)state=v end}
@@ -45,6 +45,7 @@ UI={
 function register(list)
  for _,node in ipairs(list) do
   local a=node.attributes
+  if a.id and a.id:match('^manualChoice%a+$') then pickers[a.id]=node end
   if a.id=='chapterChoice' then
    assert(#node.children==6)
    for i,option in ipairs(node.children) do assert(option.value=='Chapter '..i) end
@@ -58,6 +59,13 @@ local page=leaderSetupPage(xml)
 table.insert(xml,page)
 register(xml)
 register({setupMenuPanel()})
+local function selectedLeader(color)
+ local picker=pickers['manualChoice'..color]
+ return picker.children[tonumber(picker.attributes.value)+1].value
+end
+showManualChoices()
+assert(selectedLeader('Blue')=='Random' and selectedLeader('Green')=='Random')
+assert(pickers.manualChoiceBlue.children[12].value=='Random')
 assert(attrs.continueMenu.width==820 and attrs.continueMenu.height==480)
 Campaign.layout()
 assert(attrs.historyButton.active and attrs.plotSeatFrame.active)
@@ -193,6 +201,8 @@ assert(not attrs.historyPanel.active and not setupInProgress)
 print('Menu order, inline Load Code, error handling and editable review passed')
 assert(options.chapter==3 and options.chapterMode=='Student' and Player.Blue.steam_name=='Alex' and Player.Green.steam_name=='Sam')
 assert(boards.Blue.getStateId()==9 and boards.Green.getStateId()==2)
+assert(selectedLeader('Blue')=='Prospector' and selectedLeader('Green')=='Falconer')
+assert(not next(randomLeaderSeats))
 assert(Campaign.readHistory(3) and options.unlocked['2112'] and options.unlocked['2213'] and options.unlocked['2102'] and options.plotCards[1]=='2121' and options.plotCards[2]=='2211')
 assert(options.plotSeat=='Green' and options.rescued[1]=='b22096')
 assert(messages[#messages]:find('Loaded Chapter 3',1,true))
@@ -263,6 +273,7 @@ end
 print('Compact map plots, card order, score limits and chapter origins passed')
 options.campaign=false
 showManualChoices()
+for _,choice in ipairs(pickers.manualChoiceBlue.children) do assert(choice.value~='Random') end
 assert(attrs.continueMenuTitle.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
 assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -118')
 options.campaign=true
@@ -292,6 +303,42 @@ menuStart(nil,'4')
 assert(Campaign.packPaths(options.storyMarks)==57856)
 assert(started and options.unlocked['2118'] and not options.unlocked['2113'])
 print('Standard picker, solo custom settings, Done and Continue with edited rewards passed')
+-- Use the same seat resolution step as Continue, before the market reserves starting cards.
+TEST_VARS={defineSeated=false}
+function wait() end
+local function resolve()
+"""+part('  seatedPlayers = TEST_VARS.defineSeated and TEST_VARS.seatedPlayers or getSeatedPlayers()', '  local occupied = {}')+"""
+end
+setupInProgress=false
+local function pick(color,value) pickManualLeader(Player[color],value,'manualChoice'..color) end
+local seen={}
+math.randomseed(123)
+for i=1,200 do
+ Player.Green.seated=i>100
+ showManualChoices()
+ assert(selectedLeader('Blue')=='Random')
+ resolve()
+ local blue,green=boards.Blue.getStateId(),boards.Green.getStateId()
+ assert(blue>=1 and blue<=10)
+ seen[blue]=true
+ if Player.Green.seated then assert(green>=1 and green<=10 and green~=blue) end
+end
+for i=1,10 do assert(seen[i]) end
+for i=1,10 do
+ showManualChoices()
+ pick('Blue','Captain')
+ pick('Blue','Random')
+ pick('Green',manualLeaderNames[i])
+ assert(selectedLeader('Blue')=='Random' and selectedLeader('Green')==manualLeaderNames[i])
+ resolve()
+ assert(boards.Green.getStateId()==i and boards.Blue.getStateId()~=i and boards.Blue.getStateId()~=11)
+end
+showManualChoices()
+pick('Green','Base')
+assert(selectedLeader('Green')=='Base')
+resolve()
+assert(boards.Green.getStateId()==11 and boards.Blue.getStateId()~=11)
+print('Random campaign leaders, manual picks, Base exclusion and distinct co-op assignments passed')
 """)
 lua.execute("""
 local function empty()end
@@ -501,4 +548,196 @@ for i,site in ipairs(data.lvl1) do
  assert(c.pos.x==site.pos.x and math.abs(c.pos.z-site.pos.z-1.1)<0.001)
 end
 print('Chapter 6 portrait encounters including the last loose card passed')
+""")
+
+LuaRuntime().execute("""
+local function noop() end
+local vec={__add=function(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end}
+function Vector(x,y,z)
+ return setmetatable({x=x,y=y,z=z,setAt=function(v,k,n) v[k]=n return v end},vec)
+end
+local camp=Vector(-12.5,1.6,-20.4)
+local buttons={}
+local board={createButton=function(b) buttons[#buttons+1]=b.click_function end}
+local data={camp={{pos=camp,reward='cc'},{pos=camp,reward='ss'}}}
+SITE_OFFSETS={spotLeft=Vector(-1,0,0),spotRight=Vector(1,0,0),below=Vector(0,0,-1)}
+boardButtonIndex=0
+convertGlobalPosToBoard=noop
+Campaign={}
+options={campaign=true,chapter=1}
+Hotseat={actor=function(c) return c end,log=noop}
+doneLoading=true
+function isSeated() return true end
+function getPlayerName(c) return c end
+function getAvailableArcheologist() return {setPositionSmooth=noop} end
+printToAll=noop
+local reward
+function deliverRewards(_,_,r) reward=r end
+facedown=Vector(0,180,180)
+"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.finishPlane','function getSitePawns')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
+for _,count in ipairs({4,7}) do
+ local owner,removed,awards=nil,false,0
+ local markers={}
+ for i=1,count do
+  markers[i]={type='Tile',getName=function()return 'Repair' end,getPosition=function()return Vector(0,i,0)end,
+   destruct=function()assert(i==#markers) table.remove(markers) end}
+ end
+ local site={hasTag=function(t)return t=='site1'end,getGMNotes=function()return count==4 and 'cssv' or 'ssi' end,
+  destruct=function()assert(not removed) removed=true end}
+ local plane={hasTag=function()return false end,getName=function()return 'Repaired Plane'end,
+  setLock=function(lock)assert(not lock)end,setRotation=function(r)assert(r==facedown)end,
+  setPosition=function(p)assert(p.y>1.6) awards=awards+1 end}
+ local decked=false
+ local deck={getBounds=function()return {center={y=2},size={y=1}} end,
+  putObject=function(c)assert(c==plane) decked=true end}
+ PlayermatApi={getZonePosition=function(c,z)assert(z=='Deck') owner=c return Vector(10,1.6,0)end}
+ SearchLib={atPosition=function(_,filter)
+  if filter=='isCardOrDeck' and count==7 then return {deck} end
+  return {}
+ end,inArea=function(p,_,_,filter)
+  assert(p.x==camp.x and math.abs(p.z-camp.z-0.95)<0.01)
+  if filter=='isCard' then return {site,plane} end
+  local matches={}
+  for _,m in ipairs(markers) do if filter(m) then matches[#matches+1]=m end end
+  return matches
+ end}
+ for i=1,count do
+  local color=count==7 and i%2==1 and 'Green' or 'Blue'
+  _G[buttons[3+i%2]](board,color)
+  assert(reward=='css' and #markers==count-i)
+  if i<count then assert(not removed and awards==0) else assert(removed and owner==color) end
+ end
+ for i=3,4 do
+  _G[buttons[i]](board,'Blue')
+  assert(reward=='ss' and awards==1 and decked==(count==7))
+ end
+end
+print('Chapter 1 camp repairs, final reward, deck ownership and restored camp passed')
+""")
+
+LuaRuntime().execute("""
+local function noop() end
+function Vector(x,y,z)
+ if type(x)=='table' then return Vector(x[1],x[2],x[3]) end
+ return setmetatable({x,y,z,setAt=function(v,k,n) v[k]=n return v end},
+   {__add=function(a,b) return Vector(a[1]+b[1],a[2]+b[2],a[3]+b[3]) end})
+end
+Campaign={}
+doneLoading=true
+facedown='down'
+tableY=1
+Hotseat={actor=function(c)return c end}
+JSON={decode=function(data)return data end}
+local logs,quantity,md,tag,owner,stack,awards
+local finishMove,deliver,settled,moving,merged
+local soda={isDestroyed=function()return false end,addTag=function(t)tag=t end,removeTag=function(t)assert(t==tag) tag=nil end,
+ setRotation=function(r)assert(r==facedown)end,
+ setPosition=function(pos)awards=awards+1 end}
+local function reward(i,x,z)assert(i==4) return soda end
+function getObjectsWithTag(t) return t==tag and {soda} or {} end
+function broadcastToAll(msg)
+ if msg:find('Customer of the Year',1,true) then logs[#logs+1]=msg end
+end
+broadcastToColor=noop
+function getPlayerName(c) return c end
+Wait={time=function(fn,seconds)
+ if seconds==0.25 then
+  assert(not moving and not deliver and (not stack or merged))
+  deliver=fn
+ else fn() end
+end,condition=function(fn,ready)
+ assert(not ready() and not finishMove)
+ finishMove=function() moving=false assert(ready()) fn() end
+end}
+function getObjectFromGUID()
+ return {getQuantity=function()return quantity end,takeObject=function()quantity=quantity-1 end,
+ getPosition=function()return Vector(1,2,3)end}
+end
+trashObject=noop
+PLAYER_VARS={}
+for _,c in ipairs({'Blue','Green','Red'}) do PLAYER_VARS[c]={resourceBags={s='s',c='c'}} end
+local item={type='Card',getName=function()return 'Test' end,getGMNotes=function()return md end}
+item.isSmoothMoving=function()return moving end
+item.isDestroyed=function()return false end
+item.setLock=noop
+item.setRotation=function(rot)assert(rot==facedown)end
+item.setPositionSmooth=function(pos)
+ if md.type=='Item' and stack then assert(pos.y==1.5) end
+ moving=true
+end
+function drawCardFromPosition()return item end
+PlayermatApi={getZonePosition=function(c)return Vector(c=='Blue' and 10 or 20,1,0) end}
+SearchLib={atPosition=function(p)
+ if not stack and not settled then return {} end
+ return {{type='Deck',isDestroyed=function()return false end,
+  getBounds=function()return {center={y=2},size={y=1}} end,
+  putObject=function(obj)
+   if obj==item then merged=true return {type='Deck'} end
+   assert(obj==soda and not tag and settled and not moving)
+   owner=p[1]==10 and 'Blue' or 'Green'
+   stack='topped'
+  end}}
+end}
+local function require(name)
+ if name=='util/SearchLib' then return SearchLib end
+ return {start=function(fn)fn()end,yieldSeconds=noop}
+end
+local lib=(function()
+"""+(Path(__file__).resolve().parents[1]/'src/util/DeckLib.ttslua').read_text(encoding='utf8')+"""
+end)()
+-- Lua test cards are tables, so pass a one-element list to the real deck helper.
+DeckLib={placeOrMergeIntoDeck=function(card,...)
+ assert(card==item)
+ lib.placeOrMergeIntoDeck({card},...)
+end}
+"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function getMetaData(card)','-- i goes from 1 to 6')+part('function isSeated(playerColor)','function listToText')+"""
+local function buy(c,cost,kind,paid)
+ md={type=kind or 'Item',cost=cost}
+ settled,merged=false,false
+ local prior=awards
+ buyFromMarket(c,{},paid~=false)
+ assert(awards==prior and not deliver)
+ if finishMove then
+  finishMove()
+  finishMove=nil
+  assert(awards==prior)
+  settled=true
+  if deliver then deliver() deliver=nil end
+ end
+end
+for _,coop in ipairs({false,true}) do
+ options={campaign=true,chapter=1,playerBoards={}}
+ seatedPlayerColors=coop and {'Blue','Green','Red'} or {'Blue','Red'}
+ logs,quantity,owner,stack,awards={},0,nil,coop,0
+"""+part('    Campaign.itemCoins = 0','    reward(5,26,10)')+"""
+ buy('Blue',3) -- rejected
+ quantity=100
+ buy('Red',3)
+ buy('Blue',3,'Item',false)
+ buy('Blue',3,'Artifact')
+ buy('Blue',0)
+ options.chapter=2
+ buy('Blue',3)
+ options.chapter=1
+ options.campaign=false
+ buy('Blue',3)
+ options.campaign=true
+ assert(#logs==0 and awards==0)
+ buy('Blue',4)
+ buy('Blue',3)
+ if coop then
+  assert(logs[2]:find('7/14',1,true) and awards==0)
+  buy('Green',2)
+  buy('Blue',3)
+  buy('Green',3)
+  assert(#logs==5 and logs[5]:find('15/14',1,true) and owner=='Green' and stack=='topped')
+ else
+  assert(#logs==2 and logs[2]:find('7/7',1,true) and owner=='Blue' and stack=='topped')
+ end
+ assert(logs[#logs]:find('Soda Pop',1,true))
+ local count=#logs
+ buy('Blue',3)
+ assert(#logs==count and awards==1)
+end
+print('Chapter 1 Soda Pop payments, shared progress, buyer and delayed top placement passed')
 """)

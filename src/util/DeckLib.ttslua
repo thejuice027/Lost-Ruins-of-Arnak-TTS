@@ -95,7 +95,8 @@ do
   ---@param below? boolean Should the object be placed below an existing deck?
   ---@param shuffle? boolean Should the resulting deck be shuffled?
   ---@param interrupt? boolean If the currently running coroutine should get interrupted
-  function DeckLib.placeOrMergeIntoDeck(objOrTable, pos, rot, below, shuffle, interrupt)
+  ---@param onPlaced? fun() Called after the last object's move and any merge.
+  function DeckLib.placeOrMergeIntoDeck(objOrTable, pos, rot, below, shuffle, interrupt, onPlaced)
     if objOrTable == nil or pos == nil then return end
 
     function DeckLibPlaceOrMergeIntoDeckCoroutine()
@@ -149,8 +150,10 @@ do
         Wait.condition(
           function()
             -- revert toggles
-            obj.setLock(false)
-            obj.use_hands = true
+            if not obj.isDestroyed() then
+              obj.setLock(false)
+              obj.use_hands = true
+            end
 
             -- use putObject to avoid a TTS bug that merges unrelated cards that are not resting
             if #searchResult == 1 and targetObj ~= obj and not targetObj.isDestroyed() and not obj.isDestroyed() then
@@ -160,8 +163,11 @@ do
             end
 
             -- this is the final object, maybe shuffle (delay to look less uncanny)
-            if i == 1 and targetObj.type == "Deck" and shuffle then
-              Wait.frames(function() targetObj.shuffle() end, 5)
+            if i == 1 then
+              if shuffle and targetObj and not targetObj.isDestroyed() and targetObj.type == "Deck" then
+                Wait.frames(function() targetObj.shuffle() end, 5)
+              end
+              if onPlaced then onPlaced() end
             end
           end,
           function() return obj.isDestroyed() or not obj.isSmoothMoving() end,
