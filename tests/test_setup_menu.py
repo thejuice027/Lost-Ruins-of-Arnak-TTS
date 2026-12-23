@@ -664,3 +664,184 @@ menuStart(nil,'1')
 assert(launched=='prepareLeaderSelectionCoroutine' and options.campaign and not a.optionsMenu.active)
 print('Passed splash, defaults, 512 expansion mixes, centering, saved game, skip splash and both setup actions')
 """)
+
+# TTS announces its chosen color before onPlayerTurn can redirect it.
+LuaRuntime().execute("""
+local COLOR_LIST={'Blue','Red','Yellow','Green'}
+local seatedPlayerColors={'Blue','Red','Yellow'}
+local Player={
+  Blue={color='Blue',steam_name='Juice',steam_id='1'},
+  Red={color='Red',steam_name='Maggie',steam_id='1'},
+  Yellow={color='Yellow',steam_name='Pat',steam_id='1'}
+}
+local tents={Blue={},Red={},Yellow={}}
+local doneLoading,round,turn=true,1,'Blue'
+local options,Time,Turns={},{time=0},{turn_color='Blue',enable=true,type=1}
+local function hotseatColor() return Player.Blue.steam_id==Player.Red.steam_id and Turns.turn_color end
+local function getTent(c) return tents[c] end
+local function getSeatedPlayers() return seatedPlayerColors end
+local function isSeated(c) return tents[c]~=nil end
+local function getPlayerName(c) return Player[c].steam_name end
+local function broadcastToColor() end
+local covers,locks,clocks,refills={},{},{},0
+local starts,confirm,pending=0,nil,nil
+local Campaign={lastRound=function() return 5 end,finish=function() end}
+local function updateRoundButton() end
+local function getRivalDrawStack() return nil end
+local function broadcastToAll() end
+local function findRivalButton() return nil end
+for _,p in pairs(Player) do
+  p.getHandObjects=function() return {} end
+  p.showConfirmDialog=function(_,callback) confirm=callback end
+end
+local UI={setAttribute=function(id,key,value)
+  if id=='openingHotseatTitle' then table.insert(covers,value) end
+end}
+local Hotseat={refresh=function() table.insert(locks,turn) end}
+local function editClockQueue(c,paused) if not paused then table.insert(clocks,c) end end
+local function startLuaCoroutine(_,name)
+  if name=='nextRoundCoroutine' then starts=starts+1 return end
+  assert(name=='refillRowCoroutine')
+  refills=refills+1
+end
+local Wait={time=function(f) f() end,condition=function(f,ready)
+  if ready() then f() else pending=f end
+end}
+Turns.getTurnOrder=function()
+  return Turns.type==2 and Turns.order or seatedPlayerColors
+end
+Turns.getNextTurnColor=function()
+  local order=Turns.getTurnOrder()
+  for i,c in ipairs(order) do
+    if c==Turns.turn_color then return order[i%#order+1] end
+  end
+  error('Active seat missing from turn order')
+end
+""" + part('local hotseatCoverSteamId', 'local function waitForOpeningHotseat') + part(
+    'local roundReady = false', '-- Keep the scoring button') + part(
+    'refreshRoundControls = function()', '-- MARK: ROUNDS') + part(
+    'function nextRoundButton(', '-- MARK: SCORING') + part(
+    'local lastTurnEnd =', 'function onObjectEnterContainer(') + """
+local announced={}
+local function endTurn()
+  Time.time=Time.time+10
+  local previous,current=Turns.turn_color,Turns.getNextTurnColor()
+  for step=1,3 do
+    table.insert(announced,current)
+    Turns.turn_color=current
+    onPlayerTurn(Player[current],Player[previous])
+    if Turns.turn_color==current then return end
+    previous,current=current,Turns.turn_color
+  end
+  error('Turn cycle did not stop')
+end
+tents.Blue.is_face_down=true
+endTurn()
+endTurn()
+endTurn()
+assert(table.concat(covers,',')=="Maggie's Turn,Pat's Turn,Maggie's Turn",table.concat(covers,','))
+assert(table.concat(announced,',')=='Red,Yellow,Red',table.concat(announced,','))
+assert(turn=='Red' and Turns.turn_color=='Red')
+assert(table.concat(locks,',')=='Red,Yellow,Red')
+assert(table.concat(clocks,',')=='Red,Yellow,Red' and refills==3)
+-- Only Maggie remains. She still gets a refill without another handoff.
+tents.Yellow.is_face_down=true
+Hotseat.syncTurnOrder()
+assert(Turns.getNextTurnColor()=='Red')
+endTurn()
+assert(turn=='Red' and Turns.turn_color=='Red' and #covers==3 and refills==4)
+assert(#locks==4 and #clocks==4)
+tents.Red.is_face_down=true
+assert(starts==0 and not roundReady)
+-- End Turn can beat the normal 0.4-second round readiness check.
+endTurn()
+assert(#covers==3 and #locks==4 and refills==4)
+assert(starts==1 and setupInProgress and not roundReady)
+endTurn()
+assert(starts==1)
+setupInProgress=false
+-- Once tents are reset Juice can take turns again.
+round=2
+Hotseat.restoreTurnOrder()
+assert(Turns.type==1 and not Hotseat.fullOrder)
+for _,tent in pairs(tents) do tent.is_face_down=false end
+Turns.turn_color='Yellow'
+endTurn()
+assert(turn=='Blue' and covers[4]=="Juice's Turn" and refills==5)
+-- Maggie passes on her own turn. Her name must not appear on the next lap.
+announced={}
+endTurn()
+tents.Red.is_face_down=true
+Hotseat.syncTurnOrder()
+assert(Turns.turn_color=='Red' and Turns.getNextTurnColor()=='Yellow')
+endTurn()
+endTurn()
+endTurn()
+assert(table.concat(announced,',')=='Red,Yellow,Blue,Yellow')
+tents.Red.is_face_down=false
+Hotseat.syncTurnOrder()
+assert(Turns.type==1)
+-- A custom sequence survives a pass and subsequent tent correction.
+Turns.type,Turns.order=2,{'Yellow','Red','Blue'}
+tents.Red.is_face_down=true
+Hotseat.syncTurnOrder()
+assert(table.concat(Turns.order,',')=='Yellow,Blue')
+local filtered=Turns.order
+Hotseat.syncTurnOrder()
+assert(Turns.order==filtered)
+tents.Red.is_face_down=false
+Hotseat.syncTurnOrder()
+assert(Turns.type==2 and table.concat(Turns.order,',')=='Yellow,Red,Blue')
+-- A regular online table keeps its own native turn order.
+Player.Red.steam_id='2'
+Player.Yellow.steam_id='3'
+tents.Red.is_face_down=true
+Hotseat.syncTurnOrder()
+assert(not Hotseat.fullOrder and table.concat(Turns.order,',')=='Yellow,Red,Blue')
+print('Passed hotseat announcements, handoffs, consecutive passes, undo and turn order reset')
+-- Tents alone and the opening turn event never advance a multiplayer round.
+for _,tent in pairs(tents) do tent.is_face_down=true end
+refreshRoundControls()
+onPlayerTurn(Player.Blue,nil)
+assert(roundReady and starts==1)
+-- A busy market delays setup. Recheck the tents when it settles.
+movingRow=true
+endTurn()
+assert(pending and starts==1)
+tents.Blue.is_face_down=false
+movingRow=false
+pending()
+assert(starts==1)
+tents.Blue.is_face_down=true
+movingRow=true
+endTurn()
+movingRow=false
+pending()
+assert(starts==2 and setupInProgress)
+setupInProgress=false
+-- The existing unplayed card confirmation still applies.
+round=3
+Player.Blue.getHandObjects=function() return {{type='Card'}} end
+endTurn()
+assert(confirm and starts==2)
+confirm()
+assert(starts==3 and setupInProgress)
+setupInProgress=false
+Player.Blue.getHandObjects=function() return {} end
+-- Final scoring, standard solo and campaign review remain manual.
+round=5
+endTurn()
+refreshRoundControls()
+assert(starts==3 and roundReady)
+round=4
+options.solo=true
+endTurn()
+assert(starts==3 and roundReady)
+options.campaign=true
+endTurn()
+assert(starts==3 and roundReady)
+options.campaign=false
+nextRoundButton(nil,'Blue')
+assert(starts==4)
+print('Passed last End Turn setup, market delay, hand warning, scoring and solo review')
+""")

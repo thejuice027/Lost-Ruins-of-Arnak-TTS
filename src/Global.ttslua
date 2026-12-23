@@ -626,7 +626,8 @@ function onSave()
     soloStatus         = soloStatus,
     soloSetupPending   = soloSetupPending,
     componentUiLowered = componentUiLowered,
-    turn               = turn
+    turn               = turn,
+    fullTurnOrder      = Hotseat.fullOrder
   })
 end
 
@@ -666,6 +667,7 @@ function onLoad(saveState)
     setupInProgress    = soloSetupPending
     componentUiLowered = loadedData.componentUiLowered == true
     turn               = loadedData.turn
+    Hotseat.fullOrder  = loadedData.fullTurnOrder
   end
 
   for _, obj in ipairs(getObjects()) do
@@ -6636,6 +6638,7 @@ end
 
 refreshRoundControls = function()
   if not doneLoading or setupInProgress or soloSetupPending or rivalBusy or round < 1 then return end
+  Hotseat.syncTurnOrder()
   local ready = roundComplete()
   if ready == roundReady then return end
   roundReady = ready
@@ -6764,6 +6767,7 @@ function nextRoundCoroutine()
   refillRowCoroutine()
   resolveFearFromGuardians()
 
+  Hotseat.restoreTurnOrder()
   -- reset tents
   for _, tent in ipairs(getObjectsWithTag("tent")) do
     if tent.is_face_down then
@@ -7892,6 +7896,46 @@ end
 
 local lastTurnEnd = {}
 
+function Hotseat.restoreTurnOrder()
+  local full = Hotseat.fullOrder
+  if not full then return end
+  Hotseat.fullOrder = nil
+  if full.type == 2 then Turns.order = full.order end
+  if Turns.type ~= full.type then Turns.type = full.type end
+end
+
+-- TTS announces the next seat before onPlayerTurn runs. Keep the current
+-- player until End Turn, then omit their flipped tent from subsequent laps.
+function Hotseat.syncTurnOrder()
+  if options.solo or options.campaign or not Turns.enable or not hotseatColor() then return end
+  local full = Hotseat.fullOrder
+  local order = full and full.order or (Turns.type == 2 and Turns.order or Turns.getTurnOrder())
+  local active, current = {}, Turns.turn_color
+  local hasCurrent, skipped = false, false
+  for _,color in ipairs(order) do
+    if color == current then
+      hasCurrent = true
+      active[#active+1] = color
+    elseif isSeated(color) then
+      local tent = getTent(color)
+      if tent and tent.is_face_down then
+        skipped = true
+      else
+        active[#active+1] = color
+      end
+    end
+  end
+  if not hasCurrent then return end
+  if not skipped then
+    Hotseat.restoreTurnOrder()
+    return
+  end
+  if Turns.type == 2 and table.concat(Turns.order, '|') == table.concat(active, '|') then return end
+  Hotseat.fullOrder = full or {type=Turns.type, order=order}
+  if Turns.type ~= 2 then Turns.type = 2 end
+  Turns.order = active
+end
+
 local function remindToFlipTent(color)
   local tent = getTent(color)
   if not tent or tent.is_face_down then
@@ -7913,39 +7957,46 @@ function onPlayerTurn(player, previousPlayer)
   if options.campaign then return end
   -- tts bug: when rewinding time or saving a script, onPlayerTurn triggers with non-nil player that has '' color
   if not doneLoading or setupInProgress or round < 1 or player == nil or player.color == '' then return end
-  if allPlayersPassed() then return end
+  if allPlayersPassed() then
+    -- Only an actual handoff (including the last seat cycling to itself)
+    -- advances the round. Leave solo review and final scoring manual.
+    if not options.solo and round < Campaign.lastRound() and previousPlayer and isSeated(previousPlayer.color) then
+      local requestedRound, color = round, previousPlayer.color
+      Wait.condition(function()
+        if setupInProgress or round ~= requestedRound or not roundComplete() then return end
+        refreshRoundControls() -- End Turn can beat the tent poll.
+        nextRoundButton(nil, color)
+      end, function() return not movingRow end)
+    end
+    return
+  end
   if not options.solo and previousPlayer and previousPlayer.color ~= player.color and isSeated(previousPlayer.color) then
     remindToFlipTent(previousPlayer.color)
   end
-  turn = player.color
+  -- TTS can offer a turn to a player who already passed. Let the next
+  -- onPlayerTurn handle the handoff without showing a screen for the skipped seat.
+  local color = player.color
+  local tent = getTent(color)
+  if tent and tent.is_face_down then
+    Turns.turn_color = Turns.getNextTurnColor()
+    return
+  end
+
+  local changingSeats = turn ~= color
+  turn = color
+  Hotseat.syncTurnOrder()
   Hotseat.refresh(true)
   -- The opening seat already confirmed before the starting hands were dealt.
   if turn ~= acknowledgedOpeningSeat then
     acknowledgedOpeningSeat = nil
-    if previousPlayer and previousPlayer.color ~= '' and previousPlayer.color ~= turn then
+    if changingSeats and previousPlayer and previousPlayer.color ~= '' and previousPlayer.color ~= turn then
       showHotseatCover(turn, false)
     end
   end
   Wait.time(function()
-    if setupInProgress or allPlayersPassed() then return end
-    local currentPlayerTent = nil
-    local atLeastOneFaceupTent = false
-    for _, playerColor in ipairs(seatedPlayerColors) do
-      local tent = getTent(playerColor)
-      if tent ~= nil then
-        if playerColor == player.color then currentPlayerTent = tent end
-        if not tent.is_face_down then atLeastOneFaceupTent = true end
-      end
-    end
-
-    -- handle passing
-    if atLeastOneFaceupTent and currentPlayerTent ~= nil and currentPlayerTent.is_face_down then
-      Turns.turn_color = Turns.getNextTurnColor()
-      return
-    end
-
+    if setupInProgress or turn ~= color or allPlayersPassed() then return end
     for _, playerColor in ipairs(COLOR_LIST) do
-      editClockQueue(playerColor, playerColor ~= player.color)
+      editClockQueue(playerColor, playerColor ~= color)
     end
 
     startLuaCoroutine(Global, "refillRowCoroutine")
