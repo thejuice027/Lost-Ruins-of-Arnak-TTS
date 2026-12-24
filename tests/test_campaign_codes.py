@@ -7,6 +7,7 @@ def part(a,b):
 lua=LuaRuntime()
 lua.execute("""
 Campaign={}
+Hotseat={}
 COLOR_LIST={'Blue','Red','Yellow','Green'}
 manualSeats={Blue=true,Green=true}
 options={campaign=true,chapter=2,chapterMode='Student',expansions={promos=true,missingExpedition=true},plotSeat='Green',basicLeaders={Blue='Prospector'},playerBoards={Blue=9,Green=2},unlocked={['2118']=true,['2213']=true},plotCards={'2102'},rescued={}}
@@ -59,6 +60,160 @@ local page=leaderSetupPage(xml)
 table.insert(xml,page)
 register(xml)
 register({setupMenuPanel()})
+-- A chapter briefing is private to each human, including in co-op.
+do
+ local original, seats=options,seatedPlayerColors
+ assert(not attrs.chapterRulesButton and not attrs.guideBlueFrame.active)
+ for _,color in ipairs({'Blue','Green','Yellow'}) do
+  local panel=attrs['guide'..color]
+  assert(panel.active~=false and panel.raycastTarget==false)
+  assert(panel.allowDragging and panel.restrictDraggingToParentBounds)
+  assert(panel.returnToOriginalPositionWhenReleased==false and panel.height==430)
+  assert(attrs['guide'..color..'Frame'].rectAlignment=='UpperCenter')
+ end
+ -- Native drag positions aren't XML offsets. Fail if any guide action touches
+ -- the draggable parent, including deactivating it when closing the guide.
+ local setAttr=UI.setAttribute
+ UI.setAttribute=function(id,k,v)
+  assert(not attrs[id].allowDragging,'Changed drag parent '..id..' via '..k)
+  setAttr(id,k,v)
+ end
+ for _,node in ipairs(xml) do
+  local a=node.attributes
+  if a.id and a.id:match('^guide') then
+   assert(#node.children==1 and node.children[1].attributes.id==a.id..'Frame')
+   assert(#node.children[1].children>0 and not node.children[1].attributes.active)
+  end
+ end
+ local buttons={}
+ local function getObjectFromGUID()return {createButton=function(b) table.insert(buttons,b) end} end
+ local function componentUiToggleLabel()return 'Hide UI' end
+ local function setupButtonsMisc()end
+ local Wait={time=function() end}
+"""+part('function setupButtons()', 'function getRightMostEmptyDarkTabletSpot(')+"""
+ options={campaign=false}
+ Campaign.startGuide(true)
+ setupButtons()
+ assert(#buttons==2 and buttons[2].label=='Hide UI')
+ buttons={}
+ options.campaign=true
+ setupButtons()
+ local toggle,info=buttons[2],buttons[3]
+ assert(#buttons==3 and info.label=='Campaign Info' and info.click_function=='openCampaignInfo')
+ assert(info.position[1]==toggle.position[1] and info.position[2]==toggle.position[2])
+ assert(info.position[3]<toggle.position[3])
+ for n=1,6 do
+  for _,mode in ipairs({'Normal','Student','Arnakologist'}) do
+   for _,coop in ipairs({false,true}) do
+    options={campaign=true,chapter=n,chapterMode=mode}
+    seatedPlayerColors=coop and {'Blue','Green','Red'} or {'Blue','Red'}
+    Campaign.startGuide(true)
+    assert(attrs.guideBlueFrame.active and attrs.guideBlue.visibility=='Blue')
+    assert(attrs.guideGreenFrame.active==coop and not attrs.guideYellowFrame.active and not attrs.guideRed)
+    local title=attrs.guideBlueTitle.text
+    assert(title:find(mode) and title:find('Chapter '..n) and title:find(n==2 and '4 rounds' or '5 rounds'))
+    assert(attrs.guideBlueRow1Label.text=='Goal')
+    local goal=attrs.guideBlueRow1Body.text
+    if n==5 then assert(goal:find('temple') and goal:find('five rounds')) end
+    if n==6 and mode=='Arnakologist' then assert(goal:find('reach the temple')) end
+    if n==1 then assert(attrs.guideBlueRow2Body.text:find(coop and '2 boots' or '1 boot')) end
+    for tab=1,4 do
+     local attr=attrs['guideBlueTab'..tab]
+     assert(attr.text and attr.onClick=='showChapterRules('..tab..')')
+     showChapterRules(Player.Blue,tostring(tab))
+     local count=0
+     for i=1,6 do
+      local row='guideBlueRow'..i
+      local a,b=attrs[row..'Label'].text,attrs[row..'Body'].text
+      if attrs[row].active then
+       count=count+1
+       assert(a~='' and b~='' and i==count and #b<=195,b)
+      else assert(a=='' and b=='') end
+     end
+     assert(count>=4 and attrs.guideBlueFrame.height==94+56*count)
+     assert(attrs.guideBluePaper.height==attrs.guideBlueFrame.height-6)
+     if tab==1 and n>1 then assert(attrs['guideBlueRow'..count..'Label'].text:find('loss')) end
+     if tab==4 then assert((attrs.guideBlueRow2Label.text=='Pigeons')==coop) end
+     if tab==2 and n==1 then
+      local label,rule=attrs.guideBlueRow1Label.text,attrs.guideBlueRow1Body.text
+      if mode=='Arnakologist' then
+       assert(label=='Overcome (Arnakologist mode)')
+       assert(rule:find('owl') and (rule:find('eagle')~=nil)==coop)
+       assert(rule:find('main action') and rule:find('twice the cost printed on its tile'))
+      else
+       assert(label=='Overcome' and rule:find('or an effect') and not rule:find('twice'))
+      end
+     end
+     if tab==3 and n==1 then assert(attrs.guideBlueRow2Body.text:find(coop and '14 coins' or '7 coins')) end
+     if coop then assert(attrs.guideGreenRow1Body.text==goal) end
+    end
+    closeChapterRules(Player.Blue)
+    assert(not attrs.guideBlueFrame.active and attrs.guideGreenFrame.active==coop)
+    _G[info.click_function](nil,'Blue')
+    assert(attrs.guideBlueFrame.active and attrs.guideGreenFrame.active==coop)
+    closeChapterRules(Player.Blue)
+    if coop then closeChapterRules(Player.Green) end
+    Campaign.startGuide(false)
+    assert(not attrs.guideBlueFrame.active and not attrs.guideGreenFrame.active)
+    _G[info.click_function](nil,'Red')
+    _G[info.click_function](nil,'Yellow')
+    assert(not attrs.guideYellowFrame.active)
+    _G[info.click_function](nil,'Blue')
+    assert(not attrs.guideGreenFrame.active)
+    assert(attrs.guideBlueFrame.active and attrs.guideBlueRow1Body.text==goal)
+    closeChapterRules(Player.Blue)
+   end
+  end
+ end
+ -- A Hotseat handoff before setup can leave the reported color out of
+ -- sync with the visible panel. Both colors must operate the same window.
+ options={campaign=true,chapter=1,chapterMode='Student'}
+ seatedPlayerColors={'Green','Blue','Red'}
+ Hotseat.campaignTurns=true
+ Turns.turn_color='Blue'
+ local guard=UI.setAttribute
+ local visibilityChanges=0
+ UI.setAttribute=function(id,k,v)
+  if id=='guideGreen' and k=='visibility' then
+   visibilityChanges=visibilityChanges+1
+   assert(v=='Green|Blue')
+   setAttr(id,k,v)
+  else guard(id,k,v) end
+ end
+ Campaign.startGuide(true)
+ assert(visibilityChanges==1 and attrs.guideGreenFrame.active and not attrs.guideBlueFrame.active)
+ UI.setAttribute=guard
+ local goal=attrs.guideGreenRow1Body.text
+ showChapterRules(Player.Blue,'2')
+ assert(attrs.guideGreenRow1Body.text~=goal and not attrs.guideBlueFrame.active)
+ closeChapterRules(Player.Blue)
+ assert(not attrs.guideGreenFrame.active and not attrs.guideBlueFrame.active)
+ openCampaignInfo(nil,'Blue')
+ assert(attrs.guideGreenFrame.active and attrs.guideGreenRow1Body.text==goal)
+ Turns.turn_color='Green'
+ closeChapterRules(Player.Green)
+ openCampaignInfo(nil,'Red')
+ assert(not attrs.guideGreenFrame.active and not attrs.guideBlueFrame.active)
+ openCampaignInfo(nil,'Green')
+ assert(attrs.guideGreenFrame.active and not attrs.guideBlueFrame.active)
+ closeChapterRules(Player.Blue)
+ assert(not attrs.guideGreenFrame.active)
+ -- Loading mid-chapter leaves the shared guide closed until either player opens it.
+ UI.setAttribute=setAttr
+ Campaign.startGuide(false)
+ UI.setAttribute=guard
+ assert(not attrs.guideGreenFrame.active and not attrs.guideBlueFrame.active)
+ openCampaignInfo(nil,'Blue')
+ assert(attrs.guideGreenFrame.active)
+ closeChapterRules(Player.Green)
+ assert(not attrs.guideGreenFrame.active)
+ Hotseat.campaignTurns=false
+ Turns.turn_color=nil
+ print("Shared Hotseat guide, mixed seat callbacks, tab changes and close/reopen passed")
+ UI.setAttribute=setAttr
+ print("All 36 chapter briefings, independent co-op tabs, and close/reopen without resetting drag parents passed")
+ options,seatedPlayerColors=original,seats
+end
 local function selectedLeader(color)
  local picker=pickers['manualChoice'..color]
  return picker.children[tonumber(picker.attributes.value)+1].value
@@ -526,6 +681,7 @@ local enc={type='Deck',getQuantity=function()return remaining end,isDestroyed=fu
 local placed={}
 local function card(id)
  local c={type='Card'}
+ c.getPosition=function() return c.pos end
  c.setPosition=function(p) c.pos=p end
  c.setRotation=function(r) c.rot=r end
  c.addTag=function(tag) assert(tag=='chapterEncounter') placed[id]=c end
@@ -536,7 +692,7 @@ function campaignTake(stack,p,rot,id)
  if stack==decks.idols then return end
  assert(stack==enc and remaining>1)
  remaining=remaining-1
- local c=card(id)
+ local c=card(id or remaining)
  c.setPosition(p)
  c.setRotation(rot)
  return c
@@ -548,6 +704,130 @@ for i,site in ipairs(data.lvl1) do
  assert(c.pos.x==site.pos.x and math.abs(c.pos.z-site.pos.z-1.1)<0.001)
 end
 print('Chapter 6 portrait encounters including the last loose card passed')
+"""+part('function Campaign.encounterAt(pos)','function Campaign.guarded(pos)')+"""
+function getObjectFromGUID() return {putObject=function(o) assert(o==enc) end} end
+function getObjectsWithTag(tag)
+ assert(tag=='chapterEncounter')
+ local result={}
+ for _,c in pairs(placed) do table.insert(result,c) end
+ return result
+end
+-- Match the spacing of the real board so adjacent sites cannot share a pickup radius.
+for level,sites in ipairs({data.lvl1,data.lvl2}) do
+ for i,site in ipairs(sites) do
+  site.pos=Vector(((i-1)%4)*7,1.6,level==2 and 10 or (i>4 and 0 or -10))
+ end
+end
+for _,n in ipairs({1,5}) do
+ options.chapter=n
+ remaining,placed=10,{}
+ assert(Campaign.sites(enc) and remaining==2)
+ for level,sites in ipairs({data.lvl1,data.lvl2}) do
+  for i,site in ipairs(sites) do
+   local c=Campaign.encounterAt(site.pos)
+   local expected=n==1 and (level==2 or i%4==1 or i%4==0) or (n==5 and level==1)
+   assert((c~=nil)==expected)
+   if c then
+    assert(c.rot.x==0 and c.rot.y==90 and c.rot.z==180)
+    assert(math.abs(c.pos.z-site.pos.z-(level==2 and 0.5 or 1.1))<0.001)
+    assert(c.pos.x==site.pos.x)
+   end
+  end
+ end
+end
+print('Chapter 1 and 5 portrait encounters and site detection passed')
+""")
+
+# A two-card stack collapses into its last card without a reliable GUID lookup.
+LuaRuntime().execute("""
+local function noop() end
+local vec={__add=function(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end}
+function Vector(x,y,z)
+ return setmetatable({x=x,y=y,z=z,setAt=function(v,k,n) v[k]=n return v end},vec)
+end
+local Campaign,options,PLAYER_VARS={},{},{}
+local seatedPlayerColors
+local faceup,facedown='front','back'
+local BAG_GUIDS={campaignItems='bag'}
+local wait=noop
+local enc={setPosition=noop,shuffle=noop}
+local objects={bag={putObject=noop}}
+local function getObjectFromGUID(id) return objects[id] end
+local seats={Blue={51.5,8.5},Green={51.5,-32.5},Yellow={-51.5,-32.5}}
+for c,p in pairs(seats) do
+ PLAYER_VARS[c]={playAreaZoneGuid=c}
+ objects[c]={getPosition=function() return Vector(p[1],2.4,p[2]) end}
+end
+for _,id in ipairs({'40e930','c7741d','18e055','ea2b73','695842'}) do objects[id]=enc end
+"""+part('local function campaignTake(', 'function Campaign.prepare(')+part('Campaign.soloOverview =', 'local function campaignCard(')+"""
+for chapter=1,6 do
+ options.chapter=chapter
+ for _,colors in ipairs({{'Blue','Red'},{'Blue','Green','Red'},{'Yellow','Blue','Red'},{'Green','Yellow','Red'}}) do
+  seatedPlayerColors=colors
+  local pair,placed={spawning=true},{}
+  function objects.bag.takeObject(args)
+   if args.guid=='0ac1dc' then return enc end
+   if args.guid~='20c269' then return {takeObject=noop} end
+   placed[2]=args
+   return pair
+  end
+  function pair.takeObject(args)
+   assert(not pair.spawning and not placed[1])
+   placed[1]=args
+  end
+  local run=coroutine.wrap(Campaign.storyDecks)
+  if #colors==3 then
+   assert(run()==0 and not placed[1])
+   pair.spawning=false
+   assert(run()==enc)
+   for i=1,2 do
+    local pos=seats[colors[i]]
+    local p=placed[i].position
+    assert(p.x==pos[1]-13 and p.y==2 and p.z==pos[2])
+    assert(placed[i].rotation==facedown and placed[i].smooth==false)
+   end
+  else
+   assert(run()==enc and not next(placed))
+  end
+ end
+end
+local function token(ready)
+ local obj={is_face_down=ready}
+ obj.setRotation=function(rot)
+  assert(not obj.is_face_down and rot==facedown)
+  obj.is_face_down=true
+ end
+ return obj
+end
+local a,b='77cc69','8eb89a'
+local first,second=token(false),token(true)
+objects[a],objects[b]=first,second
+options.campaign=false
+Campaign.refreshPigeons()
+assert(not first.is_face_down)
+options.campaign=true
+seatedPlayerColors={'Green','Red'}
+Campaign.refreshPigeons()
+assert(not first.is_face_down)
+seatedPlayerColors={'Blue','Green','Red'}
+Campaign.refreshPigeons()
+assert(first.is_face_down and second.is_face_down)
+first.is_face_down,second.is_face_down=false,false
+Campaign.refreshPigeons()
+assert(first.is_face_down and second.is_face_down)
+objects[a],objects[b]=nil,nil
+local function stack(x,y)
+ local pile=token(false)
+ pile.type='Deck'
+ pile.getQuantity=function()return 2 end
+ pile.getObjects=function()return {{guid=x},{guid=y}} end
+ return pile
+end
+local unrelated,pigeons=stack('item1','item2'),stack(b,a)
+function getObjects()return {unrelated,pigeons} end
+Campaign.refreshPigeons()
+assert(pigeons.is_face_down and not unrelated.is_face_down)
+print('Pigeons dealt ready in all co-op chapters, refreshed in place separately or stacked, skipped in solo')
 """)
 
 LuaRuntime().execute("""

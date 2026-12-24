@@ -555,8 +555,13 @@ end
 local componentUiLowered = false
 local componentUiObjects = {}
 
-local function isComponentButton(name)
+local function isTakeButton(name)
+  return name:match('^takeResource') or name == 'onClick_getFearCard'
+end
+
+local function isBoardButton(name)
   return name:match('^boardButton%d+$') or name:match('^buy%d+$')
+    or name == 'gainDarkTablet' or name == 'returnDarkTablet'
 end
 
 local function dimButtonColor(color, opacity)
@@ -566,7 +571,18 @@ end
 local function refreshComponentUi(object, originals)
   for _, button in ipairs(object.getButtons() or {}) do
     local name = button.click_function or ''
-    if isComponentButton(name) then
+    if isTakeButton(name) then
+      -- Bag buttons float above the supply board even when lowered. Collapse
+      -- both the label and the click target without changing button indices.
+      if componentUiLowered then
+        originals[name] = originals[name] or button
+        object.editButton({index=button.index, width=0, height=0, label=''})
+      elseif originals[name] then
+        local original = originals[name]
+        object.editButton({index=button.index, width=original.width, height=original.height, label=original.label})
+        originals[name] = nil
+      end
+    elseif isBoardButton(name) then
       if componentUiLowered then
         local original = originals[name] or button
         originals[name] = original
@@ -684,8 +700,9 @@ function onLoad(saveState)
       if TEST_VARS.hideSplash then menuOptions() end
     else
       drawPlayAreas()
-      setupButtons()
       createBoardButtons()
+      setupButtons()
+      Campaign.startGuide(false)
       for _, object in ipairs(getObjects()) do
         addExileMenu(object)
         addGetRewardsMenu(object)
@@ -781,18 +798,32 @@ function BoardSpaces.hide(name, hidden)
   local button = BoardSpaces.buttons[name]
   if button.hidden == hidden then return end
   button.hidden = hidden
-  BoardSpaces.board.editButton({
+  local host = button.host or BoardSpaces.board
+  host.editButton({
     index=button.index, width=hidden and 0 or button.width,
     height=hidden and 0 or button.height, label=hidden and '' or button.label
   })
+end
+
+function BoardSpaces.hasArchaeologist(pos, lvl, color)
+  for _, pawn in ipairs(getSitePawns(pos, lvl)) do
+    if not pawn.held_by_color and not pawn.isSmoothMoving() and (not color or pawn.getDescription() == color) then
+      return true
+    end
+  end
+  return false
+end
+
+function BoardSpaces.hideDiscovery(site, hidden)
+  BoardSpaces.hide(site.only, hidden)
+  BoardSpaces.hide(site.both, hidden)
 end
 
 function BoardSpaces.discover(site)
   -- The options table survives save/load, even if the tile is later removed.
   options.discoveredSites = options.discoveredSites or {}
   options.discoveredSites[site.key] = true
-  BoardSpaces.hide(site.only, true)
-  BoardSpaces.hide(site.both, true)
+  BoardSpaces.hideDiscovery(site, true)
   BoardSpaces.sites[site.key] = nil
 end
 
@@ -818,7 +849,7 @@ function BoardSpaces.refresh()
   end
   for name,move in pairs(BoardSpaces.moves) do
     if move.pawn and (move.pawn.isDestroyed() or not move.pawn.isSmoothMoving()) then move.pawn = nil end
-    BoardSpaces.hide(name, occupied[name] or move.pawn~=nil)
+    BoardSpaces.hide(name, occupied[name] or move.pawn~=nil or (move.specialist==true and componentUiLowered))
   end
 
   if not next(BoardSpaces.sites) then return end
@@ -835,6 +866,11 @@ function BoardSpaces.refresh()
         end
       end
     end
+  end
+  -- Buttons are shared. Check ownership separately when a player clicks.
+  for _,site in pairs(BoardSpaces.sites) do
+    local ready = occupied[site.moveName] and BoardSpaces.hasArchaeologist(site.pos, site.lvl)
+    BoardSpaces.hideDiscovery(site, not ready)
   end
 end
 
@@ -868,15 +904,15 @@ function createBoardButtons(board)
   -- lvl 1 site buttons
   for i, site in ipairs(data.lvl1) do
     local offset = (isSpiderTemple and (i == 4 or i == 8)) and SITE_OFFSETS.below or SITE_OFFSETS.right
-    addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl1, offset, site.reward)
-    addSiteButton(board, site.pos, 1, i)
+    local moveName = addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl1, offset, site.reward)
+    addSiteButton(board, site.pos, 1, i, moveName)
   end
 
   -- lvl 2 site buttons
   for i, site in ipairs(data.lvl2) do
     local offset = (isSpiderTemple and i == 4) and SITE_OFFSETS.below or SITE_OFFSETS.right
-    addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl2, offset, site.reward)
-    addSiteButton(board, site.pos, 2, i)
+    local moveName = addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl2, offset, site.reward)
+    addSiteButton(board, site.pos, 2, i, moveName)
   end
 
   -- buy buttons
@@ -918,7 +954,11 @@ function createBoardButtons(board)
     end
   end
   for key,site in pairs(BoardSpaces.sites) do
-    if options.discoveredSites and options.discoveredSites[key] then BoardSpaces.discover(site) end
+    if options.discoveredSites and options.discoveredSites[key] then
+      BoardSpaces.discover(site)
+    else
+      BoardSpaces.hideDiscovery(site, true)
+    end
   end
   BoardSpaces.refresh()
   registerComponentUi(board)
@@ -1087,8 +1127,7 @@ function Campaign.repairPlane(color, sitePos)
   return true
 end
 
-function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
-  playerColor = Hotseat.actor(playerColor)
+function BoardSpaces.availablePawn(playerColor, spotPos)
   if not doneLoading or setupInProgress or not isSeated(playerColor) then return end
 
   -- check for available pawn
@@ -1105,6 +1144,48 @@ function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
     end
     return
   end
+
+  return pawn
+end
+
+-- The Captain's specialist space is on the player mat, outside the site grid.
+function BoardSpaces.addSpecialist(color)
+  local mat = PlayermatApi.getPlayermats(color)
+  if not mat then return end
+  for _,snap in ipairs(mat.getSnapPoints()) do
+    if snap.tags and snap.tags[1] == 'pawn' then
+      local name = 'captainSpecialist' .. color
+      local scale = mat.getScale()
+      local move = {pos=mat.positionToWorld(snap.position), specialist=true}
+      local button = {host=mat, index=#(mat.getButtons() or {}), width=520, height=520, label='+'}
+      BoardSpaces.moves[name], BoardSpaces.buttons[name] = move, button
+      _G[name] = function(_, clickColor)
+        if componentUiLowered or button.hidden or Hotseat.actor(clickColor) ~= color then return end
+        local pawn = BoardSpaces.availablePawn(color, move.pos)
+        if not pawn then return end
+        move.pawn = pawn
+        BoardSpaces.hide(name, true)
+        pawn.setPositionSmooth(move.pos:copy():setAt('y', pawnY))
+        Hotseat.log('called on a specialist', color)
+        broadcastToAll('Use the silver effect of an assistant available on the supply board.', 'White')
+      end
+      mat.createButton({
+        function_owner=self, click_function=name, label=button.label, tooltip='Call on a Specialist',
+        -- On these mats button X runs opposite to snap X. Center the + between the worker and the seam.
+        position=Vector(-snap.position.x + 2.65/scale.x, snap.position.y + 0.015, snap.position.z),
+        scale=Vector(1/scale.x, 1/scale.y, 1/scale.z),
+        width=button.width, height=button.height, font_size=450
+      })
+      BoardSpaces.refresh()
+      return
+    end
+  end
+end
+
+function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
+  playerColor = Hotseat.actor(playerColor)
+  local pawn = BoardSpaces.availablePawn(playerColor, spotPos)
+  if not pawn then return end
 
   -- search for site tile / idols and gain rewards
   if not campIndex then
@@ -1172,15 +1253,7 @@ function placeSite(playerColor, sitePos, lvl)
   if not isSeated(playerColor) then return end
 
   -- ensure the player's pawn is placed
-  local legal = false
-  for _, obj in ipairs(getSitePawns(sitePos, lvl)) do
-    if obj.getDescription() == playerColor then
-      legal = true
-      break
-    end
-  end
-
-  if not legal then
+  if not BoardSpaces.hasArchaeologist(sitePos, lvl, playerColor) then
     broadcastToColor("You need to have an archeologist at this site!", playerColor, "Red")
     return
   end
@@ -1250,10 +1323,12 @@ function addMoveButton(board, sitePos, spotOffset, buttonOffset, reward, campInd
     width          = 520,
     height         = 520
   })
+  return funcName
 end
 
-function addSiteButton(board, sitePos, lvl, index)
-  local site = {key=lvl..':'..index, pos=sitePos, only=getBoardFuncName(), both=getBoardFuncName()}
+function addSiteButton(board, sitePos, lvl, index, moveName)
+  local site = {key=lvl..':'..index, pos=sitePos, lvl=lvl, moveName=moveName,
+    only=getBoardFuncName(), both=getBoardFuncName()}
   BoardSpaces.sites[site.key] = site
   local guardianPos = sitePos + SITE_OFFSETS.guardian
 
@@ -2043,6 +2118,280 @@ function Campaign.readHistory(n,target)
   return true
 end
 
+-- The Missing Expedition, in-game campaign book (2025), pp. 3-5 and 8-35.
+-- Keep reminders separate from game state. Only build the selected chapter.
+do
+  local function chapterBriefing(n, coop, mode)
+    local function players(one, two) return coop and two or one end
+    local hard = mode == 'Arnakologist'
+    local start, details, rewards, topic, penalty
+    local guardianCount = " guardians. Spent boons count."
+    local fogCost = players("1 new site and 1 boot", "2 new sites and 2 boots (you can split the cost)")
+    if n == 1 then
+      topic = "Cliff & camp"
+      start = {
+        {"Goal", "Overcome the owl"..players("", " and eagle").." on row 6 by the end of Round V."},
+        {"Fog", "You cannot research the foggy row or higher. Fog starts on row 2. Move it up one row as a free action for every "..fogCost.."."},
+        {"Discover", "Resolve a site's encounter just before or after its effect. You can save discoveries for later fog moves. After five moves, remove the fog."},
+        {"At the cliff", "Get a research token onto the guardian's space to fight it. Until the cliff is clear, you cannot climb past row 6."}
+      }
+      local cliffRule = "To overcome the owl"..players("", " or eagle")..", use your main action and pay twice the cost printed on its tile. Effects cannot move or defeat it."
+      details = {
+        {hard and "Overcome (Arnakologist mode)" or "Overcome", hard and cliffRule
+          or "Use a main action or an effect that overcomes a guardian at a site. You cannot move a cliff guardian."},
+        {"After battle", "Take the guardian. Read hidden text 11 for the owl"..players("", " and 27 for the eagle").."."},
+        {"Round end", "Take 1 Fear for each of your research tokens sharing a space with a guardian."},
+        {"Camp Compass", "While repairs remain, either + gives 2 compasses and 1 coin and removes a repair. After the last repair, the camp gives just 2 compasses."},
+        {"Antoinette", "She never discovers sites. Her research ignores the fog and the guardians on the track."}
+      }
+      rewards = {
+        {"Repaired Plane", "Activate Camp Compass "..players(4,7).." times. Remove the crashed plane site with the last repair."},
+        {"Soda Pop", "Spend "..players(7,14).." coins in total on items. Right-click Take / Buy to count purchases automatically."},
+        {"Owl Idol", players("Reach the temple and research", "Both players must reach the temple and each research").." a 6- or 11-point temple tile."}
+      }
+      if hard then start[5] = {mode, "Start with 1 fewer coin per player. "..cliffRule}
+      elseif mode == 'Student' then start[5] = {mode, "Each player starts with Ostrich, Sea Turtle or Pack Donkey on top of their deck before drawing."} end
+    elseif n == 2 then
+      topic = "Research"
+      start = {
+        {"Goal", players("Reach", "Both players must reach").." the temple before Antoinette. You have only four rounds."},
+        {"Discover", "Before revealing the site, put its "..(hard and "artifact" or "item").." on top of your deck. On level II, take it before or after the idol. Antoinette gets cards too."},
+        {"Shortcut", "Return one guardian to the bottom of the stack to pay the entire cost of a research move, even an idol. Spent boons count."},
+        {"Encounters", "Draw and resolve the top encounter each time you get the encounter symbol on the research overlay."}
+      }
+      if hard then start[5] = {mode, "Sites hold artifacts. Mark each space Antoinette leaves. Every visit to a marked space adds 1 Fear to your play area."}
+      elseif mode == 'Student' then start[5] = {mode, players("Start with the owl guardian.", "One player starts with the owl, the other with the eagle.")} end
+      details = {
+        {"Guardians", "Returning a guardian costs you its 5 points and it no longer counts toward Saddle. You cannot use it to pay for a temple tile."},
+        {"Rescue", "Take an assistant when your magnifying glass reaches the rescue space. On the first rescue, read hidden text 14."},
+        {"Antoinette", "She researches instead of overcoming guardians. She leaves the rescue assistants for you."},
+        {"Round IV", "Put her red Research tile at the bottom of her stack for the final round."}
+      }
+      rewards = {
+        {"Radio Transceiver", "Collect the last encounter card ("..players(4,8).." total)."},
+        {"Saddle", "Have "..players(3,6)..guardianCount},
+        {"Map to the Temple", players("Have 2 idols. Idols in slots count.", "Have 3 idols between you outside your idol slots.")}
+      }
+      penalty = "Start fog on row 2. It blocks that row and higher. Advance it for "..fogCost.." per row. Remove it at the rescue space."
+    elseif n == 3 then
+      topic = "Tunnels"
+      start = {
+        {"Goal", "Clear every guardian from "..players("the left tunnel", "both tunnels").." and "..players("reach the temple", "get both players to the temple").." by the end of Round V."},
+        {"Dig", "Tunnel sites are already discovered. Start at the bottom. You can only dig at or activate a higher site once the site directly below is clear."},
+        {"First visit", "Reveal all guardians when you first activate a tunnel site. You still get the site effect. Fight them one at a time, in any order."},
+        {"Research", "Each barrier blocks progress. From the row below, spend a Research action and pay any printed temple cost to take one 2-point tile. "..players("Keep it.", "Clear both tiles to pass.")}
+      }
+      if hard then start[5] = {mode, "At each top tunnel, add 3 guardians you already defeated when revealing its guardians. Spent boons count. Without 3 you cannot dig there."}
+      elseif mode == 'Student' then start[5] = {mode, "Guardian's Crown"..players(" costs", " and War Club each cost").." 2 compasses and stay available until bought. Antoinette ignores them."} end
+      details = {
+        {"Face down", "Unrevealed guardians count for card effects but cannot be overcome until revealed."},
+        {"Encounter", "Reveal and resolve the encounter as soon as the last guardian at that site is gone."},
+        {"Round end", "When you recall an archaeologist, take 1 Fear for every guardian still at that site."},
+        {"Antoinette", "She ignores guarded tunnels when placing workers and starts with an 11-point temple tile."}
+      }
+      rewards = {
+        {"Improvised Weapon", "Exile "..players(6,12).." Fear cards. The Captain's Hidden Fear counts. The Mystic counts Fear only after using it in a ritual."},
+        {"Wicker Cart", "Have "..players(4,8).." guardians with unused boons."},
+        {"Spectacles", "Have "..players(5,10).." artifacts in play at the same time."}
+      }
+      penalty = "Before your first turn, advance Antoinette's magnifying glass one row, then resolve her first three actions."
+    elseif n == 4 then
+      topic = "Flood & rescue"
+      start = {
+        {"Goal", "Get "..players("your magnifying glass and Kutil", "both magnifying glasses and both Kutil figures").." to the temple by Round V. Lose immediately if the tide catches any of them."},
+        {"Tide", "After rounds I to V, move the tide to rows 1, 2, 4, 5 and 7 respectively. Keep glass and Kutil strictly above it. Check even after Round V."},
+        {"Start", "Instead of normal resources, each player gets "..(mode == 'Student' and "2 idols" or "1 idol").." and chooses an assistant from the three piles. The two middle hills are closed until the flood."},
+        {"Notebook", "Start on row "..(hard and "2. No reward for moving to row 3." or "3. Usual movement limits apply.").." After each rise take 1 Fear per row your notebook is below the tide."},
+        {"Rescue", "Resolve encounters at the overlay symbols. Reach the rescue space to move Kutil. Check Flood & rescue before Round II ends."}
+      }
+      details = {
+        {"End of II", "After the tide rises, cover all camps with the supply board. Reveal both hills and their guardians. Read hidden text 43."},
+        {"High ground", "The crashed plane and white tree now count as both camp and level I sites. The original camps are closed."},
+        {"Find Kutil", "At the rescue space, read hidden text 45, even if you arrived with the Journalist's notebook. "..players("You can now move Kutil.", "Either player can now move either figure.")},
+        {"Move Kutil", "Pay for a Research move to advance a figure instead of your token. Kutil earns no rewards and takes no temple slot."},
+        {"Antoinette", "When she would research, she takes all items in the market. Refill the row. She has no Overcome action."}
+      }
+      rewards = {
+        {"Dinghy", "Collect the last encounter card ("..players(4,8).." total)."},
+        {"Guardian's Blessing", "Have "..players(4,8)..guardianCount},
+        {"Mantle of Dusk", "Get "..players("Kutil", "both Kutil figures").." to the temple by the end of Round IV."}
+      }
+      penalty = "Block each leftmost idol slot with a fear tile. It costs 2 points and the slot stays blocked until you exile the tile."
+    elseif n == 5 then
+      topic = "Convoy"
+      start = {
+        {"Goal", players("Reach the temple", "Both players must reach the temple").." and play all five rounds. You lose immediately if "..players("the convoy", "either convoy").." reaches the temple."},
+        {"Rival digs", "After each Dig, move "..players("the convoy", "both convoys").." one step along the S-shaped route. Convoy figures do not block archaeologists."},
+        {"Buy a card", "Buy a card directly above the convoy's column to push it back one step. For the hidden site on the research track, buy the fifth card."},
+        {"Spend a boon", "If your archaeologist is at the convoy's site, spend your own guardian boon to push it back one step as a free action. Skip the usual boon effect."}
+      }
+      if hard then start[5] = {mode, "The coin Dig returns after Round I. Expect five convoy advances in each of rounds II to V."}
+      elseif mode == 'Student' then start[5] = {mode, "Double each player's starting resources."} end
+      details = {
+        {"Route", "Start at the bottom left. Go right across the bottom row, up and left across the middle, then up and right across the top to the hidden site and temple."},
+        {"Pushback", "Never push past the starting site. "..players("Buying a card or spending a boon moves the convoy one step.", "Each purchase or boon moves just one convoy. Choose one if both qualify.")},
+        {"Discover", "On level I, reveal an encounter instead of an idol. Resolve it immediately before or after the site effect."},
+        {"Havran", "He keeps encounters from his discoveries for 3 points each. "..(hard and "He has four Dig actions in Round I." or "He has four Dig actions per round.")}
+      }
+      rewards = {
+        {"Jeweler's Loupe", "Buy or gain "..players(6,12).." cards from the market with a printed price of at least 3 coins or 3 compasses each."},
+        {"Flare Gun", "Use boons to push a convoy back from "..players(3,5).." different sites. Mark each site with a fear token."},
+        {"Scepter of Kar-Kal", players("Have your glass and the convoy", "Have both glasses and both convoys").." together on the hidden site."}
+      }
+      penalty = "At the start of your first turn, draw 1 Fear into your hand."
+    elseif n == 6 then
+      topic = "Ceremonies"
+      local idols = players("1 idol", "2 idols")
+      start = {
+        {"Goal", "Stop both ceremonies. Place "..idols.." in EACH chamber before its confrontation."..(hard and players(" You must also reach the temple.", " Both players must also reach the temple.") or " Finish the round after stopping Havran.")},
+        {"Havran", "His Research and Overcome actions move him and his guardians down one row until the lower chamber. You cannot pass it before the first confrontation."},
+        {"Guardians", "Use Havran's stack of "..players(9,18).." for discoveries. At the start of rounds II and III, add one face up to every discovered, unguarded level I or II site."},
+        {"Encounters", "Only completed paths give encounters. Resolve one just before or after the site's effect, then reveal its guardian. Ignore research bonuses and temple tiles."},
+        {"Next", "Once Havran reaches the lower chamber, check Ceremonies. His next four Research or Overcome actions each place a fear tile."}
+      }
+      if hard then start[5] = {mode, "Start with 1 fewer coin each. Check Ceremonies when Havran reaches the lower chamber."}
+      elseif mode == 'Student' then start[5] = {mode, "Each player starts with a vehicle on top of their deck before drawing. Check Ceremonies at the lower chamber."} end
+      details = {
+        {"Fear tiles", "On Research or Overcome, follow the arrow to add fear to the leftmost or rightmost unmarked slot. It can go under an idol. Placing an idol on fear adds 2 Fear to your play area."},
+        {"Fourth tile", "Lose without "..idols.." below. Compare your combined guardians to Havran's stack. Give him 1 artifact from the deck for each guardian he has in excess."},
+        {"Escape", "Move Havran alone to the upper chamber. Remove green Research. New sites get no guardians. Reveal the top 3 guardians left below."},
+        {"Clear the way", "Fight from the lower chamber in any order. Reveal a replacement after each defeat. Clear the stack to pass. No round-end Fear here."},
+        {"Upper chamber", "Place fear as before. Put red Research last for Round V. Have "..idols.." in the upper chamber by Havran's final action or lose. Finish the round."}
+      }
+      rewards = {
+        {"Motorcycle", "+3 points. Discover all three sites in "..players("one column.", "each of two columns.")},
+        {"Gong of Awakening", "+4 points. Have "..players("your notebook", "both notebooks").." in Havran's row."},
+        {"Sacred Branch", "+5 points. Overcome every guardian."}
+      }
+      penalty = "After filling the market, put 2 Fear cards on top of the item deck. They block purchases in their spaces until exiled. Use the blue moon staff."
+    end
+
+    local campaign = {
+      {"Turn order", "The rival goes last in Round I. Rotate the starting player each round, including the rival. Flip your tent to pass for the round."},
+      {"Encounters", "Choose the left effect now or save the right one. Saved effects take a main action unless marked free. "..players("", "Either player can use them.")},
+      {"Story paths", "Tuck used cards under the overview with the chosen symbol showing. Mark symbols after the chapter. Extend paths from the center and record plot numbers."},
+      {"Victory", "Subtract the rival's score from "..players("your score", "the average of your scores")..". A negative score can still win."..(n == 6 and " Add achievement points last. See page 36 for the finale." or " Confirm your results and keep the campaign code.")},
+      {"Defeat", "Retry without keeping this attempt, or accept the loss for -10 points."..(n == 6 and " If accepted, read hidden text 44." or " If accepted, keep your progress and apply the next chapter's penalty.")}
+    }
+    if coop then
+      table.insert(campaign, 2, {"Pigeons", "Start with 1 each. On either player's turn, send 1 resource per pigeon for free. The receiver keeps it and flips it to the used side. Both turn blue again next round."})
+    end
+    rewards[4] = {"When earned", "Put the card on top of your deck without playing it, even for artifacts. "..players("", "Either player can take it. ")..(n==6 and "Add the points after scoring." or "Record its story symbol at chapter end.")}
+    if penalty then start[#start+1] = {"Only if you accepted a loss in Ch. "..(n-1), penalty} end
+    return {{"Start here",start},{topic,details},{"Achievements",rewards},{"Campaign",campaign}}
+  end
+
+  -- Online players read independently. Hotseat uses one guide for the shared screen.
+  local pages
+  function Campaign.guideControls(uiTable)
+    for _,color in ipairs(COLOR_LIST) do
+      if color ~= "Red" then
+        local id = "guide"..color
+        local children = {}
+        local function add(tag,attrs)
+          children[#children+1] = {tag=tag,attributes=attrs}
+        end
+        -- TTS resets a dragged panel when it is reactivated. Keep the transparent
+        -- parent in place and only hide or resize its visible child.
+        local frame = {tag="Panel",attributes={id=id.."Frame",active=false,rectAlignment="UpperCenter",
+          width=660,height=430,color="#382715",raycastTarget=true},children=children}
+        uiTable[#uiTable+1] = {tag="Panel",attributes={id=id,visibility=color,
+          rectAlignment="MiddleCenter",width=660,height=430,color="clear",raycastTarget=false,
+          allowDragging=true,restrictDraggingToParentBounds=true,returnToOriginalPositionWhenReleased=false},
+          children={frame}}
+        add("Panel",{id=id.."Paper",rectAlignment="UpperCenter",offsetXY="0 -3",width=654,height=424,
+          color="#F6E7CB",raycastTarget=false})
+        add("Text",{id=id.."Title",rectAlignment="UpperLeft",offsetXY="18 -5",width=540,height=40,
+          fontSize=18,fontStyle="Bold",alignment="MiddleLeft",color=SETUP_LABEL_COLOR,raycastTarget=false})
+        add("Button",{text="Close",onClick="closeChapterRules",rectAlignment="UpperRight",offsetXY="-16 -10",
+          width=78,height=30,fontSize=15,color="#623820",textColor="white"})
+        for i=1,4 do
+          add("Button",{id=id.."Tab"..i,onClick="showChapterRules("..i..")",rectAlignment="UpperLeft",
+            offsetXY=(16+(i-1)*158).." -49",width=154,height=32,fontSize=15})
+        end
+        for i=1,6 do
+          local y = -88-(i-1)*56
+          local row = id.."Row"..i
+          add("Panel",{id=row,rectAlignment="UpperLeft",offsetXY="16 "..y,width=628,height=56,
+            color=i%2==1 and "#FFF7E7" or "#F6E7CB",raycastTarget=false})
+          for _,label in ipairs({true,false}) do
+            add("Text",{id=row..(label and "Label" or "Body"),rectAlignment="UpperLeft",
+              offsetXY=(label and "26 " or "168 ")..y,width=label and 132 or 466,height=56,
+              alignment="MiddleLeft",fontSize=15,fontStyle=label and "Bold" or "Normal",
+              resizeTextForBestFit=true,resizeTextMinSize=12,resizeTextMaxSize=15,
+              color=label and "#754421" or SETUP_LABEL_COLOR,raycastTarget=false})
+          end
+        end
+      end
+    end
+  end
+
+  local function guideId(player)
+    if not pages or not player then return end
+    -- A Hotseat click can report the previous color after a seat change.
+    if pages.shared then return pages.shared end
+    if pages.seats[player.color] then return "guide"..player.color end
+  end
+
+  function showChapterRules(player,value)
+    local tab = tonumber(value) or 1
+    local id = guideId(player)
+    if not id or not pages[tab] then return end
+    local rows = pages[tab][2]
+    UI.setAttribute(id.."Frame","height",94+#rows*56)
+    UI.setAttribute(id.."Paper","height",88+#rows*56)
+    for i=1,#pages do
+      local button = id.."Tab"..i
+      UI.setAttribute(button,"color",i==tab and "#623820" or "#EAC58C")
+      UI.setAttribute(button,"textColor",i==tab and "white" or SETUP_LABEL_COLOR)
+    end
+    for i=1,6 do
+      local row = id.."Row"..i
+      UI.setAttribute(row,"active",rows[i]~=nil)
+      UI.setAttribute(row.."Label","text",rows[i] and rows[i][1] or "")
+      UI.setAttribute(row.."Body","text",rows[i] and rows[i][2] or "")
+    end
+    UI.setAttribute(id.."Frame","active",true)
+  end
+
+  function closeChapterRules(player)
+    local id = guideId(player)
+    if id then UI.setAttribute(id.."Frame","active",false) end
+  end
+
+  function openCampaignInfo(_, color)
+    if pages and pages.seats[color] then showChapterRules({color=color}, 1) end
+  end
+
+  function Campaign.startGuide(open)
+    if not options.campaign then return end
+    local n,mode = options.chapter,options.chapterMode or "Normal"
+    local coop = #seatedPlayerColors == 3
+    pages = chapterBriefing(n,coop,mode)
+    pages.seats = {}
+    local title = "Chapter "..n.."    /    "..(coop and "Co-op" or "Solo").."    /    "..mode
+      .."    /    "..Campaign.lastRound().." rounds"
+    for _,color in ipairs(seatedPlayerColors) do
+      if color ~= "Red" then
+        pages.seats[color] = true
+        local id = "guide"..color
+        if coop and Hotseat.campaignTurns then
+          -- Set visibility once, before dragging. Neither tabs nor Close should
+          -- change the parent or leave a second window under the first.
+          local partner = seatedPlayerColors[2]
+          pages.shared = id
+          pages.seats[partner] = true
+          UI.setAttribute(id,"visibility",color.."|"..partner)
+        end
+        UI.setAttribute(id.."Title","text",title)
+        for i,page in ipairs(pages) do UI.setAttribute(id.."Tab"..i,"text",page[1]) end
+        if open then showChapterRules({color=color},1) end
+        if pages.shared then break end
+      end
+    end
+  end
+end
+
 function Campaign.controls(picker,uiTable)
   local function label(id,text,x,y)
     table.insert(picker,{tag='Text',attributes={id=id, text=text, rectAlignment='UpperLeft',
@@ -2070,6 +2419,7 @@ function Campaign.controls(picker,uiTable)
   dropdown('chapterChoice',20,chapters)
   dropdown('chapterMode',416,{'Normal','Student','Arnakologist'})
   Campaign.history(picker,uiTable)
+  Campaign.guideControls(uiTable)
 end
 
 function Campaign.layout()
@@ -2970,7 +3320,6 @@ function setupGame()
     wait(0.1)
     setupCampaignMisc()
   else
-    optionOverride()
     wait(0.1)
     if setupDecks() == 1 then setupInProgress = false return 1 end
     wait(0.1)
@@ -3275,7 +3624,7 @@ function detectSeatedPlayers()
     end
   end
 
-  local availableBoards = { 1, 2, 3, 4 }
+  local soloTemples
   if options.solo then
     local actions, errorMessage = findSoloActions(getObjectFromGUID(BAG_GUIDS.solo))
     if not actions then
@@ -3283,10 +3632,7 @@ function detectSeatedPlayers()
       return false
     end
 
-    availableBoards = { 1, 2 }
-    for board = 3, 4 do
-      if actions.temple[SOLO_BOARD_ACTIONS[board]] then table.insert(availableBoards, board) end
-    end
+    soloTemples = actions.temple
     local templeAction = SOLO_BOARD_ACTIONS[options.board]
     if not options.campaign and templeAction and not actions.temple[templeAction] then
       broadcastToAll('The Solo Components bag is missing the ' .. templeAction .. ' rival action card.')
@@ -3298,33 +3644,40 @@ function detectSeatedPlayers()
     local function available(track)
       return SetupParts.temple(track,options.components,participants)
     end
+    optionOverride()
     -- Ignore stale track choices when only the printed board faces are available.
     if (not options.board or options.board <= 2) and not hasOverlayTrack(options.components,participants) then
       options.researchTrack = options.board
     end
-    if options.board and options.board >= 3 and not available(options.board+4) or
-       (not options.board or options.board <= 2) and options.researchTrack and not available(options.researchTrack) then
+    if options.researchTrack and not available(options.researchTrack) then
       broadcastToAll('This temple needs more idols. Enable Expedition Leaders or The Missing Expedition components, or choose another temple.')
       return false
     end
-    if not options.board then
-      for i = #availableBoards, 1, -1 do
-        if incompatibleBaseTrack(availableBoards[i], options.researchTrack) or
-           (availableBoards[i] >= 3 and not available(availableBoards[i]+4)) then
-          table.remove(availableBoards, i)
-        end
-      end
-      options.board = availableBoards[math.random(#availableBoards)]
-    end
-
     if incompatibleBaseTrack(options.board, options.researchTrack) then
       options.researchTrack = options.board
     elseif not options.researchTrack then
+      -- One entry per eligible temple. Spider and Owl require their own boards.
       local tracks = {}
-      for track = 1, 6 do
-        if available(track) and not incompatibleBaseTrack(options.board, track) then table.insert(tracks, track) end
+      local lastTrack = options.board and 6 or 8
+      for track = 1, lastTrack do
+        local supported = track <= 6 or not soloTemples or soloTemples[SOLO_BOARD_ACTIONS[track - 4]]
+        if supported and available(track) and not incompatibleBaseTrack(options.board, track) then
+          table.insert(tracks, track)
+        end
       end
       options.researchTrack = tracks[math.random(#tracks)]
+    end
+
+    if not options.board then
+      local track = options.researchTrack
+      if track <= 2 then
+        options.board = track
+      elseif track >= 7 then
+        options.board = track - 4
+      else
+        -- Monkey, Lizard, Tree and Waterfall fit either base board face.
+        options.board = math.random(2)
+      end
     end
   end
 
@@ -3473,6 +3826,11 @@ local function moveSetupCardsToTrack(deck, count, position, rotation)
   return spawnObjectData({ data = remainingPile })
 end
 
+-- The campaign book omits research bonus tiles in these chapters (pp. 9, 23, 32).
+local function usesResearchBonuses()
+  return not (options.campaign and (options.chapter == 1 or options.chapter == 4 or options.chapter == 6))
+end
+
 function setupResearchTrack()
   local trackInfo = RESEARCH_TRACK_DATA[options.researchTrack]
 
@@ -3488,28 +3846,28 @@ function setupResearchTrack()
     end
   end
 
-  -- place boni
-  local bonusBag = getObjectFromGUID(BAG_GUIDS.researchBonus)
+  if usesResearchBonuses() then
+    local bonusBag = getObjectFromGUID(BAG_GUIDS.researchBonus)
 
-  if not SetupParts.enabled('twistedPaths') then
-    local tiles = bonusBag.getData().ContainedObjects
-    for i=#tiles,1,-1 do
-      if tiles[i].Memo == 'tp' then bonusBag.takeObject({index=i-1}).destruct() end
-    end
-  end
-  bonusBag.shuffle()
-
-  local skipBonuses = options.campaign and (options.chapter == 1 or options.chapter == 4)
-  for i, list in ipairs(skipBonuses and {} or trackInfo.bonusPositions) do
-    if i == 4 then
-      for _, pos in ipairs(list) do
-        for j = 1, #seatedPlayerColors do
-          bonusBag.takeObject({ position = Vector(pos) + Vector(0, j * 0.1, 0), rotation = facedown })
-        end
+    if not SetupParts.enabled('twistedPaths') then
+      local tiles = bonusBag.getData().ContainedObjects
+      for i=#tiles,1,-1 do
+        if tiles[i].Memo == 'tp' then bonusBag.takeObject({index=i-1}).destruct() end
       end
-    elseif i == 1 or #seatedPlayerColors > i then
-      for _, pos in ipairs(list) do
-        bonusBag.takeObject({ position = pos, rotation = faceup })
+    end
+    bonusBag.shuffle()
+
+    for i, list in ipairs(trackInfo.bonusPositions) do
+      if i == 4 then
+        for _, pos in ipairs(list) do
+          for j = 1, #seatedPlayerColors do
+            bonusBag.takeObject({ position = Vector(pos) + Vector(0, j * 0.1, 0), rotation = facedown })
+          end
+        end
+      elseif i == 1 or #seatedPlayerColors > i then
+        for _, pos in ipairs(list) do
+          bonusBag.takeObject({ position = pos, rotation = faceup })
+        end
       end
     end
   end
@@ -4189,6 +4547,7 @@ function setupButtonsMisc()
     font_size      = 200
   }
   buttonBlock.createButton(params)
+  registerComponentUi(buttonBlock)
 
   -- take resources buttons
   params.label = 'Take'
@@ -4196,7 +4555,9 @@ function setupButtonsMisc()
   params.position = { 0, 0, 1.8 }
   for resource, guid in pairs(BAG_GUIDS.resources) do
     params.click_function = 'takeResource' .. resource
-    getObjectFromGUID(guid).createButton(params)
+    local bag = getObjectFromGUID(guid)
+    bag.createButton(params)
+    registerComponentUi(bag)
 
     _G['takeResource' .. resource] = function(obj, clickColor, alt)
       clickColor = Hotseat.actor(clickColor)
@@ -4228,7 +4589,9 @@ function setupButtonsMisc()
         end
       end
 
-      if options.playerBoards[playerColor] == 4 then
+      if options.playerBoards[playerColor] == 1 then
+        BoardSpaces.addSpecialist(playerColor)
+      elseif options.playerBoards[playerColor] == 4 then
         for resource, guid in pairs(SUITCASE_RESOURCE_BAG_GUIDS) do
           local bag = getObjectFromGUID(guid)
           if bag ~= nil then
@@ -4386,6 +4749,29 @@ end
 Campaign.soloOverview = {'126c5d','3b4632','fff065','518061','28886a','11f428'}
 Campaign.coopOverview = {'79a528','af1f14','e4bd46','3e73f0','f844c3','b56bea'}
 
+function Campaign.refreshPigeons()
+  if not options.campaign or #seatedPlayerColors ~= 3 then return end
+  -- The ready side is the back of this custom card. Leave both with their current holders.
+  local a, b = '77cc69', '8eb89a'
+  local first, second = getObjectFromGUID(a), getObjectFromGUID(b)
+  if first or second then
+    if first and not first.is_face_down then first.setRotation(facedown) end
+    if second and not second.is_face_down then second.setRotation(facedown) end
+    return
+  end
+  -- Two pigeons kept together may have formed a deck.
+  for _,pile in ipairs(getObjects()) do
+    if pile.type == 'Deck' and pile.getQuantity() == 2 and not pile.is_face_down then
+      local cards = pile.getObjects()
+      local x, y = cards[1].guid, cards[2].guid
+      if (x == a and y == b) or (x == b and y == a) then
+        pile.setRotation(facedown)
+        return
+      end
+    end
+  end
+end
+
 function Campaign.storyDecks()
   local n = options.chapter
   local bag = getObjectFromGUID(BAG_GUIDS.campaignItems)
@@ -4405,16 +4791,15 @@ function Campaign.storyDecks()
   local unused = getObjectFromGUID((coop and Campaign.soloOverview or Campaign.coopOverview)[n])
   if unused then bag.putObject(unused) end
   if coop then
-    local pigeons = campaignTake(bag,Vector(-14,2,38),faceup,'20c269')
-    wait(0.3)
     local function pigeonPos(i)
-      return getObjectFromGUID(PLAYER_VARS[seatedPlayerColors[i]].playAreaZoneGuid).getPosition() + Vector(-13,0,0)
+      local zone = getObjectFromGUID(PLAYER_VARS[seatedPlayerColors[i]].playAreaZoneGuid)
+      return zone.getPosition():setAt('y',2) + Vector(-13,0,0)
     end
-    local other = pigeons.getObjects()[2].guid
-    campaignTake(pigeons,pigeonPos(1):setAt('y',2),faceup)
-    wait(0.2)
-    local second = getObjectFromGUID(other)
-    if second then second.setPosition(pigeonPos(2):setAt('y',2)) second.setRotation(faceup) end
+    -- The blue, ready side is the back of this custom card. Split the pair
+    -- at player two's spot so the last pigeon stays there when the deck disappears.
+    local pigeons = campaignTake(bag,pigeonPos(2),facedown,'20c269')
+    repeat coroutine.yield(0) until not pigeons.spawning
+    campaignTake(pigeons,pigeonPos(1),facedown)
   end
   enc.setPosition(Vector(-15,1.65,46))
   if n ~= 6 then enc.shuffle() end
@@ -4479,7 +4864,12 @@ function Campaign.sites(enc)
       return false
     end
   end
-  local encounterRotation = n==6 and Vector(0,90,180) or facedown
+  -- Exposed encounters are portrait. Leave the tunnel cards in landscape under their sites.
+  local encounterRotation = n==3 and facedown or Vector(0,90,180)
+  -- Clear the travel icons while leaving room for the market above level II.
+  local function portraitPos(pos,level)
+    return pos+Vector(0,0,level==2 and 0.5 or 1.1)
+  end
   local function encounter(pos,id)
     local piece = campaignTake(enc,pos,encounterRotation,id)
     if piece then piece.addTag('chapterEncounter') end
@@ -4491,7 +4881,7 @@ function Campaign.sites(enc)
       local col=(i-1)%4+1
       if n==1 then
         if level==2 or col==1 or col==4 then
-          encounter(p)
+          encounter(portraitPos(p,level))
           if level==2 then idol(SITE_OFFSETS.idolMiddle,faceup) end
         else idol(SITE_OFFSETS.idolMiddle,facedown) end
       elseif n==2 then
@@ -4516,12 +4906,11 @@ function Campaign.sites(enc)
         local site=i==6 and 'plane' or 'tree'
         if not takeCampaignSite(decks.sites1,p+Vector(0,0.4,0),facedown,site) then return false end
       elseif n==5 and level==1 then
-        encounter(p)
+        encounter(portraitPos(p,level))
       elseif n==6 and level==1 then
         local path=i>4 and i-4 or i+4
         if options.chapterPaths[path] then
-          -- Keep the bottom edge of the portrait card above the travel icon.
-          local cardPos=p+Vector(0,0,1.1)
+          local cardPos=portraitPos(p,level)
           if enc.isDestroyed() or enc.type~='Deck' then
             local last=getObjectFromGUID(Campaign.pathCards[path])
             if last then
@@ -4807,6 +5196,7 @@ function setupCampaignMisc()
   if options.chapter==4 then broadcastToAll('Each player chooses an assistant from the three available piles.') end
   broadcastToAll(getPlayerName(turn, true) .. "'s turn.", turn)
   if hotseatCovered then UI.setAttribute('openingHotseatCover', 'active', false) end
+  Campaign.startGuide(true)
 end
 
 function setupStartingResources()
@@ -6125,6 +6515,13 @@ function setupButtons()
     font_size      = 220
   })
 
+  if options.campaign then
+    buttonBlock.createButton({
+      function_owner = self, label = 'Campaign Info', click_function = 'openCampaignInfo',
+      position = { 0, 1.2, -2.55 }, width = 1250, height = 370, font_size = 170
+    })
+  end
+
   -- pause clocks button
   if options.timeTracking then
     buttonBlock.createButton({
@@ -6136,9 +6533,23 @@ function setupButtons()
   setupButtonsMisc()
 
   if options.solo then
-    Turns.enable = false
     if options.campaign and (not turn or turn == 'Red' or not isSeated(turn)) then
       turn = seatedPlayerColors[1]
+    end
+    -- Only shared-screen co-op needs native turns to switch the visible hand.
+    local first, second = seatedPlayerColors[1], seatedPlayerColors[2]
+    Hotseat.campaignTurns = false
+    if Hotseat.sharesCoopSeat(first, second) then
+      -- Rebuild from both humans on load, even if the save has a one-seat order.
+      Turns.type = 2
+      Hotseat.campaignTurns = true
+      Hotseat.fullOrder = {type=2, order={first, second}}
+      Hotseat.syncTurnOrder()
+      Turns.skip_empty_hands = false
+      Turns.enable = true
+      Hotseat.syncCampaignSeat()
+    else
+      Turns.enable = false
     end
     if setupInProgress or not allPlayersPassed() or getRivalDrawStack() then
       setupButtonRivalTurn(isStandardSolo() and setupInProgress)
@@ -6716,6 +7127,7 @@ refreshRoundControls = function()
   local ready = roundComplete()
   if ready == roundReady then return end
   roundReady = ready
+  if ready and Hotseat.campaignTurns then Hotseat.syncCampaignSeat() end
   updateRoundButton(ready)
   if not ready then
     if options.campaign and round==Campaign.lastRound() then
@@ -6842,6 +7254,7 @@ function nextRoundCoroutine()
   resolveFearFromGuardians()
 
   Hotseat.restoreTurnOrder()
+  Campaign.refreshPigeons()
   -- reset tents
   for _, tent in ipairs(getObjectsWithTag("tent")) do
     if tent.is_face_down then
@@ -7970,6 +8383,22 @@ end
 
 local lastTurnEnd = {}
 
+-- Human seats followed by Red form a fixed circle, even when the starting marker moves.
+local function nextCampaignSeat(after)
+  local count = #seatedPlayerColors
+  local index = 1
+  while index < count and seatedPlayerColors[index] ~= after do index = index + 1 end
+  for step = 1, count do
+    local color = seatedPlayerColors[(index + step - 1) % count + 1]
+    if color == 'Red' then
+      if getRivalDrawStack() then return color end
+    else
+      local tent = getTent(color)
+      if not tent or not tent.is_face_down then return color end
+    end
+  end
+end
+
 function Hotseat.restoreTurnOrder()
   local full = Hotseat.fullOrder
   if not full then return end
@@ -7980,19 +8409,22 @@ end
 
 -- TTS announces the next seat before onPlayerTurn runs. Keep the current
 -- player until End Turn, then omit their flipped tent from subsequent laps.
-function Hotseat.syncTurnOrder()
-  if options.solo or options.campaign or not Turns.enable or not hotseatColor() then return end
+function Hotseat.syncTurnOrder(holdForRival)
+  if not Hotseat.campaignTurns and (options.solo or options.campaign or not Turns.enable or not hotseatColor()) then return end
   local full = Hotseat.fullOrder
   local order = full and full.order or (Turns.type == 2 and Turns.order or Turns.getTurnOrder())
-  local active, current = {}, Turns.turn_color
+  local active, current = {}, Hotseat.campaignTurns and turn or Turns.turn_color
+  -- The native button advances before Lua hears about it. If the bot acts
+  -- next, cycle in place until finishRivalTurn selects the next human.
+  local campaignNext = Hotseat.campaignTurns and not holdForRival and nextCampaignSeat(current)
   local hasCurrent, skipped = false, false
   for _,color in ipairs(order) do
     if color == current then
       hasCurrent = true
       active[#active+1] = color
     elseif isSeated(color) then
-      local tent = getTent(color)
-      if tent and tent.is_face_down then
+      local tent = not Hotseat.campaignTurns and getTent(color)
+      if (Hotseat.campaignTurns and color ~= campaignNext) or (tent and tent.is_face_down) then
         skipped = true
       else
         active[#active+1] = color
@@ -8027,10 +8459,30 @@ local function remindToFlipTent(color)
   end
 end
 
+-- The campaign chooses the next human after resolving passes and rival actions.
+-- Publish that seat to TTS only after 'turn' is set, so its callback is a no-op.
+function Hotseat.syncCampaignSeat()
+  if not Hotseat.campaignTurns or not turn or turn == 'Red' then return end
+  Hotseat.syncTurnOrder()
+  if Turns.turn_color ~= turn then Turns.turn_color = turn end
+end
+
 function onPlayerTurn(player, previousPlayer)
-  if options.campaign then return end
   -- tts bug: when rewinding time or saving a script, onPlayerTurn triggers with non-nil player that has '' color
   if not doneLoading or setupInProgress or round < 1 or player == nil or player.color == '' then return end
+  if options.campaign then
+    if not Hotseat.campaignTurns or player.color ~= Turns.turn_color then return end
+    -- A one-seat order can mean a pending bot turn or a passed partner.
+    -- Accept a native End Turn in place, but ignore scripted seat switches.
+    if player.color == turn and (#Turns.order ~= 1 or not previousPlayer or previousPlayer.color ~= turn) then return end
+    if not rivalBusy and not roundReady and previousPlayer and previousPlayer.color == turn
+        and Hotseat.sharesCoopSeat(turn, player.color) then
+      rivalTurnButton(getRivalButtonZone(turn), turn)
+    elseif not rivalBusy then
+      Hotseat.syncCampaignSeat()
+    end
+    return
+  end
   if allPlayersPassed() then
     -- Only an actual handoff (including the last seat cycling to itself)
     -- advances the round. Leave solo review and final scoring manual.
@@ -8392,29 +8844,19 @@ local function showFinalDecisionArrow(discard, bottomCard)
   return bottomCard.arrow
 end
 
--- Human seats followed by Red form a fixed circle, even when the starting marker moves.
-local function nextCampaignSeat(after)
-  local count = #seatedPlayerColors
-  local index = 1
-  while index < count and seatedPlayerColors[index] ~= after do index = index + 1 end
-  for step = 1, count do
-    local color = seatedPlayerColors[(index + step - 1) % count + 1]
-    if color == 'Red' then
-      if getRivalDrawStack() then return color end
-    else
-      local tent = getTent(color)
-      if not tent or not tent.is_face_down then return color end
-    end
-  end
-end
-
 function beginCampaignTurn(color)
-  if turn ~= color then showHotseatCover(color, false) end
+  local changingSeats = turn ~= color
+  if changingSeats then showHotseatCover(color, false) end
   turn = color
+  Hotseat.syncCampaignSeat()
   rivalBusy = false
   Hotseat.refresh(true)
   setupButtonRivalTurn()
-  broadcastToAll(getPlayerName(color, true) .. "'s turn.", color)
+  -- TTS announces a handoff itself. Announce the return from the rival
+  -- when the same human keeps the seat.
+  if not Hotseat.campaignTurns or not changingSeats then
+    broadcastToAll(getPlayerName(color, true) .. "'s turn.", color)
+  end
 end
 
 function campaignEndTurnCoroutine()
@@ -8447,6 +8889,8 @@ end
 
 function rivalTurnCoroutine()
   rivalBusy = true
+  -- Also hold the hand when the bot starts a round or draws its last card.
+  if Hotseat.campaignTurns then Hotseat.syncTurnOrder(true) end
   setupButtonRivalTurn(true)
   if isStandardSolo() then editClockQueue(seatedPlayerColors[1], true) end
   refillRowCoroutine()
@@ -9140,6 +9584,20 @@ function rivalGetAssistant(arrow)
   end
 end
 
+local function rivalTakeSilverTile(trackInfo)
+  local choices = {}
+  for _, pos in ipairs(trackInfo.templeTileData[2].positions) do
+    local tile = SearchLib.atPosition(pos, "isTempleTile")[1]
+    if tile then table.insert(choices, {pos = pos, tile = tile}) end
+  end
+  local choice = chooseByDecisionArrow(choices, function(candidate) return candidate.pos[1] end)
+  if not choice then return false end
+  broadcastToAll('Rival takes a silver temple tile.')
+  choice.tile.setRotation(faceup)
+  choice.tile.setPositionSmooth(solo.acquiredStuffPositions.templeTileSilver, false, false)
+  return true
+end
+
 function rivalResearch(id, doNotTakeAssistant)
   local tokenName = id
   if id == 'magnifying' then
@@ -9155,6 +9613,10 @@ function rivalResearch(id, doNotTakeAssistant)
 
   local topRow = (id ~= 'magnifying' and options.researchTrack ~= 8) and 2 or 1
   if soloStatus[id].row == topRow then
+    -- Standard solo takes silver only on a subsequent research action (base rules, p. 21).
+    if not options.campaign and id == 'magnifying' and options.researchTrack ~= 8 then
+      return rivalTakeSilverTile(RESEARCH_TRACK_DATA[options.researchTrack])
+    end
     broadcastToAll(tokenName .. ' has reached the top of the research track.')
     return false
   end
@@ -9170,6 +9632,8 @@ function rivalResearch(id, doNotTakeAssistant)
       limitRow = math.min(mRow, lRow)
     end
 
+    -- The Waterfall site spans both notebook spaces on its right.
+    if options.researchTrack == 6 and mRow == 6 then limitRow = 5 end
     local jRow = (soloStatus.journal.row == 0) and 99 or soloStatus.journal.row
     -- Smaller Row numbers represent higher positions on the track. If Notebook Row <= Limit Row, it cannot move up further.
     if jRow <= limitRow then
@@ -9303,6 +9767,8 @@ function rivalResearch(id, doNotTakeAssistant)
       end
 
       if not occupied then
+        local stack = trackInfo.rows[1].bonusPos
+        if stack and not options.campaign then rivalTakeResearchBonus(stack, nil, true) end
         token.setRotationSmooth(faceup, false, true)
         token.setPositionSmooth(pos, false, false)
         soloStatus[id].row = 1
@@ -9339,48 +9805,16 @@ function rivalResearch(id, doNotTakeAssistant)
       end
 
       local nextRow = trackInfo.rows[nextRowIndex]
-      local toPos = nextRow.bucketData.pos
-      local bonusTile = nil
+      local toPos = rivalTakeResearchBonus(nextRow.bucketData.pos, nextRow.bonusPos)
 
-      -- 2. Determine movement coordinates (handles single pos, multiple bonus pos, or area centers)
-      if nextRow.bonus then
-      elseif nextRow.bonusPos then
-        local bonusPositions = {}
-        for _, pos in ipairs(nextRow.bonusPos) do table.insert(bonusPositions, pos) end
-        if #bonusPositions > 0 then
-          local startIdx = (arrow == 'left') and 1 or #bonusPositions
-          local endIdx   = (arrow == 'left') and #bonusPositions or 1
-          local step     = (arrow == 'left') and 1 or -1
-
-          for i = startIdx, endIdx, step do
-            local possibleBonus = SearchLib.atPosition(Vector(bonusPositions[i]), "isResearchTile")
-            if possibleBonus then
-              for _, tile in ipairs(possibleBonus) do
-                if not tile.is_face_down then
-                  bonusTile = tile
-                  toPos = bonusPositions[i]
-                  break
-                end
-              end
-              if bonusTile then
-                break
-              end
-            end
-          end
-        end
-      end
-
-      -- 3. Handle research bonus removal
-      rivalTakeResearchBonus(toPos)
-
-      -- 4. Execute move and status update
+      -- Execute move and status update
       token.setRotationSmooth(faceup, false, true)
       token.setPositionSmooth({ toPos[1], toPos[2] + 0.4, toPos[3] }, false, false)
       soloStatus[id].row = nextRowIndex
       soloStatus[id].path = 1
       soloStatus.fulfilledObjectives.research = true
 
-      -- 5. Handle Assistant removal (following original order: post-movement)
+      -- Resolve the assistant after moving.
       if (id == 'magnifying' and nextRow.assistant) or (id == 'journal' and nextRow.journalAssistant) then
         wait(1.2)
         if not doNotTakeAssistant then
@@ -9398,6 +9832,9 @@ function rivalResearch(id, doNotTakeAssistant)
         end
       else
         nextRowIndex = soloStatus[id].row - 1
+        if options.researchTrack == 6 and id == 'magnifying' and nextRowIndex == 5 then
+          nextRowIndex = 4 -- Leave the hidden site for the upper shared bonus row.
+        end
         forwardPaths = trackInfo.rows[soloStatus[id].row].paths[soloStatus[id].path].forward
       end
 
@@ -9412,39 +9849,8 @@ function rivalResearch(id, doNotTakeAssistant)
       if not nextPathIndex then return false end
 
       local nextPath = nextRow.paths[nextPathIndex]
-      local toPos = pathPosition(nextPath)
-      local bonusTile = nil
-
-      -- Decide whether to move to pos or bonusPos based on bonus availability
-      if nextPath.bonus then
-      elseif nextPath.bonusPos then
-        local bonusPositions = {}
-        for _, pos in ipairs(nextPath.bonusPos) do table.insert(bonusPositions, pos) end
-        if #bonusPositions > 0 then
-          local startIdx = (arrow == 'left') and 1 or #bonusPositions
-          local endIdx   = (arrow == 'left') and #bonusPositions or 1
-          local step     = (arrow == 'left') and 1 or -1
-
-          for i = startIdx, endIdx, step do
-            local possibleBonus = SearchLib.atPosition(Vector(bonusPositions[i]), "isResearchTile")
-            if possibleBonus then
-              for _, tile in ipairs(possibleBonus) do
-                if not tile.is_face_down then
-                  bonusTile = tile
-                  toPos = bonusPositions[i]
-                  break
-                end
-              end
-              if bonusTile then
-                break
-              end
-            end
-          end
-        end
-      end
-
-      -- Attempt to remove bonus
-      rivalTakeResearchBonus(toPos)
+      local destination = (id == 'journal' and nextPath.journalPos) or pathPosition(nextPath)
+      local toPos = rivalTakeResearchBonus(destination, nextPath.bonusPos)
 
       -- Move and update status
       token.setRotationSmooth(faceup, false, true)
@@ -9471,34 +9877,8 @@ function rivalResearch(id, doNotTakeAssistant)
     end
   end
 
-  -- Top-level reward interception (Only magnifying glass moving to top gets a reward once)
-  if tokenMoved and (id == 'magnifying') and (soloStatus[id].row == 1) then
-    -- Claim Silver Temple Tile
-    local positions = {}
-    if trackInfo.templeTileData and trackInfo.templeTileData[2] then
-      for _, p in ipairs(trackInfo.templeTileData[2].positions) do
-        table.insert(positions, p)
-      end
-    end
-
-    -- Owl Temple specific rule: only use the first two positions
-    if options.researchTrack == 8 then
-      while #positions > 2 do table.remove(positions) end
-    end
-
-    local startIdx = (arrow == 'left') and 1 or #positions
-    local endIdx = (arrow == 'left') and #positions or 1
-    local step = (arrow == 'left') and 1 or -1
-
-    for i = startIdx, endIdx, step do
-      local searchResult = SearchLib.atPosition(Vector(positions[i]), "isTempleTile")
-      if #searchResult > 0 then
-        broadcastToAll('Rival takes a silver temple tile.')
-        searchResult[1].setRotation(faceup)
-        searchResult[1].setPositionSmooth(solo.acquiredStuffPositions.templeTileSilver, false, false)
-        break
-      end
-    end
+  if tokenMoved and options.campaign then
+    rivalTakeSilverTile(trackInfo)
   end
   return true
 end
@@ -9518,18 +9898,38 @@ function getResearchObjects()
   end
 end
 
-function rivalTakeResearchBonus(bonusPos)
-  for _, object in ipairs(getResearchObjects()) do
-    if object.getDescription() == '' and not object.is_face_down then
-      if positionIsClose(object.getPosition(), bonusPos) then
-        wait(1.2)
-        broadcastToAll('Rival removes a research bonus tile.')
-        object.setRotation(facedown)
-        object.setPositionSmooth(solo.acquiredStuffPositions.researchBonus, false, false)
-        break
-      end
+local function researchBonusAt(pos, templeStack)
+  local tile
+  for _, object in ipairs(SearchLib.atPosition(pos, "isResearchTile")) do
+    -- Research markers also have the research tag. Only a physical bonus tile can be removed.
+    if object.type == 'Tile' and object.getDescription() == '' and not object.held_by_color
+        and (templeStack or not object.is_face_down)
+        and (not tile or object.getPosition().y > tile.getPosition().y) then
+      tile = object
     end
   end
+  return tile
+end
+
+-- The arrow chooses among occupied slots on a shared space, after resolving any fork.
+function rivalTakeResearchBonus(destination, slots, templeStack)
+  if not usesResearchBonuses() then return destination end
+
+  local choices = {}
+  for _, pos in ipairs(slots or { destination }) do
+    if researchBonusAt(pos, templeStack) then table.insert(choices, pos) end
+  end
+  local chosen = chooseByDecisionArrow(choices, function(pos) return pos[1] end)
+  if not chosen then return destination end
+
+  -- A player can pick up or remove the tile while the rival pauses.
+  wait(1.2)
+  local tile = researchBonusAt(chosen, templeStack)
+  if not tile or not tile.setRotation or not tile.setPositionSmooth then return destination end
+  tile.setRotation(facedown)
+  tile.setPositionSmooth(solo.acquiredStuffPositions.researchBonus, false, false)
+  broadcastToAll('Rival removes a research bonus tile.')
+  return chosen
 end
 
 function rivalTurnButton(buttonZone, clickColor, alt)

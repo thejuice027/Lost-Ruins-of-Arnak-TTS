@@ -319,7 +319,6 @@ PlayermatApi={getPlayermats=function() return {getStateId=function()return 11 en
 for i=1,100 do
   getOptionsFromUI()
   assert(detectSeatedPlayers())
-  optionOverride()
   assert(options.board<=2 and options.researchTrack==options.board)
 end
 
@@ -332,7 +331,6 @@ for stale=1,2 do
     math.random=function(n) return n==2 and face or 1 end
     assert(detectSeatedPlayers())
     math.random=random
-    optionOverride()
     assert(options.board==face and options.researchTrack==face)
   end
 end
@@ -345,7 +343,6 @@ for _,pair in ipairs({{5,1},{5,2},{5,3},{5,9},{1,9},{2,9}}) do
   for i=1,20 do
     getOptionsFromUI()
     assert(detectSeatedPlayers())
-    optionOverride()
     assert(options.researchTrack>2 or options.board==options.researchTrack)
     if track~=9 then assert(options.researchTrack==track) end
   end
@@ -366,8 +363,60 @@ TEST_VARS.seatedPlayers={'Blue'}
 for i=1,100 do
   getOptionsFromUI()
   assert(detectSeatedPlayers())
-  optionOverride()
   assert(options.solo and options.board<=2 and options.researchTrack==options.board)
+end
+
+-- Enumerate every draw so duplicate entries and invalid board pairings fail deterministically.
+do
+  local function verifyRolls(expected,board)
+    for index,track in ipairs(expected) do
+      for face=1,2 do
+        options.board,options.researchTrack=board,nil
+        local draws=0
+        math.random=function(n)
+          draws=draws+1
+          if draws==1 then assert(n==#expected) return index end
+          assert(draws==2 and n==2)
+          return face
+        end
+        assert(detectSeatedPlayers())
+        math.random=random
+        local overlay=track>=3 and track<=6
+        local matchingBoard=({[1]=1,[2]=2,[7]=3,[8]=4})[track]
+        assert(options.researchTrack==track and options.board==(board or matchingBoard or face))
+        assert(draws==((not board and overlay) and 2 or 1))
+      end
+    end
+  end
+  options.components={expeditionLeaders=true,missingExpedition=true,twistedPaths=true}
+  verifyRolls({1,2,3,4,5,6,7,8})
+  local soloActions=findSoloActions
+  findSoloActions=function() return {temple={Spider=true}} end
+  verifyRolls({1,2,3,4,5,6,7})
+  findSoloActions=soloActions
+  TEST_VARS.seatedPlayers={'Red','Blue','Green','Yellow'}
+  verifyRolls({1,2,3,4,5,6,7,8})
+  verifyRolls({1,3,4,5,6},1)
+  verifyRolls({2,3,4,5,6},2)
+  for board=3,4 do
+    options.board,options.researchTrack=board,3
+    assert(detectSeatedPlayers() and options.board==board and options.researchTrack==board+4)
+  end
+  for track=1,6 do
+    for face=1,2 do
+      options.board,options.researchTrack=nil,track
+      math.random=function(n) assert(n==2) return face end
+      assert(detectSeatedPlayers())
+      math.random=random
+      assert(options.researchTrack==track and options.board==(track<=2 and track or face))
+    end
+  end
+  options.components={twistedPaths=true}
+  verifyRolls({1,2,7}) -- Four players need more idols for Owl.
+  options.components={}
+  verifyRolls({1,2})
+  TEST_VARS.seatedPlayers={'Blue'}
+  getOptionsFromUI()
 end
 
 -- Check all idol mixes against the number of spaces in each temple layout.
@@ -846,6 +895,201 @@ assert(starts==4)
 print('Passed last End Turn setup, market delay, hand warning, scoring and solo review')
 """)
 
+# Campaign Hotseat must move TTS's hand and the tabletop End Turn together.
+LuaRuntime().execute("""
+local function noop()end
+local doneLoading,round,turn=true,1,'Green'
+local setupInProgress,rivalBusy,roundReady=false,false,false
+local options={campaign=true,solo=true}
+local seatedPlayerColors={'Blue','Green','Red'}
+local Player={Blue={color='Blue',steam_id='1'},Green={color='Green',steam_id='1'}}
+local Hotseat={refresh=noop}
+local function isSeated(c)return Player[c]~=nil or c=='Red' end
+local function getPlayerName(c)return c end
+local function getTent(c)return Player[c] end
+local function isStandardSolo()return false end
+local function allPlayersPassed()return false end
+local function setupButtonsMisc()end
+local function componentUiToggleLabel()return 'Hide UI' end
+local announced={}
+local function broadcastToAll(msg,color)table.insert(announced,color) end
+local function broadcastToColor()end
+local Wait={time=noop}
+local Time={time=0}
+local Turns={enable=false,skip_empty_hands=true,type=1,order={}}
+local active='Blue'
+-- Fire the native event even when the script sets the seat.
+setmetatable(Turns,{
+ __index=function(_,k)if k=='turn_color' then return active end end,
+ __newindex=function(t,k,v)
+  if k~='turn_color' then rawset(t,k,v) return end
+  assert(t.enable and Player[v])
+  local prev=active
+  active=v
+  -- TTS announces a handoff before Lua can redirect it.
+  if prev~=v then table.insert(announced,v) end
+  onPlayerTurn(Player[v],Player[prev])
+ end
+})
+local function nativeEndTurn()
+ for i,c in ipairs(Turns.order) do
+  if c==active then
+   Turns.turn_color=Turns.order[i%#Turns.order+1]
+   return
+  end
+ end
+ error('Missing active campaign seat')
+end
+local PLAYER_VARS,zones={},{}
+local BUTTON_BLOCK_GUID='block'
+zones.block={createButton=noop}
+local buttonLabelsRival={ready='End Turn',busy='Rival Turn'}
+for _,c in ipairs(seatedPlayerColors) do
+ PLAYER_VARS[c]={playAreaZoneGuid=c}
+ local button
+ zones[c]={
+  getGUID=function()return c end,
+  getScale=function()return {42,2,10} end,
+  getPosition=function()return {x=50} end,
+  getButtons=function()return {button} end,
+  createButton=function(b) assert(not button) b.index=0 button=b end,
+  removeButton=function()button=nil end,
+  editButton=function(b)button.label=b.label end
+ }
+end
+local function getObjectFromGUID(id)return zones[id] end
+local starts,refills,rivals=0,0,0
+local delayBot=false
+local botHasCards=true
+local function getRivalDrawStack()return botHasCards end
+local function refreshRoundControls()end
+local function refillRowCoroutine()refills=refills+1 end
+local function startLuaCoroutine(_,name)
+ assert(name=='campaignEndTurnCoroutine')
+ starts=starts+1
+end
+"""+part('function Hotseat.isCoop()', 'local function waitForOpeningHotseat')+part(
+ 'function setupButtons()', 'function getRightMostEmptyDarkTabletSpot(')+part(
+ 'local function getRivalButtonZone(', 'refreshRoundControls = function()')+part(
+ 'local lastTurnEnd =', 'function onObjectEnterContainer(')+part(
+ 'function beginCampaignTurn(', 'function rivalTurnCoroutine()')+part(
+ 'function rivalTurnButton(', '-- MARK: UTIL')+part(
+ 'function rivalTurnCoroutine()', '  if isStandardSolo() then editClockQueue')+"""
+ rivals=rivals+1
+ if delayBot then return 1 end
+ finishRivalTurn()
+ return 1
+end
+local function check(color,total)
+ assert(turn==color and active==color and not rivalBusy)
+ assert(starts==total and refills==total)
+ for _,seat in ipairs(seatedPlayerColors) do
+  local b=zones[seat].getButtons()[1]
+  if seat==color then assert(b and b.label=='End Turn') else assert(not b) end
+ end
+end
+-- Online co-op and solo stay scripted.
+Player.Green.steam_id='2'
+setupButtons()
+assert(not Turns.enable and not Hotseat.campaignTurns)
+seatedPlayerColors={'Blue','Red'}
+turn='Blue'
+setupButtons()
+assert(not Turns.enable and not Hotseat.campaignTurns)
+seatedPlayerColors={'Blue','Green','Red'}
+Player.Green.steam_id='1'
+turn='Green'
+setupButtons()
+assert(Turns.enable and not Turns.skip_empty_hands and table.concat(Turns.order,',')=='Green')
+check('Green',0)
+announced={}
+beginCampaignTurn('Blue')
+check('Blue',0)
+rivalTurnButton(zones.Blue,'Blue')
+rivalTurnButton(zones.Blue,'Blue')
+assert(starts==1 and rivalBusy)
+campaignEndTurnCoroutine()
+check('Green',1)
+-- Green ends via the on-screen button. Inspect the hand AND the announcement
+-- before the coroutine starts, during the bot action, and after completion.
+delayBot=true
+nativeEndTurn()
+assert(starts==2 and rivalBusy)
+assert(active=='Green' and table.concat(announced,',')=='Blue,Green','Early handoff before rival')
+campaignEndTurnCoroutine()
+assert(rivals==1 and rivalBusy and active=='Green')
+assert(zones.Red.getButtons()[1].label=='Rival Turn' and not zones.Blue.getButtons()[1])
+nativeEndTurn()
+rivalTurnButton(zones.Green,'Green')
+assert(starts==2 and active=='Green' and table.concat(announced,',')=='Blue,Green')
+delayBot=false
+finishRivalTurn()
+check('Blue',2)
+assert(rivals==1 and table.concat(announced,',')=='Blue,Green,Blue')
+-- Joseph passes. Keep him until End Turn, then exclude him before TTS announces anyone.
+Player.Blue.is_face_down=true
+Hotseat.syncTurnOrder()
+assert(#Turns.order==2)
+nativeEndTurn()
+campaignEndTurnCoroutine()
+check('Green',3)
+assert(table.concat(Turns.order,',')=='Green')
+announced={}
+nativeEndTurn()
+assert(starts==4 and rivalBusy)
+campaignEndTurnCoroutine()
+check('Green',4)
+rivalTurnButton(zones.Green,'Green')
+campaignEndTurnCoroutine()
+check('Green',5)
+assert(rivals==3 and table.concat(announced,',')=='Green,Green')
+-- Reopening a save with one remaining player must preserve the pass.
+setupButtons()
+assert(table.concat(Turns.order,',')=='Green')
+Player.Blue.is_face_down=false
+Hotseat.syncTurnOrder()
+-- Blue is back, but the bot still goes first.
+assert(table.concat(Turns.order,',')=='Green')
+-- Check the opposite seat passing with the table button.
+Player.Green.is_face_down=true
+rivalTurnButton(zones.Green,'Green')
+campaignEndTurnCoroutine()
+check('Blue',6)
+assert(table.concat(Turns.order,',')=='Blue')
+announced={}
+nativeEndTurn()
+campaignEndTurnCoroutine()
+check('Blue',7)
+assert(rivals==5 and table.concat(announced,',')=='Blue')
+roundReady=true
+nativeEndTurn()
+check('Blue',7)
+Hotseat.restoreTurnOrder()
+assert(table.concat(Turns.order,',')=='Blue,Green')
+roundReady=false
+Player.Green.is_face_down=false
+-- A bot opening a new round also holds the seat through its last card.
+delayBot=true
+rivalTurnCoroutine()
+botHasCards=false
+announced={}
+nativeEndTurn()
+assert(starts==7 and active=='Blue' and #announced==0)
+finishRivalTurn()
+check('Blue',7)
+-- With the bot out of cards, both human handoffs proceed normally.
+delayBot=false
+announced={}
+nativeEndTurn()
+campaignEndTurnCoroutine()
+check('Green',8)
+nativeEndTurn()
+campaignEndTurnCoroutine()
+check('Blue',9)
+assert(rivals==6 and table.concat(announced,',')=='Green,Blue')
+print('Co-op Hotseat opening, table and native turns, rival, passes and round review passed')
+""")
+
 # Exercise the board button callbacks and live piece scan on each board layout.
 LuaRuntime().execute("""
 local vec={}
@@ -885,6 +1129,7 @@ local function getObjectsWithTag(tag) return pieces[tag] or {} end
 local function piece(pos,kind)
   local obj={type=kind or 'Generic',pos=pos,resting=true}
   obj.getPosition=function() return obj.pos end
+  obj.getDescription=function() return obj.color or 'Blue' end
   obj.isDestroyed=function()return false end
   obj.isSmoothMoving=function()return obj.moving end
   obj.getLock=function()return obj.locked end
@@ -905,11 +1150,21 @@ local function attemptMove(_,pos)
 end
 local Hotseat={actor=same}
 local function isSeated()return true end
-local function getSitePawns()return {{getDescription=function()return 'Blue' end}} end
+local pawnY=2.3
 local function broadcastToColor()end
 local function broadcastToAll()end
 local function deliverRewards()return false end
 local SearchLib={atPosition=function()return {} end}
+function SearchLib.inArea(spot,_,size,filter)
+  assert(filter=='isPawn' and spot.y==pawnY)
+  local pawns={}
+  for _,pawn in ipairs(pieces.pawn or {}) do
+    if math.abs(pawn.pos.x-spot.x)<size.x/2 and math.abs(pawn.pos.z-spot.z)<size.z/2 then
+      table.insert(pawns,pawn)
+    end
+  end
+  return pawns
+end
 local DECK_ZONE_GUIDS={sites1='one',sites2='two',guardians='guardian'}
 local empty
 local function placeCardFromZone(zone)
@@ -917,15 +1172,20 @@ local function placeCardFromZone(zone)
   if zone=='guardian' then guardians=guardians+1 else placed=placed+1 end
   return {setLock=noop}
 end
-vec.__index={setAt=function(v,k,n) v[k]=n return v end}
+vec.__index={setAt=function(v,k,n) v[k]=n return v end,copy=function(v)return Vector(v.x,v.y,v.z)end}
 """ + part('MAIN_BOARD_DATA ', 'solo                        = {') + part(
     'function getBoardData(', '-- Only cards placed by campaign setup') + part(
-    'function placeSite(', 'function placeCardFromZone(') + part(
+    'function BoardSpaces.availablePawn(', 'function attemptMove(') + part(
+    'function getSitePawns(', 'function placeCardFromZone(') + part(
     'function getBoardFuncName()', 'function convertGlobalPosToBoard(') + """
 for state=1,4 do
   pieces,options={},{board=state}
   moves,placed,guardians=0,0,0
+  setupInProgress=true
   createBoardButtons(board)
+  for i=11,44,3 do assert(not hidden(i) and hidden(i+1) and hidden(i+2)) end
+  setupInProgress=false
+  edits=0
   local data=getBoardData(board)
   assert(buttons[1].label=='+' and buttons[47].label=='Take / Buy')
   local left=data.camp[1].pos+SITE_OFFSETS.spotLeft
@@ -952,6 +1212,16 @@ for state=1,4 do
   pieces.pawn[1].pos=data.lvl1[1].pos+SITE_OFFSETS.spotLvl1
   BoardSpaces.refresh()
   assert(not hidden(2) and hidden(11) and not hidden(12) and not hidden(13))
+  local worker=pieces.pawn[1]
+  worker.held_by_color='Blue'
+  BoardSpaces.refresh()
+  assert(not hidden(11) and hidden(12) and hidden(13))
+  worker.held_by_color=nil
+  worker.color='Green'
+  BoardSpaces.refresh()
+  click(13)
+  assert(placed==0 and guardians==0 and not hidden(12) and not hidden(13))
+  worker.color='Blue'
   empty=true
   click(13)
   assert(guardians==0 and not hidden(12) and not hidden(13))
@@ -959,25 +1229,329 @@ for state=1,4 do
   click(13)
   click(12)
   assert(placed==1 and guardians==1 and hidden(12) and hidden(13))
+  pieces.blocked={piece(data.lvl1[2].pos+SITE_OFFSETS.spotLvl1)}
+  BoardSpaces.refresh()
+  assert(hidden(14) and hidden(15) and hidden(16))
+  pieces.blocked={}
+  BoardSpaces.refresh()
+  click(14)
+  BoardSpaces.refresh()
+  assert(hidden(14) and hidden(15) and hidden(16))
+  pieces.pawn[1].moving=false
+  BoardSpaces.refresh()
+  assert(not hidden(15) and not hidden(16))
   click(15)
   assert(placed==2 and guardians==1 and hidden(15) and hidden(16))
   local tile=piece(data.lvl2[1].pos,'Card')
   tile.held_by_color='Blue'
   pieces.site2={tile}
-  pieces.pawn={}
+  pieces.pawn={piece(data.lvl2[1].pos+SITE_OFFSETS.spotLvl2)}
   BoardSpaces.refresh()
-  assert(not hidden(11) and hidden(12) and not hidden(36))
+  assert(not hidden(11) and hidden(12) and not hidden(36) and not hidden(37))
   tile.held_by_color=nil
   tile.resting=false
   BoardSpaces.refresh()
   assert(not hidden(36))
   tile.locked=true
   BoardSpaces.refresh()
-  assert(hidden(36) and hidden(37) and not hidden(35))
-  pieces={site1={piece(data.lvl1[3].pos,'Card')}}
+  assert(hidden(36) and hidden(37) and hidden(35))
+  pieces={site1={piece(data.lvl1[3].pos,'Card')},pawn={
+    piece(data.lvl1[1].pos+SITE_OFFSETS.spotLvl1),
+    piece(data.lvl1[3].pos+SITE_OFFSETS.spotLvl1),
+    piece(data.lvl2[1].pos+SITE_OFFSETS.spotLvl2),
+    piece(data.lvl2[2].pos+SITE_OFFSETS.spotLvl2)}}
+
   createBoardButtons(board)
   assert(not hidden(1) and hidden(12) and hidden(16) and hidden(18) and hidden(19) and hidden(36))
-  assert(buttons[47].label=='Take / Buy')
+  assert(not hidden(39) and not hidden(40) and buttons[47].label=='Take / Buy')
+  click(39)
+  assert(placed==3 and guardians==1 and hidden(39) and hidden(40))
 end
 print('Passed worker movement, blocked spaces, discovery buttons and board reload on all four boards')
+local spot=Vector(42.77,1.6,15.33)
+local snap=Vector(1.567,0.05,0.699)
+local plus,worker,hints=nil,nil,0
+local mat={
+  getSnapPoints=function() return {{tags={'idol'}},{},{tags={'pawn'},position=snap}} end,
+  getScale=function() return Vector(5.25,1,5.25) end,
+  positionToWorld=function(p) assert(p==snap) return spot end,
+  getButtons=function() return {{label='existing'}} end,
+  createButton=function(b) plus=b end,
+  editButton=function(b)
+    assert(b.index==1)
+    plus.width,plus.height,plus.label=b.width,b.height,b.label
+  end
+}
+PlayermatApi={getPlayermats=function(c) assert(c=='Blue') return mat end}
+function getAvailableArcheologist(c) assert(c=='Blue') return worker end
+Hotseat.log=noop
+broadcastToAll=function(msg)
+  assert(msg:find('silver effect of an assistant available on the supply board'))
+  hints=hints+1
+end
+doneLoading,componentUiLowered=true,false
+pieces={pawn={piece(spot)}}
+BoardSpaces.addSpecialist('Blue')
+assert(plus.width==0 and plus.position.z==snap.z)
+-- Button and snap X are mirrored on the Captain mat.
+local buttonX=plus.position.x*mat.getScale().x
+local pawnX=-snap.x*mat.getScale().x
+assert(math.abs(buttonX-pawnX-2.65)<0.001 and buttonX<0)
+local call=_G[plus.click_function]
+pieces.pawn={}
+BoardSpaces.refresh()
+assert(plus.label=='+' and plus.width==520)
+call(mat,'Blue')
+assert(hints==0 and plus.width==520)
+worker=piece(Vector(31,2,19))
+worker.setPositionSmooth=function(p)
+  assert(p.x==spot.x and p.z==spot.z and p.y==pawnY)
+  worker.pos,worker.moving=p,true
+end
+pieces.pawn={worker}
+call(mat,'Green')
+assert(hints==0 and not worker.moving)
+componentUiLowered=true
+BoardSpaces.refresh()
+call(mat,'Blue')
+assert(plus.width==0 and hints==0)
+componentUiLowered=false
+BoardSpaces.refresh()
+Hotseat.actor=function()return 'Blue' end
+call(mat,'Green')
+call(mat,'Green')
+BoardSpaces.refresh()
+assert(plus.width==0 and hints==1 and worker.moving)
+worker.moving=false
+BoardSpaces.refresh()
+assert(plus.width==0)
+pieces.pawn={}
+BoardSpaces.refresh()
+assert(plus.label=='+' and hints==1)
+print('Captain specialist placement, owner, hint and manual occupancy passed')
+
+""")
+
+# Exercise the shared toggle and a reload with Hide UI already active.
+LuaRuntime().execute(part('local componentUiLowered =', '-- MARK: GENERAL CODE') +
+    part('function setupButtonsMisc()', 'function onClick_resourceBag(') + """
+function Color(...) return {...} end
+doneLoading=true
+function isSeated() return true end
+seatedPlayerColors={}
+BUTTON_BLOCK_GUID='controls'
+BAG_GUIDS={resources={c='coin',s='compass',a='arrow',t='tablet',j='jewel'}}
+local function controls()
+  local buttons={}
+  return {
+    createButton=function(b)
+      buttons[#buttons+1]={index=#buttons, label=b.label, click_function=b.click_function,
+        width=b.width,height=b.height,position=b.position or {0,0,0},color={1,1,1,1},font_color={0,0,0,1}}
+    end,
+    getButtons=function() return buttons end,
+    getScale=function() return {y=1.5} end,
+    isDestroyed=function() return false end,
+    editButton=function(b)
+      local copy={}
+      for k,v in pairs(buttons[b.index+1]) do copy[k]=v end
+      for k,v in pairs(b) do copy[k]=v end
+      buttons[b.index+1]=copy
+    end
+  }
+end
+local objects
+function getObjectFromGUID(guid) return objects[guid] end
+for _,lowered in ipairs({false,true}) do
+  componentUiObjects,componentUiLowered={},lowered
+  local block,board=controls(),controls()
+  objects={controls=block}
+  for _,guid in pairs(BAG_GUIDS.resources) do objects[guid]=controls() end
+  block.createButton({click_function='toggleComponentUiButton',label=componentUiToggleLabel()})
+  block.createButton({click_function='nextRoundButton'})
+  board.createButton({click_function='gainDarkTablet'})
+  board.createButton({click_function='returnDarkTablet'})
+  registerComponentUi(board)
+  setupButtonsMisc()
+  for i=1,3 do
+    local function check(b)
+      assert(b.position[2]==(lowered and -0.02 or 0))
+      assert(b.color[4]==(lowered and 0.28 or 1) and b.font_color[4]==(lowered and 0.4 or 1))
+    end
+    assert(block.getButtons()[1].label==(lowered and 'Show UI' or 'Hide UI'))
+    assert(block.getButtons()[2].color[4]==1)
+    local function checkTake(b)
+      assert(b.width==(lowered and 0 or 800) and b.height==(lowered and 0 or 380))
+      assert(b.label==(lowered and '' or 'Take'))
+    end
+    checkTake(block.getButtons()[3])
+    for _,guid in pairs(BAG_GUIDS.resources) do
+      registerComponentUi(objects[guid])
+      checkTake(objects[guid].getButtons()[1])
+    end
+    for _,button in ipairs(board.getButtons()) do check(button) end
+    toggleComponentUiButton(block,'Blue')
+    lowered=not lowered
+  end
+end
+print('Passed Take controls, Show UI, and reloading with UI hidden')
+""")
+
+# Run the actual rival movement against bonus tiles from the setup coordinates.
+track_data=(Path(__file__).resolve().parents[1]/'src/ResearchTrackData.ttslua').read_text(encoding='utf8')
+LuaRuntime().execute("""
+function Vector(x,y,z) return type(x)=='table' and x or {x,y,z} end
+local RESEARCH_TRACK_DATA=(function()
+"""+track_data+"""
+end)()
+local currentDecisionArrow
+local function noop() end
+local wait,broadcastToAll=noop,noop
+local options={researchTrack=6}
+local solo={acquiredStuffPositions={researchBonus={-40,2,10}}}
+local soloStatus,tiles,removed,landing,silver
+local faceup,facedown='up','down'
+local function getResearchToken()
+  return {setRotationSmooth=noop,setPositionSmooth=function(pos) landing=pos end}
+end
+local function reset(arrow,row)
+  currentDecisionArrow=arrow
+  soloStatus={magnifying={row=row,path=1},journal={row=0,path=1},fulfilledObjectives={}}
+  tiles,removed,landing={},{},nil
+end
+local function add(pos,desc,down,height)
+  local tile={type='Tile',pos=pos,is_face_down=down,getDescription=function()return desc or '' end,
+    getPosition=function()return {y=height or 1.8} end}
+  tile.setRotation=function(rot)assert(rot==facedown)end
+  tile.setPositionSmooth=function(dest)
+    assert(dest==solo.acquiredStuffPositions.researchBonus and not tile.gone)
+    tile.gone=true
+    table.insert(removed,tile)
+  end
+  table.insert(tiles,tile)
+  return tile
+end
+local SearchLib={}
+function SearchLib.atPosition(pos,filter)
+  local hits={}
+  if filter=='isTempleTile' then
+    return {{setRotation=noop,setPositionSmooth=function() silver=pos end}}
+  end
+  if filter=='isResearchTile' then
+    for _,tile in ipairs(tiles) do
+      if not tile.gone and math.abs(pos[1]-tile.pos[1])<0.5 and math.abs(pos[3]-tile.pos[3])<0.5 then
+        table.insert(hits,tile)
+      end
+    end
+  end
+  return hits
+end
+"""+part('function getDecisionArrow()', 'local function showFinalDecisionArrow(')+part(
+    'local function usesResearchBonuses()', 'function setupResearchTrack()')+part(
+    'local function rivalTakeSilverTile(', 'function rivalTurnButton(')+"""
+local waterfall=RESEARCH_TRACK_DATA[6]
+local slots=waterfall.bonusPositions[1]
+for _,arrow in ipairs({'left','right'}) do
+  local shift=arrow=='left' and 0 or 1
+  reset(arrow,0)
+  local bonuses={}
+  for i,pos in ipairs(slots) do bonuses[i]=add(pos) end
+  local stack=waterfall.bonusPositions[4][1]
+  local bottom=add(stack,'',true,1.8)
+  local top=add(stack,'',true,2.1)
+  local function step(row,n)
+    assert(rivalResearch('magnifying',true))
+    assert(soloStatus.magnifying.row==row and #removed==n)
+    assert(landing[3]>=waterfall.rows[row].z and (row==1 or landing[3]<waterfall.rows[row-1].z))
+  end
+  step(9,0)
+  step(8,0)
+  step(7,1)
+  assert(removed[1]==bonuses[5+shift] and landing[1]==slots[5+shift][1])
+  step(6,1)
+  step(4,2)
+  assert(removed[2]==bonuses[3+shift] and landing[1]==slots[3+shift][1])
+  step(3,2)
+  step(2,3)
+  assert(removed[3]==bonuses[1+shift])
+  silver=nil
+  step(1,4)
+  assert(removed[4]==top and not bottom.gone and not silver)
+  step(1,4)
+  assert(silver==waterfall.templeTileData[2].positions[1+shift] and not bottom.gone)
+
+  -- A shared row lets the rival choose the remaining tile, even behind another token.
+  reset(arrow,8)
+  add(slots[5+shift],'Blue')
+  add(slots[5+shift],'',true)
+  local last=add(slots[6-shift])
+  step(7,1)
+  assert(removed[1]==last)
+  reset(arrow,8)
+  step(7,0)
+
+  -- At a fork, the arrow picks a path even if only the other path still has a bonus.
+  reset(arrow,3)
+  add(slots[2-shift])
+  step(2,0)
+  assert(landing[1]==slots[1+shift][1])
+end
+reset('left',6)
+soloStatus.journal.row=7
+assert(rivalResearch('journal',true) and landing[1]>15)
+assert(rivalResearch('journal',true) and landing[1]>15)
+assert(not rivalResearch('journal',true))
+-- Snake and Spider also use a single space with several bonus slots.
+for _,track in ipairs({2,7}) do
+  options.researchTrack=track
+  for _,arrow in ipairs({'left','right'}) do
+    reset(arrow,3)
+    local setup=RESEARCH_TRACK_DATA[track].bonusPositions[1]
+    local left,right=add(setup[#setup-1]),add(setup[#setup])
+    assert(rivalResearch('magnifying',true))
+    assert(#removed==1 and removed[1]==(arrow=='left' and left or right))
+  end
+end
+-- Chapters without bonuses must advance normally without searching or announcing a removal.
+local search=SearchLib.atPosition
+local announcements=0
+broadcastToAll=function(msg)
+  if msg=='Rival removes a research bonus tile.' then announcements=announcements+1 end
+end
+options.campaign=true
+for chapter,track in ipairs({1,2,1,2,6,5}) do
+  options.chapter,options.researchTrack=chapter,track
+  local skip=chapter==1 or chapter==4 or chapter==6
+  assert(usesResearchBonuses()~=skip)
+  if skip then
+    SearchLib.atPosition=function() error('Unexpected search in chapter '..chapter) end
+    reset('right',0)
+    assert(rivalResearch('magnifying',true))
+    assert(landing and soloStatus.magnifying.row==#RESEARCH_TRACK_DATA[track].rows)
+    assert(#removed==0 and announcements==0)
+  end
+end
+SearchLib.atPosition=search
+options.chapter,options.researchTrack=5,6
+reset('left',8)
+local marker=add(slots[5])
+marker.type='Generic'
+marker.setRotation=nil
+assert(rivalResearch('magnifying',true) and landing and announcements==0)
+reset('left',8)
+local invalid=add(slots[5])
+invalid.setRotation=nil
+assert(rivalResearch('magnifying',true) and landing and announcements==0)
+reset('left',8)
+local missing=add(slots[5])
+wait=function(seconds)
+  if seconds==1.2 then missing.gone=true missing.setRotation=nil end
+end
+assert(rivalResearch('magnifying',true) and landing and missing.gone)
+assert(soloStatus.magnifying.row==7 and #removed==0 and announcements==0)
+wait=noop
+reset('left',8)
+add(slots[5])
+assert(rivalResearch('magnifying',true) and #removed==1 and announcements==1)
+print('Passed campaign research with absent, removed and available bonus tiles')
+print('Passed Waterfall research, shared bonuses, forks, notebook, temple stack and silver timing')
 """)

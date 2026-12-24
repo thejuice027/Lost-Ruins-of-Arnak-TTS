@@ -483,41 +483,45 @@ return {
       {
         z = 1.1,
         magnifying = 13,
-        journal = 18
+        journal = 18,
+        paths = { { pos = { 11.38, 1.68, 2.44 }, forward = { 1 } }, { pos = { 16.67, 1.68, 2.43 }, forward = { 1 } } }
       },
       {
         z = -2.25,
         magnifying = 10,
         journal = 14,
         assistant = true,
-        paths = { { pos = { 11.38, 1.68, 2.44 }, forward = { 1 } }, { pos = { 16.67, 1.68, 2.43 }, forward = { 1 } } }
+        paths = { { pos = { 13.73, 1.73, -0.55 }, forward = { 1, 2 } } }
       },
       {
         z = -6.3,
         magnifying = 8,
         journal = 11,
-        paths = { { pos = { 13.73, 1.73, -0.55 }, forward = { 1, 2 }, bonus = true } }
-
+        paths = { { forward = { 1 }, bonusPos = {
+          { 9.60, 1.78, -4.47 }, { 11.85, 1.78, -4.45 }, { 14.20, 1.78, -4.47 }, { 16.45, 1.78, -4.47 }
+        } } }
       },
       {
         z = -10.6,
         magnifying = 5,
         journal = 9,
-        paths = { { pos = { 9.60, 1.68, -4.47 }, forward = { 1 } } }
+        paths = { { pos = { 16.82, 1.68, -8.65 }, forward = { 1 } } }
       },
       {
         z = -14.8,
         magnifying = 5,
         journal = 7,
         assistant = true,
-        paths = { { pos = { 10.34, 1.81, -10.75 }, forward = { 1 } } }
+        paths = { { pos = { 10.34, 1.81, -10.75 }, journalPos = { 16.84, 1.68, -12.61 }, forward = { 1 } } }
       },
       {
         z = -18.6,
         magnifying = 3,
         journal = 5,
         assistant = true,
-        paths = { { pos = { 9.75, 1.68, -16.95 }, forward = { 1 }, bonus = true } }
+        paths = { { forward = { 1 }, bonusPos = {
+          { 9.75, 1.78, -16.95 }, { 12.03, 1.78, -16.93 }, { 14.33, 1.68, -16.98 }, { 16.55, 1.78, -16.95 }
+        } } }
       },
       {
         z = -22.1,
@@ -530,7 +534,7 @@ return {
         magnifying = 1,
         journal = 0,
         assistant = true,
-        paths = { { pos = { 9.23, 1.73, -23.53 }, forward = { 1 } }, { pos = { 14.75, 1.73, -23.63 }, forward = { 1, 2 } } }
+        paths = { { pos = { 9.23, 1.73, -23.53 }, forward = { 1 } }, { pos = { 14.75, 1.73, -23.63 }, forward = { 1 } } }
       }
     },
     templePoints = { 20, 18, 17, 16 },

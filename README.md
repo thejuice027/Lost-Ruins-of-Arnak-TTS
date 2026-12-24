@@ -11,9 +11,13 @@ Close the splash to open **Game Setup**. In each expansion row, **Cards** adds m
 
 In standard games, uncheck **Campaign Sites** under **Components** to leave out the four Level I sites and one Level II site that draw encounter cards, along with their five encounter decks. This option starts checked and is independent of **The Missing Expedition**.
 
+With **Board** and **Research Track** both set to **Random**, each eligible temple has an equal chance (12.5% with all eight available). Bird, Snake, Spider and Owl use their matching boards. Monkey, Lizard, Tree and Waterfall each use a 50/50 draw between the Bird and Snake boards.
+
 For the base game, uncheck all expansion boxes and choose **Set Up Standard Game**. Random setup will use Bird or Snake with its matching research track.
 
 **Set Up Campaign** keeps the market card settings and uses the component pools required by the campaign.
+
+On the Captain's board, use **+** beside **Call on a Specialist** to place an available archaeologist. Choose a face-up assistant on the supply board and resolve its silver effect manually.
 
 ## Standard Solo
 
@@ -22,6 +26,8 @@ With one player, **Set Up Standard Game** opens **Choose Rival Strength** before
 ## Campaign
 
 Start each chapter from the original table. Choose **Setup Campaign** with one or two human players. Choose a chapter from 1 to 6 and a shared difficulty. Each leader defaults to **Random**. When you continue, each random seat gets a different named leader from those still available. You can choose **Base** manually. **Continue** sets up the board, research track, encounters, chapter components, assistant supply, and rival action stack. Red plays the rival. Chapter Two lasts four rounds.
+
+**Campaign Info** opens for each player after setup. It shows the goal, special rules and any previous-loss penalty for your chapter, player count and difficulty. Switch tabs for more detail, achievement targets and campaign reminders. Drag the title or text to move the guide. Hotseat players share one window, so either player can close it. In online co-op, each player can move and close their own guide independently. Click **Campaign Info** on the table above **Show UI** or **Hide UI** to reopen it, including after loading a save. The guide summarizes the campaign book included on the table and does not apply rules automatically.
 
 To resume a campaign, paste the code from chat into the field under the player names on **Chapter 1** and click **Load Code**. You can also load it from **Custom Chapter Settings** in Chapters 2 through 6. Review the chapter, difficulty, seats, leaders, and rewards. Click **Done** to close the settings, then **Continue** to start.
 
@@ -37,4 +43,4 @@ In Chapter Two, digging at a site with a supply card puts it on top of your deck
 
 Use **+** or drop your archaeologist on the site's worker space to take its encounter into your hand. Resolve the card according to the chapter rules. In Chapter Three, move the last guardian off the tunnel to collect the encounter. In Chapter Five, the rival keeps encounters from its discoveries and scores three points each.
 
-Use **End Turn** in the active player's play area. The rival goes last in round one, and the starting marker rotates among all participants, including the rival. To pass for the round, flip your tent before ending your turn. **Setup Round** appears once all human players have passed and the rival has finished. Use the campaign book for accepted-loss penalties, encounter choices, chapter events, special rival effects, achievements, and final campaign scoring.
+Use **End Turn** in the active player's play area. In co-op Hotseat, you can also use the on-screen **End Turn** button. Either button switches the hand to the next active player. The rival goes last in round one, and the starting marker rotates among all participants, including the rival. To pass for the round, flip your tent before ending your turn. **Setup Round** appears once all human players have passed and the rival has finished. Use the campaign book for accepted-loss penalties, encounter choices, chapter events, special rival effects, achievements, and final campaign scoring.
