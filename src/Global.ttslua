@@ -828,10 +828,74 @@ function BoardSpaces.discover(site)
   BoardSpaces.sites[site.key] = nil
 end
 
+-- Index only the human mats. Supply and research spaces also have assistant snaps.
+local assistantSlots = {}
+function BoardSpaces.addAssistantSlots(color)
+  local mat = PlayermatApi.getPlayermats(color)
+  if not mat then return end
+  local slots = {}
+  for _, snap in ipairs(mat.getSnapPoints()) do
+    if snap.tags and snap.tags[1] == 'assistant' then
+      slots[#slots+1] = mat.positionToWorld(snap.position)
+    end
+  end
+  assistantSlots[color] = slots
+end
+
+local function assistantOwner(card)
+  if card.type ~= 'Card' or card.held_by_color then return end
+  local p = card.getPosition()
+  for color, slots in pairs(assistantSlots) do
+    for _, slot in ipairs(slots) do
+      if math.abs(p.x-slot.x) < 1.6 and math.abs(p.z-slot.z) < 1.6 and math.abs(p.y-slot.y) < 1 then
+        return color
+      end
+    end
+  end
+end
+
+function toggleAssistant(card, color, alt)
+  if alt or not doneLoading or setupInProgress or card.isSmoothMoving() or not card.hasTag('assistant') then return end
+  local owner = assistantOwner(card)
+  if not owner or Hotseat.actor(color) ~= owner then return end
+  local rotation = card.getRotation()
+  local ready = math.abs(rotation.y - 180) < 45
+  card.setRotationSmooth(rotation:setAt('y', ready and 270 or 180), false, true)
+  Hotseat.log(ready and 'used an assistant' or 'refreshed an assistant', owner)
+end
+
+local function refreshAssistantClicks()
+  for _, card in ipairs(getObjectsWithTag('assistant')) do
+    if card.type == 'Card' then
+      local owner = assistantOwner(card)
+      local buttons = card.getButtons() or {}
+      local attached = false
+      for i = #buttons, 1, -1 do
+        if buttons[i].click_function == 'toggleAssistant' then
+          attached = true
+          if not owner then card.removeButton(buttons[i].index) end
+        end
+      end
+      if owner and not attached then
+        -- Leave a draggable border on both the silver and gold faces.
+        local clear = {0, 0, 0, 0}
+        for _, side in ipairs({1, -1}) do
+          card.createButton({
+            function_owner=self, click_function='toggleAssistant', label='',
+            position={0, side * 0.04, 0}, rotation={0, 0, side == 1 and 0 or 180},
+            width=900, height=1250, color=clear, hover_color=clear, press_color=clear
+          })
+        end
+      end
+    end
+  end
+end
+
 -- Scan tagged pieces once per refresh, including manual drops and rival moves.
 function BoardSpaces.refresh()
   local board = BoardSpaces.board
   if not board or board.isDestroyed() or setupInProgress then return end
+  refreshAssistantClicks()
   local occupied = {}
   for _,tag in ipairs({'pawn','blocked'}) do
     for _,piece in ipairs(getObjectsWithTag(tag)) do
@@ -4728,6 +4792,7 @@ function setupButtonsMisc()
         end
       end
 
+      BoardSpaces.addAssistantSlots(playerColor)
       if options.playerBoards[playerColor] == 1 then
         BoardSpaces.addSpecialist(playerColor)
       elseif options.playerBoards[playerColor] == 4 then
@@ -6611,12 +6676,26 @@ end
 local roundReady = false
 local refreshRoundControls
 
+-- A tent stuck on last round's pass must be seen face up before it can pass again.
+local pendingTentResets = {}
+local function checkTentResets(warn)
+  for color, tent in pairs(pendingTentResets) do
+    if tent.isDestroyed() or not tent.is_face_down then
+      pendingTentResets[color] = nil
+    elseif warn then
+      broadcastToAll(getPlayerName(color) .. ", turn your tent face up. You are still in this round.")
+    end
+  end
+end
+
+local function hasPassed(color)
+  local tent = getTent(color)
+  return tent and tent.is_face_down and not pendingTentResets[color]
+end
+
 local function allPlayersPassed()
   for _, color in ipairs(seatedPlayerColors) do
-    if not (options.solo and color == 'Red') then
-      local tent = getTent(color)
-      if not tent or not tent.is_face_down then return false end
-    end
+    if not (options.solo and color == 'Red') and not hasPassed(color) then return false end
   end
   return #seatedPlayerColors > 0
 end
@@ -7269,6 +7348,7 @@ end
 
 refreshRoundControls = function()
   if not doneLoading or setupInProgress or soloSetupPending or rivalBusy or round < 1 then return end
+  checkTentResets(false)
   Hotseat.syncTurnOrder()
   local ready = roundComplete()
   if ready == roundReady then return end
@@ -7401,6 +7481,28 @@ local function hasSpecialDelivery(hand)
   return false
 end
 
+local function resetTent(tent)
+  if tent.held_by_color then return end
+  tent.setAngularVelocity({0, 0, 0})
+  tent.setRotation(faceup)
+end
+
+local function verifyRoundTents()
+  pendingTentResets = {}
+  for _, color in ipairs(seatedPlayerColors) do
+    if not (options.solo and color == 'Red') then
+      local tent = getTent(color)
+      if tent and tent.is_face_down then
+        resetTent(tent)
+        pendingTentResets[color] = tent
+      end
+    end
+  end
+  if not next(pendingTentResets) then return end
+  wait(0.25)
+  checkTentResets(true)
+end
+
 function nextRoundCoroutine()
   setupInProgress = true
   refillRowCoroutine()
@@ -7408,11 +7510,9 @@ function nextRoundCoroutine()
 
   Hotseat.restoreTurnOrder()
   Campaign.refreshPigeons()
-  -- reset tents
+  -- Set the ready side directly before returning archaeologists to their tents.
   for _, tent in ipairs(getObjectsWithTag("tent")) do
-    if tent.is_face_down then
-      tent.flip()
-    end
+    if tent.is_face_down then resetTent(tent) end
   end
 
   wait(0.6)
@@ -7721,6 +7821,7 @@ function nextRoundCoroutine()
     end
   end
 
+  verifyRoundTents()
   broadcastToAll('Starting Round ' .. round)
   if not options.solo then Turns.turn_color = firstPlayerColor end
 
@@ -8556,9 +8657,8 @@ local function nextCampaignSeat(after)
     local color = seatedPlayerColors[(index + step - 1) % count + 1]
     if color == 'Red' then
       if getRivalDrawStack() then return color end
-    else
-      local tent = getTent(color)
-      if not tent or not tent.is_face_down then return color end
+    elseif not hasPassed(color) then
+      return color
     end
   end
 end
@@ -8587,8 +8687,7 @@ function Hotseat.syncTurnOrder(holdForRival)
       hasCurrent = true
       active[#active+1] = color
     elseif isSeated(color) then
-      local tent = not Hotseat.campaignTurns and getTent(color)
-      if (Hotseat.campaignTurns and color ~= campaignNext) or (tent and tent.is_face_down) then
+      if (Hotseat.campaignTurns and color ~= campaignNext) or (not Hotseat.campaignTurns and hasPassed(color)) then
         skipped = true
       else
         active[#active+1] = color
@@ -8666,8 +8765,7 @@ function onPlayerTurn(player, previousPlayer)
   -- TTS can offer a turn to a player who already passed. Let the next
   -- onPlayerTurn handle the handoff without showing a screen for the skipped seat.
   local color = player.color
-  local tent = getTent(color)
-  if tent and tent.is_face_down then
+  if hasPassed(color) then
     Turns.turn_color = Turns.getNextTurnColor()
     return
   end
@@ -10026,7 +10124,8 @@ function rivalResearch(id, doNotTakeAssistant)
 
       if (id == 'magnifying' and nextRow.assistant) or (id == 'lantern' and nextRow.lanternAssistant) then
         wait(1.2)
-        if options.researchTrack == 2 and soloStatus[id].row == 5 then
+        -- Chapter 2 reserves the rescue space for players (Survivors, p. 14).
+        if options.researchTrack == 2 and nextRowIndex == 5 and not (options.campaign and options.chapter == 2) then
           local card = drawCardFromPosition(trackInfo.assistantPos, solo.acquiredStuffPositions.assistant, faceup)
           if card ~= nil then
             broadcastToAll('Rival rescues an assistant from the research track.')

@@ -19,6 +19,8 @@ For the base game, uncheck all expansion boxes and choose **Set Up Standard Game
 
 Left-click **+** to send an archaeologist to a new site and pay its discovery cost (3 compasses for level I, 6 for level II). On the Owl board, the second level I row also costs 2 coins. Pay travel separately. If the full price is unavailable, the archaeologist stays put. Right-click **+** to handle a discount, a free discovery, or a prepaid cost yourself. Revisiting a site and revealing its tile or guardian never charge the discovery cost again.
 
+Left-click the center of an assistant on your player board to rotate it 90° clockwise. Click again to refresh it. Drag from an edge to move it.
+
 On the Captain's board, use **+** beside **Call on a Specialist** to place an available archaeologist. Choose a face-up assistant on the supply board and resolve its silver effect manually.
 
 ## Standard Solo

@@ -908,7 +908,7 @@ local function isSeated(c)return Player[c]~=nil or c=='Red' end
 local function getPlayerName(c)return c end
 local function getTent(c)return Player[c] end
 local function isStandardSolo()return false end
-local function allPlayersPassed()return false end
+""" + part('local pendingTentResets', 'local function roundComplete()') + """
 local function setupButtonsMisc()end
 local function componentUiToggleLabel()return 'Hide UI' end
 local announced={}
@@ -1248,7 +1248,12 @@ function broadcastToAll(msg)
  if msg:find('manually') then warnings=warnings+1 end
 end
 function beginCampaignTurn(c)assert(c=='Blue') started=true end
-""" + part('local NOT_IN_DECK_TAGS', 'function nextRoundButton(') + """
+local tent={isDestroyed=function()return false end,setAngularVelocity=noop}
+function getTent(c) if c=='Blue' then return tent end end
+""" + part('local pendingTentResets', 'local function roundComplete()') + part(
+ 'local NOT_IN_DECK_TAGS', 'function nextRoundButton(') + part(
+ 'local function nextCampaignSeat(', 'function Hotseat.restoreTurnOrder(') + part(
+ 'local function finishRivalTurn()', 'function rivalHandleSpiderTempleAction()') + """
 for _,count in ipairs({0,1,3,2}) do
  round,startPlayerIndex,soloStatus=3,2,{}
  groups,shuffles,placed,draws,started,warnings,failGroup=0,0,nil,0,false,0,count==2
@@ -1297,6 +1302,43 @@ for _,kept in ipairs({true,false}) do
  assert(placed==(kept and pile or ordinary) and warnings==0)
 end
 print('Passed Baroness five-card refill with Special Delivery kept or played')
+-- Chapter 2, round 4: Red opens after Blue passed in round 3.
+faceup,tileY={},1
+solo.deckPositions[2]={0,0,0}
+setupButtonRivalTurn,refreshRoundControls=noop,noop
+getObjectsWithTag=function(tag) return tag=='tent' and {tent} or {} end
+getRivalDrawStack=function()return {} end
+readRivalStack=function()return {{guid='a'},{guid='b',arrow='left'}} end
+drawCard=function(zone,rotation)
+ if zone=='rival' and rotation==faceup then
+  return {getGUID=function()return 'a' end,getDescription=function()return 'item' end,
+   getGMNotes=function()return 'green' end}
+ end
+end
+zones.play=zone({})
+for _,failures in ipairs({0,1,2}) do
+ round,startPlayerIndex,soloStatus=3,1,{}
+ started,draws,tent.is_face_down=false,0,true
+ local attempts,actions,warned=0,0,false
+ tent.setRotation=function(rot)
+  assert(rot==faceup)
+  attempts=attempts+1
+  tent.is_face_down=attempts<=failures
+ end
+ broadcastToAll=function(msg) if msg:find('turn your tent face up') then warned=true end end
+ rivalBuy=function()
+  actions=actions+1
+  assert(actions==1,'Rival took a second turn before Blue')
+ end
+ assert(nextRoundCoroutine()==1 and round==4 and started and actions==1)
+ assert(attempts==math.min(failures+1,2) and warned==(failures==2))
+ assert(not allPlayersPassed())
+ tent.is_face_down=false
+ checkTentResets(false)
+ tent.is_face_down=true
+ assert(allPlayersPassed() and nextCampaignSeat('Red')=='Red')
+end
+print('Passed round 4 rival opening with successful, delayed and stuck tent resets')
 """)
 
 # Exercise the board button callbacks and live piece scan on each board layout.
@@ -1539,6 +1581,52 @@ BoardSpaces.refresh()
 assert(plus.label=='+' and hints==1)
 print('Captain specialist placement, owner, hint and manual occupancy passed')
 
+-- A single assistant on a mat has a clickable center on both faces. Keep other controls intact.
+local slot=Vector(44,1.5,18)
+mat.getSnapPoints=function()return {{tags={'idol'}},{tags={'assistant'},position=snap}} end
+mat.positionToWorld=function(p)assert(p==snap) return slot end
+BoardSpaces.addAssistantSlots('Blue')
+local card=piece(Vector(44,1.6,18),'Card')
+local hits={{click_function='other',index=0}}
+card.getButtons=function()return hits end
+card.createButton=function(b)b.index=#hits hits[#hits+1]=b end
+card.removeButton=function(i)table.remove(hits,i+1) end
+card.hasTag=function(tag)return tag=='assistant' end
+local rot=Vector(0,180,0)
+card.getRotation=function()return rot:copy()end
+card.setRotationSmooth=function(r)rot=r end
+pieces.assistant={card,piece(slot,'Deck'),piece(slot,'Scripting')}
+BoardSpaces.refresh()
+BoardSpaces.refresh()
+assert(#hits==3 and hits[2].position[2]>0 and hits[3].position[2]<0)
+local toggle=_G[hits[2].click_function]
+Hotseat.actor=same
+toggle(card,'Green')
+toggle(card,'Blue',true)
+assert(rot.y==180)
+for _,side in ipairs({0,180}) do
+  rot.z=side
+  toggle(card,'Blue')
+  assert(rot.y==270 and rot.z==side)
+  toggle(card,'Blue')
+  assert(rot.y==180 and rot.z==side)
+end
+Hotseat.actor=function()return 'Blue' end
+rot.y=269.8
+toggle(card,'Green')
+assert(rot.y==180)
+card.held_by_color='Blue'
+toggle(card,'Blue')
+card.held_by_color=nil
+card.pos=Vector(9,1.6,-30)
+toggle(card,'Blue')
+BoardSpaces.refresh()
+assert(rot.y==180 and #hits==1 and hits[1].click_function=='other')
+card.pos=slot
+BoardSpaces.refresh()
+assert(#hits==3)
+print('Passed assistant click, upgrade, manual rotation, ownership, supply and drag checks')
+
 """)
 
 # Exercise the shared toggle and a reload with Hide UI already active.
@@ -1720,6 +1808,27 @@ for _,track in ipairs({2,7}) do
     assert(#removed==1 and removed[1]==(arrow=='left' and left or right))
   end
 end
+-- Chapter 2 (Survivors, p. 14) reserves the Snake Temple rescue pile for humans.
+options.researchTrack,options.chapter=2,2
+local snake=RESEARCH_TRACK_DATA[2]
+local rescues=0
+function drawCardFromPosition(pos)
+  assert(pos==snake.assistantPos)
+  rescues=rescues+1
+  return {}
+end
+for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
+  seatedPlayerColors=players
+  options.campaign=true
+  reset('right',6)
+  assert(rivalResearch('magnifying',true))
+  assert(soloStatus.magnifying.row==5 and landing[1]==snake.rows[5].paths[1].pos[1])
+  assert(rescues==0,'Chapter 2 rival took a rescue assistant')
+end
+options.campaign=false
+reset('left',6)
+assert(rivalResearch('magnifying',true) and rescues==1)
+print('Passed Chapter 2 solo and co-op rescue protection and standard Snake Temple rescue')
 -- Chapters without bonuses must advance normally without searching or announcing a removal.
 local search=SearchLib.atPosition
 local announcements=0
