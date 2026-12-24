@@ -245,8 +245,7 @@ for _,r in ipairs({0,5}) do
   assert(attrs.earned2113.active and attrs.earned2106.active and attrs.earned2201.active)
   assert(attrs.earned2106.offsetXY==(r==0 and '22 -124' or '10 -59'))
   assert(attrs.earned2201.offsetXY==(r==0 and '220 -124' or '188 -59'))
-  assert(attrs.soloGuardianHint.active)
-  if r==5 and n==2 then assert(attrs.plotLabel.offsetXY=='12 -126') end
+  if r==5 and n==2 then assert(attrs.plotLabel.offsetXY=='12 -90') end
   local solo={}
   assert(Campaign.readHistory(n,solo) and not solo.unlocked['2110'])
   solo.sheet={{checks=14,score='12'}}
@@ -263,7 +262,6 @@ for _,r in ipairs({0,5}) do
  assert(attrs.earned2106.offsetXY==(r==0 and '220 -124' or '188 -59'))
  if r==5 then assert(attrs.plotLabel.offsetXY=='12 -115') end
  local coop={}
- assert(not attrs.soloGuardianHint.active)
  assert(Campaign.readHistory(2,coop) and coop.unlocked['2110'])
  setIdol('earned2110',false)
  coop.sheet={{checks=1,score=''}}
@@ -478,7 +476,7 @@ assert(attrs.chapterChoiceFrame.offsetXY=='20 -104' and attrs.chapterModeFrame.o
 showCampaignHistory()
 editCampaignCode(nil,'24_8TI047BU','campaignCode')
 loadCampaignCode()
-assert(not attrs.earned2110.active)
+assert(not attrs.earned2110.active and not attrs.soloGuardianHint)
 assert(attrs.historyPanel.active and options.chapter==2 and checkToggle('earned2118') and checkToggle('earned2113'))
 assert(attrs.circle_h4.active and attrs.circle_f1.active and not attrs.circle_h5.active)
 assert(attrs.sheetStars1.text=='16' and attrs.newPlots.text=='16' and not attrs.newPlotsHint.active)

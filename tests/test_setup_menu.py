@@ -1205,6 +1205,69 @@ assert(saw('draw 1 card manually') and not saw('draws 1 card'))
 print('Discovery costs, travel reminders, manual payments, revisits and reward draws passed')
 """)
 
+
+# Run the actual Chapter 2 transition with four cards still in hand.
+LuaRuntime().execute("""
+local function noop() end
+local function empty() return {} end
+local function zone(objects) return {getObjects=function()return objects end} end
+local played={}
+local zones={play=zone(played),all=zone({}),discard=zone({}),rival=zone({})}
+function getObjectFromGUID(id) return zones[id] end
+options={solo=true,campaign=true,chapter=2,staff=1,objectives=0,playerBoards={Blue=5}}
+seatedPlayerColors={'Blue','Red'}
+PLAYER_VARS={Blue={pawns={},playAreaZoneGuid='play',allZoneGuid='all'},Red={}}
+solo={pawns={},deckPositions={{}},zones={discard='discard',deck='rival'}}
+TOKEN_GUIDS={food={}}
+Hotseat={restoreTurnOrder=noop,refresh=noop}
+Campaign={refreshPigeons=noop}
+wait,refillRowCoroutine,resolveFearFromGuardians=noop,noop,noop
+getObjectsWithTag,getStaff,isStandardSolo=empty,noop,noop
+drawCard,drawCardFromPosition,getMarketPos,exile=noop,noop,noop,noop
+facedown={}
+local groups,shuffles,placed,draws,started,warnings,failGroup
+local pile={type='Deck',isDestroyed=function()return false end,shuffle=function()shuffles=shuffles+1 end}
+function group(cards)
+ groups=groups+1
+ if failGroup or #cards<2 then return {} end
+ return {pile}
+end
+PlayermatApi={getZonePosition=function(c,z)assert(c=='Blue' and z=='Deck') return 'draw' end}
+DeckLib={placeOrMergeIntoDeck=function(obj,pos,rot,below,shuffle)
+ assert(not placed and pos=='draw' and rot==facedown and below and not shuffle)
+ placed=obj
+end}
+Player={Blue={getHandObjects=function()return {1,2,3,4} end}}
+SearchLib={atPosition=function()
+ return {{type='Deck',getQuantity=function()return 6 end,deal=function(n,c)
+  assert(c=='Blue') draws=draws+n
+ end}}
+end}
+function getPlayerName(c)return c end
+function broadcastToAll(msg)
+ if msg:find('manually') then warnings=warnings+1 end
+end
+function beginCampaignTurn(c)assert(c=='Blue') started=true end
+""" + part('local NOT_IN_DECK_TAGS', 'function nextRoundButton(') + """
+for _,count in ipairs({0,1,3,2}) do
+ round,startPlayerIndex,soloStatus=3,2,{}
+ groups,shuffles,placed,draws,started,warnings,failGroup=0,0,nil,0,false,0,count==2
+ played={}
+ zones.play=zone(played)
+ for i=1,count do
+  played[i]={type='Card',getTags=empty,getGMNotes=function()return 'item' end,
+    setRotation=function(r)assert(r==facedown)end}
+ end
+ assert(nextRoundCoroutine()==1 and round==4 and started and not setupInProgress)
+ assert(draws==1 and groups==(count>1 and 1 or 0))
+ assert(shuffles==(count==3 and 1 or 0) and warnings==(failGroup and 1 or 0))
+ if count==1 then assert(placed==played[1])
+ elseif count==3 then assert(placed==pile)
+ else assert(not placed) end
+end
+print('Passed Chapter 2 Round 4 cleanup with zero, one, multiple and ungroupable played cards')
+""")
+
 # Exercise the board button callbacks and live piece scan on each board layout.
 LuaRuntime().execute("""
 local vec={}

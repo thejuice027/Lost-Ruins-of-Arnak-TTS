@@ -2046,10 +2046,6 @@ function Campaign.history(picker,uiTable)
   for i,entry in ipairs(Campaign.earned) do
     add('Idol','earned'..entry[1],entry[2],10+((i-1)%2)*178,34+math.floor((i-1)/2)*25,176)
   end
-  rows[#rows+1]={tag='Text',attributes={id='soloGuardianHint',active=false,
-    text='Won Chapter 1? Check its Goal in Story paths to add Notes on Guardians to the item deck.',
-    rectAlignment='UpperLeft',alignment='MiddleLeft',height=36,fontSize=13,
-    resizeTextForBestFit=true,resizeTextMinSize=11,resizeTextMaxSize=13,raycastTarget=false}}
   add('Text','plotLabel','Separate plot numbers with commas',12,267,338)
   add('Text','pastLabel','Previously earned',12,296,138)
   add('Text','newLabel','New this chapter',12,330,138)
@@ -2621,7 +2617,6 @@ function Campaign.styleHistory(playing)
     style(id..'Label',{width=172,fontSize=15,color=SETUP_LABEL_COLOR},
       {width=150,fontSize=13,color='#203648'})
   end
-  style('soloGuardianHint',{width=384,color=SETUP_LABEL_COLOR},{width=342,color='#244D65'})
   text('plotLabel',430,66,364,true)
   for i,id in ipairs({'pastPlots','newPlots','plotSeat'}) do
     local y=97+(i-1)*40
@@ -2655,9 +2650,7 @@ end
 function Campaign.historyLayout(n)
   local playing=round>0
   local history=n>1
-  local players=#Campaign.plotRecipients()
-  local coop=history and players==2
-  local soloHint=history and players==1
+  local coop=history and #Campaign.plotRecipients()==2
   Campaign.styleHistory(playing)
   UI.setAttribute('scenarioNumber','text','Chapter '..n)
   UI.setAttribute('rewardFields','active',true)
@@ -2691,12 +2684,6 @@ function Campaign.historyLayout(n)
       visibleRewards=visibleRewards+1
     end
   end
-  local rewardRows=math.ceil(visibleRewards/2)
-  UI.setAttribute('soloGuardianHint','active',soloHint)
-  if soloHint then
-    local offset=playing and '12 '..-(36+25*rewardRows) or '24 '..-(96+28*rewardRows)
-    UI.setAttribute('soloGuardianHint','offsetXY',offset)
-  end
   UI.setAttribute('openStoryMap','active',history)
   UI.setAttribute('storyMap','active',playing)
   UI.setAttribute('plotLabel','text',playing and 'Separate plot numbers with commas' or 'Plot numbers (separate with commas)')
@@ -2719,7 +2706,7 @@ function Campaign.historyLayout(n)
   -- Compact the in-game journal to fit the current chapter.
   local y=0
   if history then
-    y=40+25*rewardRows+(soloHint and 36 or 0)
+    y=40+25*math.ceil(visibleRewards/2)
     UI.setAttribute('plotLabel','offsetXY','12 '..-y)
     y=y+28
     for i,id in ipairs({'pastPlotsFrame','newPlotsFrame','plotSeatFrame'}) do
@@ -7494,14 +7481,24 @@ function nextRoundCoroutine()
         end
       end
 
-      -- group the cards, shuffle them and put below deck
+      -- A single card is already face down. TTS can return an empty group for it.
       if #cards > 0 then
-        local list = group(cards)
-        wait(0.3)
-        list[1].shuffle()
-
-        local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
-        DeckLib.placeOrMergeIntoDeck(list[1], deckPos, facedown, true)
+        local pile = cards[1]
+        if #cards > 1 then
+          local grouped = group(cards) or {}
+          wait(0.3)
+          pile = grouped[1]
+          if #grouped == 1 and pile and not pile.isDestroyed() and pile.type == 'Deck' then
+            pile.shuffle()
+          else
+            pile = nil
+            broadcastToAll(getPlayerName(playerColor) .. ', shuffle your played cards and put them under your deck manually.')
+          end
+        end
+        if pile then
+          local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
+          DeckLib.placeOrMergeIntoDeck(pile, deckPos, facedown, true)
+        end
       end
     end
   end
