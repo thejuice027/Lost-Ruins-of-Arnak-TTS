@@ -7394,6 +7394,13 @@ function goesInDeck(tags, gmnotes)
   return true
 end
 
+local function hasSpecialDelivery(hand)
+  for _, card in ipairs(hand) do
+    if card.getGUID() == SPECIAL_DELIVERY_GUID then return true end
+  end
+  return false
+end
+
 function nextRoundCoroutine()
   setupInProgress = true
   refillRowCoroutine()
@@ -7657,9 +7664,10 @@ function nextRoundCoroutine()
   for _, playerColor in ipairs(seatedPlayerColors) do
     if not (options.solo and playerColor == 'Red') then
       local handSize = 5
-      local drawn = #Player[playerColor].getHandObjects()
-      if options.playerBoards[playerColor] == 3 then
-        -- return special delivery to the hand of the Baroness
+      local hand = Player[playerColor].getHandObjects()
+      local drawn = #hand
+      -- A retained Special Delivery already counts toward the Baroness's five cards.
+      if options.playerBoards[playerColor] == 3 and not hasSpecialDelivery(hand) then
         local specialDelivery = getObjectFromGUID(SPECIAL_DELIVERY_GUID)
         if specialDelivery == nil then
           local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")

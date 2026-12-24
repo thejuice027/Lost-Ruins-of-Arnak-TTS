@@ -1266,6 +1266,37 @@ for _,count in ipairs({0,1,3,2}) do
  else assert(not placed) end
 end
 print('Passed Chapter 2 Round 4 cleanup with zero, one, multiple and ungroupable played cards')
+-- The Baroness may keep Special Delivery when ending a round with cards in hand.
+options.playerBoards.Blue=3
+gainResource=noop
+SPECIAL_DELIVERY_GUID='49e35e'
+for _,kept in ipairs({true,false}) do
+ round,startPlayerIndex,soloStatus=1,2,{}
+ groups,shuffles,placed,draws,started,warnings,failGroup=0,0,nil,0,false,0,false
+ local hand={}
+ Player.Blue.getHandObjects=function()return hand end
+ local function card(id)
+  return {type='Card',getGUID=function()return id end,getTags=empty,
+   getGMNotes=function()return 'item' end,setRotation=noop}
+ end
+ local delivery=card(SPECIAL_DELIVERY_GUID)
+ zones[SPECIAL_DELIVERY_GUID]=delivery
+ delivery.getTags=function()return {'SpecialDelivery'} end
+ local returns=0
+ delivery.deal=function(n,color)
+  assert(n==1 and color=='Blue')
+  returns=returns+1
+  if not kept then table.insert(hand,delivery) end
+ end
+ hand={card('a'),card('b'),kept and delivery or card('c')}
+ local ordinary=card('d')
+ zones.play=zone({ordinary,kept and card('e') or delivery})
+ assert(nextRoundCoroutine()==1 and round==2 and started and not setupInProgress)
+ assert(#hand+draws==5,'Baroness ended with '..(#hand+draws)..' cards')
+ assert(returns==(kept and 0 or 1) and draws==(kept and 2 or 1))
+ assert(placed==(kept and pile or ordinary) and warnings==0)
+end
+print('Passed Baroness five-card refill with Special Delivery kept or played')
 """)
 
 # Exercise the board button callbacks and live piece scan on each board layout.
