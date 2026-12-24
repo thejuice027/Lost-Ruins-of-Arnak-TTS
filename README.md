@@ -17,6 +17,8 @@ For the base game, uncheck all expansion boxes and choose **Set Up Standard Game
 
 **Set Up Campaign** keeps the market card settings and uses the component pools required by the campaign.
 
+Left-click **+** to send an archaeologist to a new site and pay its discovery cost (3 compasses for level I, 6 for level II). On the Owl board, the second level I row also costs 2 coins. Pay travel separately. If the full price is unavailable, the archaeologist stays put. Right-click **+** to handle a discount, a free discovery, or a prepaid cost yourself. Revisiting a site and revealing its tile or guardian never charge the discovery cost again.
+
 On the Captain's board, use **+** beside **Call on a Specialist** to place an available archaeologist. Choose a face-up assistant on the supply board and resolve its silver effect manually.
 
 ## Standard Solo
@@ -33,9 +35,9 @@ To resume a campaign, paste the code from chat into the field under the player n
 
 If you use a paper campaign sheet, enter earlier rewards and rescued assistants in **Custom Chapter Settings**. Separate plot numbers with commas. Older plot cards go into the market decks. Cards earned in the last chapter start under the chosen player's deck.
 
-At the end of the chapter, review your rewards and open **Story paths** to mark symbols, check goals and achievements, and enter chapter scores beside the trophy. The sheet records plot numbers under the chapter that earned them. Click **Confirm** once you finish, then copy the code from chat before leaving the table.
+At the end of the chapter, review your rewards and open **Story paths** to mark symbols, check goals and achievements, and enter chapter scores beside the trophy. In solo, check the Chapter One goal if you won. This adds **Notes on Guardians** to the item deck from Chapter Two onward (campaign book, p. 13). Only co-op lists the card as a cliff reward. The sheet records plot numbers under the chapter that earned them. Click **Confirm** once you finish, then copy the code from chat before leaving the table.
 
-Chapter One uses four Fear tokens in solo or seven in co-op as repair markers. While repairs remain, either **+** at Camp Compass removes one marker and gives you 1 coin and 2 compasses. On the final repair you also get **Repaired Plane** on top of your draw deck. The temporary site is removed and both spaces go back to giving 2 compasses.
+Chapter One uses four Fear tokens in solo or seven in co-op as repair markers. While repairs remain, click either **+** at Camp Compass. Choose **1 coin + 2 compasses** or **1 free item** using the buttons that appear on the board just below the camp. The original tile offers 2 compasses without the coin. For a free item, left-click **Take / Buy** above the item you want. Either choice removes one marker. **Cancel** leaves the marker and archaeologist in place. On the final repair you also get **Repaired Plane** on top of your draw deck. The temporary site is removed and both spaces go back to giving 2 compasses.
 
 For **Customer of the Year** in Chapter One, right-click **Take / Buy** to pay for items. Chat tracks the coins spent this session until you reach 7 in solo or 14 together in co-op. The buyer who reaches or passes the target gets **Soda Pop** on top of their draw deck. Left-clicking **Take** skips payment and adds nothing to the total.
 

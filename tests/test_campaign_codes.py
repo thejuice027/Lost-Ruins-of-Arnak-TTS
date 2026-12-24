@@ -60,6 +60,7 @@ local page=leaderSetupPage(xml)
 table.insert(xml,page)
 register(xml)
 register({setupMenuPanel()})
+assert(not attrs.planeChoice and not attrs.planeItem and not attrs.planeResources and not attrs.planeCancel)
 -- A chapter briefing is private to each human, including in co-op.
 do
  local original, seats=options,seatedPlayerColors
@@ -232,6 +233,45 @@ for _,n in ipairs({1,3,4,5,6,2}) do
  campaignSetting(nil,'Chapter '..n,'chapterChoice')
  assert(options.chapter==n)
 end
+-- Notes on Guardians belongs to the second cliff guardian. Check both the
+-- setup editor and end-of-chapter review, including an old checked field.
+for _,r in ipairs({0,5}) do
+ round=r
+ Player.Green.seated=false
+ setIdol('earned2110',true)
+ for n=2,6 do
+  Campaign.historyLayout(n)
+  assert(not attrs.earned2110.active)
+  assert(attrs.earned2113.active and attrs.earned2106.active and attrs.earned2201.active)
+  assert(attrs.earned2106.offsetXY==(r==0 and '22 -124' or '10 -59'))
+  assert(attrs.earned2201.offsetXY==(r==0 and '220 -124' or '188 -59'))
+  assert(attrs.soloGuardianHint.active)
+  if r==5 and n==2 then assert(attrs.plotLabel.offsetXY=='12 -126') end
+  local solo={}
+  assert(Campaign.readHistory(n,solo) and not solo.unlocked['2110'])
+  solo.sheet={{checks=14,score='12'}}
+  for i=2,6 do solo.sheet[i]={checks=0,score=''} end
+  assert(Campaign.readHistory(n,solo) and not solo.unlocked['2110'])
+  setIdol('earned2110',false)
+  solo.sheet[1]={checks=1,score='-3'}
+  assert(Campaign.readHistory(n,solo) and solo.unlocked['2110'])
+  setIdol('earned2110',true)
+ end
+ Player.Green.seated=true
+ Campaign.historyLayout(2)
+ assert(attrs.earned2110.active and attrs.earned2110Label.text=='Notes on Guardians')
+ assert(attrs.earned2106.offsetXY==(r==0 and '220 -124' or '188 -59'))
+ if r==5 then assert(attrs.plotLabel.offsetXY=='12 -115') end
+ local coop={}
+ assert(not attrs.soloGuardianHint.active)
+ assert(Campaign.readHistory(2,coop) and coop.unlocked['2110'])
+ setIdol('earned2110',false)
+ coop.sheet={{checks=1,score=''}}
+ for i=2,6 do coop.sheet[i]={checks=0,score=''} end
+ assert(Campaign.readHistory(2,coop) and not coop.unlocked['2110'])
+end
+round=0
+print('Solo and co-op reward eligibility, layout and carry-forward passed')
 -- Check the most crowded layout with every reward and the co-op recipient.
 Campaign.historyLayout(6)
 local boxes={}
@@ -438,6 +478,7 @@ assert(attrs.chapterChoiceFrame.offsetXY=='20 -104' and attrs.chapterModeFrame.o
 showCampaignHistory()
 editCampaignCode(nil,'24_8TI047BU','campaignCode')
 loadCampaignCode()
+assert(not attrs.earned2110.active)
 assert(attrs.historyPanel.active and options.chapter==2 and checkToggle('earned2118') and checkToggle('earned2113'))
 assert(attrs.circle_h4.active and attrs.circle_f1.active and not attrs.circle_h5.active)
 assert(attrs.sheetStars1.text=='16' and attrs.newPlots.text=='16' and not attrs.newPlotsHint.active)
@@ -457,6 +498,7 @@ function startLuaCoroutine(g,n) assert(n=='setupGame') started=true end
 menuStart(nil,'4')
 assert(Campaign.packPaths(options.storyMarks)==57856)
 assert(started and options.unlocked['2118'] and not options.unlocked['2113'])
+assert(options.unlocked['2110'],'Solo code with Chapter 1 goal must add Notes on Guardians')
 print('Standard picker, solo custom settings, Done and Continue with edited rewards passed')
 -- Use the same seat resolution step as Continue, before the market reserves starting cards.
 TEST_VARS={defineSeated=false}
@@ -839,26 +881,51 @@ end
 local camp=Vector(-12.5,1.6,-20.4)
 local buttons={}
 local BoardSpaces={moves={},buttons={},hide=noop}
-local board={createButton=function(b)
- buttons[#buttons+1]=b.click_function
- BoardSpaces.buttons[b.click_function]=b
-end}
+local board={
+ createButton=function(b)
+  b.index=#buttons
+  buttons[#buttons+1]=b.click_function
+  BoardSpaces.buttons[b.click_function]=b
+ end,
+ getButtons=function()
+  local list={}
+  for i,name in ipairs(buttons) do list[i]=BoardSpaces.buttons[name] end
+  return list
+ end,
+ removeButton=function(index)
+  assert(index==#buttons-1 and index>=4)
+  BoardSpaces.buttons[table.remove(buttons)]=nil
+ end,
+ isDestroyed=function()return false end
+}
+BoardSpaces.board=board
 local data={camp={{pos=camp,reward='cc'},{pos=camp,reward='ss'}}}
-SITE_OFFSETS={spotLeft=Vector(-1,0,0),spotRight=Vector(1,0,0),below=Vector(0,0,-1)}
+SITE_OFFSETS={spotLeft=Vector(-1.1,0,-3.54),spotRight=Vector(1.1,0,-3.54),below=Vector(0,0,-1.42)}
 boardButtonIndex=0
-convertGlobalPosToBoard=noop
+convertGlobalPosToBoard=function(p)return p end
 Campaign={}
 options={campaign=true,chapter=1}
 Hotseat={actor=function(c) return c end,log=noop}
 doneLoading=true
 function isSeated() return true end
 function getPlayerName(c) return c end
-function getAvailableArcheologist() return {setPositionSmooth=noop} end
+local moves,grants,notices=0,0,0
+local function closed()
+ return #buttons==4 and not Campaign.planePrompt
+end
+local available=true
+function getAvailableArcheologist()
+ if available then return {setPositionSmooth=function() moves=moves+1 end} end
+end
 printToAll=noop
+function broadcastToAll(msg)
+ assert(msg:find('Left%-click Take / Buy'))
+ notices=notices+1
+end
 local reward
-function deliverRewards(_,_,r) reward=r end
+function deliverRewards(_,_,r) grants=grants+1 reward=r end
 facedown=Vector(0,180,180)
-"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.finishPlane','function getSitePawns')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
+"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.planeAt','function getSitePawns')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
 for _,count in ipairs({4,7}) do
  local owner,removed,awards=nil,false,0
  local markers={}
@@ -887,16 +954,56 @@ for _,count in ipairs({4,7}) do
  end}
  for i=1,count do
   local color=count==7 and i%2==1 and 'Green' or 'Blue'
-  _G[buttons[3+i%2]](board,color)
-  assert(reward=='css' and #markers==count-i)
+  local click=_G[buttons[3+i%2]]
+  local m,g,n=moves,grants,notices
+  click(board,color)
+  assert(#buttons==7 and Campaign.planePrompt.color==color)
+  local choices=BoardSpaces.buttons
+  assert(choices.planeResources.label==(count==4 and '1 coin +\\n2 compasses' or '2 compasses'))
+  assert(choices.planeItem.label=='1 free item' and choices.planeCancel.label=='Cancel')
+  local right=camp.x-3.5
+  for j=5,7 do
+   local btn=choices[buttons[j]]
+   assert(btn.position.x-btn.width/1000>right)
+   right=btn.position.x+btn.width/1000
+   assert(right<camp.x+3.5)
+   assert(btn.position.z+btn.height/1000 < choices[buttons[3]].position.z-0.52)
+   assert(btn.position.z-btn.height/1000 > -28)
+  end
+  _G[buttons[6]](board,color=='Blue' and 'Green' or 'Blue')
+  click(board,color)
+  assert(#buttons==7)
+  _G[buttons[7]](board,color)
+  assert(closed())
+  componentUiLowered=true
+  click(board,color)
+  assert(closed())
+  componentUiLowered=false
+  click(board,color)
+  available=false
+  _G[buttons[5]](board,color)
+  assert(closed())
+  available=true
+  assert(#markers==count-i+1 and moves==m and grants==g and notices==n)
+  click(board,color)
+  local item=i%2==0
+  local choose=_G[buttons[item and 6 or 5]]
+  choose(board,color)
+  choose(board,color)
+  assert(closed() and #markers==count-i and moves==m+1)
+  if item then
+   assert(notices==n+1 and grants==g)
+  else
+   assert(notices==n and grants==g+1 and reward==(count==4 and 'css' or 'ss'))
+  end
   if i<count then assert(not removed and awards==0) else assert(removed and owner==color) end
  end
  for i=3,4 do
   _G[buttons[i]](board,'Blue')
-  assert(reward=='ss' and awards==1 and decked==(count==7))
+  assert(closed() and reward=='ss' and awards==1 and decked==(count==7))
  end
 end
-print('Chapter 1 camp repairs, final reward, deck ownership and restored camp passed')
+print('Chapter 1 on-board reward placement, cancellation, repairs, deck ownership and restored camp passed')
 """)
 
 LuaRuntime().execute("""

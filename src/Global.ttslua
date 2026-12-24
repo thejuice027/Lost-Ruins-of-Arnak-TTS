@@ -616,6 +616,7 @@ end
 function toggleComponentUiButton(buttonBlock, clickColor)
   if not doneLoading or (not isSeated(clickColor) and clickColor ~= 'Black') then return end
   componentUiLowered = not componentUiLowered
+  if componentUiLowered and Campaign and Campaign.planePrompt then Campaign.closePlaneReward() end
   for object, originals in pairs(componentUiObjects) do
     if object.isDestroyed() then
       componentUiObjects[object] = nil
@@ -883,6 +884,7 @@ function createBoardButtons(board)
   end
 
   board.clearButtons()
+  if options.campaign then Campaign.planePrompt = nil end
   BoardSpaces.board, BoardSpaces.buttons = board, {}
   BoardSpaces.moves, BoardSpaces.sites = {}, {}
   componentUiObjects[board] = nil
@@ -905,7 +907,7 @@ function createBoardButtons(board)
   for i, site in ipairs(data.lvl1) do
     local offset = (isSpiderTemple and (i == 4 or i == 8)) and SITE_OFFSETS.below or SITE_OFFSETS.right
     local moveName = addMoveButton(board, site.pos, SITE_OFFSETS.spotLvl1, offset, site.reward)
-    addSiteButton(board, site.pos, 1, i, moveName)
+    addSiteButton(board, site.pos, 1, i, moveName, site.doubleIdol)
   end
 
   -- lvl 2 site buttons
@@ -1081,18 +1083,74 @@ function Campaign.pawnDropped(pawn)
   end
 end
 
-function Campaign.finishPlane(color, center)
-  local site, plane
+-- Read the live tile and markers again when the player confirms the choice.
+function Campaign.planeAt(sitePos)
+  local center = sitePos + Vector(0, 1, 0.95)
+  local markers = SearchLib.inArea(center, nil, Vector(4, 3, 3), function(obj)
+    return obj.type == 'Tile' and obj.getName() == 'Repair' and not obj.held_by_color
+  end)
+  if #markers == 0 then return end
+  local repair = {markers=markers, resources='css'}
   for _, card in ipairs(SearchLib.inArea(center, nil, Vector(4, 3, 3), 'isCard')) do
     if card.hasTag('site1') then
       -- Both editions of the plane site are supported by Chapter 1 setup.
       local effect = card.getGMNotes()
-      if effect == 'cssv' or effect == 'ssi' then site = card end
+      if effect == 'cssv' or effect == 'ssi' then
+        repair.site = card
+        repair.resources = effect == 'ssi' and 'ss' or 'css'
+      end
     elseif card.getName() == 'Repaired Plane' then
-      plane = card
+      repair.plane = card
     end
   end
-  if site then site.destruct() end
+  return repair
+end
+
+function Campaign.closePlaneReward()
+  local prompt = Campaign.planePrompt
+  if not prompt then return end
+  Campaign.planePrompt = nil
+  local board = BoardSpaces.board
+  if not board or board.isDestroyed() then return end
+  -- Only remove the temporary buttons, from the end to preserve all other indices.
+  local buttons = board.getButtons() or {}
+  for i = #buttons, 1, -1 do
+    local b = buttons[i]
+    if prompt.choices[b.click_function] then board.removeButton(b.index) end
+  end
+end
+
+function Campaign.askPlaneReward(color, button, resources, sitePos)
+  if Campaign.planePrompt or componentUiLowered then return end
+  local prompt = {color=color, choices={}}
+  Campaign.planePrompt = prompt
+  local board = BoardSpaces.board
+
+  -- Leave the boot spaces and both + buttons clear. The choices sit in the
+  -- strip between Camp Compass and the supply bags, attached to the main board.
+  local function add(name, label, x, width, choice)
+    prompt.choices[name] = true
+    _G[name] = function(_, clickColor)
+      if Campaign.planePrompt ~= prompt or Hotseat.actor(clickColor) ~= color then return end
+      Campaign.closePlaneReward()
+      -- Reuse the original + to recheck the worker, space and live repairs.
+      if choice then _G[button](board, color, false, choice) end
+    end
+    board.createButton({
+      click_function=name, label=label, scale=INVERSE_BOARD_SCALE,
+      position=convertGlobalPosToBoard(sitePos + Vector(x, 0, -6.35)),
+      width=width, height=560, font_size=180,
+      tooltip=choice and 'Choose this reward and remove 1 repair token.' or 'Cancel without placing an archaeologist.'
+    })
+  end
+  add('planeResources', resources == 'ss' and '2 compasses' or '1 coin +\n2 compasses', -1.98, 1280, resources)
+  add('planeItem', '1 free item', 0.47, 1000, 'item')
+  add('planeCancel', 'Cancel', 2.46, 800)
+end
+
+function Campaign.finishPlane(color, repair)
+  if repair.site then repair.site.destruct() end
+  local plane = repair.plane
   local name = getPlayerName(color)
   if plane then
     plane.setLock(false)
@@ -1103,14 +1161,8 @@ function Campaign.finishPlane(color, center)
   end
 end
 
--- Count the actual markers on the plane so manual repairs and reloads stay in sync.
-function Campaign.repairPlane(color, sitePos)
-  local center = sitePos + Vector(0, 1, 0.95)
-  local markers = SearchLib.inArea(center, nil, Vector(4, 3, 3), function(obj)
-    return obj.type == 'Tile' and obj.getName() == 'Repair' and not obj.held_by_color
-  end)
-  if #markers == 0 then return end
-
+function Campaign.repairPlane(color, repair)
+  local markers = repair.markers
   -- Lift the top marker first to leave the overlapping rows in place.
   local top = markers[1]
   for i = 2, #markers do
@@ -1119,12 +1171,11 @@ function Campaign.repairPlane(color, sitePos)
   top.destruct()
   local left = #markers - 1
   if left == 0 then
-    Campaign.finishPlane(color, center)
+    Campaign.finishPlane(color, repair)
   else
     printToAll(getPlayerName(color) .. ' patches up the plane at Camp Compass. ' .. left ..
       (left == 1 and ' repair left.' or ' repairs left.'))
   end
-  return true
 end
 
 function BoardSpaces.availablePawn(playerColor, spotPos)
@@ -1182,18 +1233,79 @@ function BoardSpaces.addSpecialist(color)
   end
 end
 
-function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
+-- Only the worker + pays for discovery. A manual drop or a right-click
+-- leaves payment to the player for discounts, free actions and prepaid costs.
+local function payDiscovery(color, site)
+  local compasses = site.lvl == 1 and 3 or 6
+  local coins = site.extraCoins
+  local price = compasses .. " compasses" .. (coins > 0 and " and " .. coins .. " coins" or "")
+  local bags = PLAYER_VARS[color].resourceBags
+  local compassBag = getObjectFromGUID(bags.s)
+  local coinBag = coins > 0 and getObjectFromGUID(bags.c)
+  local trash = getObjectsWithAllTags({"Trash", color})[1]
+  -- Check both costs before touching either bag. The Professor's suitcase
+  -- is for artifacts and cannot pay for discoveries.
+  if not compassBag or compassBag.getQuantity() < compasses
+      or (coins > 0 and (not coinBag or coinBag.getQuantity() < coins)) or not trash then
+    broadcastToColor("Could not pay " .. price .. ". Right-click + to handle payment manually.", color, "Red")
+    return false
+  end
+
+  local paid = {}
+  for i = 1, compasses + coins do
+    local bag = i <= compasses and compassBag or coinBag
+    local token = bag.takeObject({smooth=false})
+    if not token then
+      for _,entry in ipairs(paid) do entry.bag.putObject(entry.token) end
+      broadcastToColor("Site payment failed. No resources spent.", color, "Red")
+      return false
+    end
+    paid[i] = {bag=bag, token=token}
+  end
+  for _,entry in ipairs(paid) do trash.putObject(entry.token) end
+  printToAll(getPlayerName(color) .. " pays " .. price .. " to discover a level " ..
+    (site.lvl == 1 and "I" or "II") .. " site.", "White")
+  return true
+end
+
+function attemptMove(playerColor, spotPos, sitePos, reward, campIndex, site, manualPayment, button, planeChoice)
   playerColor = Hotseat.actor(playerColor)
   local pawn = BoardSpaces.availablePawn(playerColor, spotPos)
   if not pawn then return end
 
+  local repair
+  if campIndex == 2 and options.campaign and options.chapter == 1 and playerColor ~= 'Red' then
+    repair = Campaign.planeAt(sitePos)
+    if repair and not planeChoice then
+      Campaign.askPlaneReward(playerColor, button, repair.resources, sitePos)
+      return
+    end
+    if planeChoice and (not repair or (planeChoice ~= 'item' and planeChoice ~= repair.resources)) then
+      printToAll(getPlayerName(playerColor) .. ', the camp has changed. Click + again.')
+      return
+    end
+  end
+
   -- search for site tile / idols and gain rewards
   if not campIndex then
-    local siteFound = false
-    for _, obj in ipairs(SearchLib.inArea(sitePos, nil, Vector(3, 1, 3))) do
+    local objects = SearchLib.inArea(sitePos, nil, Vector(3, 1, 3))
+    local discovering = site and BoardSpaces.sites[site.key] ~= nil
+    -- A manual tile may have landed since the last board refresh.
+    for _,obj in ipairs(objects) do
+      if obj.hasTag("site1") or obj.hasTag("site2") then discovering = false break end
+    end
+    if discovering then
+      if manualPayment then
+        printToAll(getPlayerName(playerColor) .. " handles the site cost manually. No resources deducted.", "White")
+      elseif not payDiscovery(playerColor, site) then
+        return
+      end
+    end
+    printToAll(getPlayerName(playerColor) .. ", remember to pay the travel cost.", "White")
+
+    for _, obj in ipairs(objects) do
       if obj.hasTag("site1") or obj.hasTag("site2") then
         deliverRewards(playerColor, obj)
-        siteFound = true
       elseif obj.hasTag("idol") then
         local delivered = true
         if not obj.is_face_down then
@@ -1213,11 +1325,6 @@ function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
         end
       end
     end
-
-    -- notify for discover costs
-    if not siteFound then
-      printToAll(getPlayerName(playerColor) .. " needs to pay costs for discovering a new site!", "White")
-    end
   end
 
   -- move pawn
@@ -1225,9 +1332,14 @@ function attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
   pawn.setPositionSmooth(spotPos:setAt("y", pawnY))
   if not campIndex then
     Campaign.claimEncounter(playerColor,sitePos)
-  elseif campIndex == 2 and options.campaign and options.chapter == 1 and playerColor ~= 'Red' then
-    -- The final repair still earns the coin. Later visits use the printed reward.
-    if Campaign.repairPlane(playerColor, sitePos) then reward = 'css' end
+  elseif repair then
+    Campaign.repairPlane(playerColor, repair)
+    if planeChoice == 'item' then
+      reward = nil
+      broadcastToAll(getPlayerName(playerColor) .. ' chose 1 free item. Left-click Take / Buy above the item you want.')
+    else
+      reward = repair.resources
+    end
   end
 
   -- if there's a reward defined (camp spots / dark tablets), gain it
@@ -1308,15 +1420,16 @@ function addMoveButton(board, sitePos, spotOffset, buttonOffset, reward, campInd
 
   local move = {pos=spotPos}
   BoardSpaces.moves[funcName] = move
-  _G[funcName] = function(_, playerColor)
+  _G[funcName] = function(_, playerColor, alt, planeChoice)
     if BoardSpaces.buttons[funcName].hidden then return end
-    move.pawn = attemptMove(playerColor, spotPos, sitePos, reward, campIndex)
+    move.pawn = attemptMove(playerColor, spotPos, sitePos, reward, campIndex, move.site, alt, funcName, planeChoice)
     if move.pawn then BoardSpaces.hide(funcName, true) end
   end
 
   board.createButton({
     click_function = funcName,
     label          = "+",
+    tooltip        = not campIndex and "For new sites, left-click to pay automatically or right-click to pay manually." or nil,
     position       = convertGlobalPosToBoard(spotPos + buttonOffset),
     scale          = INVERSE_BOARD_SCALE,
     font_size      = 450,
@@ -1326,9 +1439,11 @@ function addMoveButton(board, sitePos, spotOffset, buttonOffset, reward, campInd
   return funcName
 end
 
-function addSiteButton(board, sitePos, lvl, index, moveName)
+function addSiteButton(board, sitePos, lvl, index, moveName, doubleIdol)
   local site = {key=lvl..':'..index, pos=sitePos, lvl=lvl, moveName=moveName,
     only=getBoardFuncName(), both=getBoardFuncName()}
+  site.extraCoins = doubleIdol and 2 or 0 -- Owl Temple, upper level I row
+  BoardSpaces.moves[moveName].site = site
   BoardSpaces.sites[site.key] = site
   local guardianPos = sitePos + SITE_OFFSETS.guardian
 
@@ -1380,7 +1495,7 @@ Campaign.rewards = {
 
 -- The tracker is a physical tile. Only include rewards the players report earning.
 Campaign.earned = {
-  {'2118','Repaired Plane'}, {'2113',"Kutil's Diary"}, {'2110','Notes on Guardians'},
+  {'2118','Repaired Plane'}, {'2113',"Kutil's Diary"}, {'2110','Notes on Guardians',coopOnly=true},
   {'2106','Soda Pop'}, {'2201','Owl Idol'}, {'2112','Radio Transceiver'},
   {'2115','Saddle'}, {'2108','Map to the Temple'}, {'2104','Improvised Weapon'},
   {'2116','Wicker Cart'}, {'2117','Spectacles'}, {'2107','Dinghy'},
@@ -1572,6 +1687,10 @@ do
   local checkY={1441,1478,1514,1551}
   local function checked(bits,row)
     return math.floor(bits/2^(row-1))%2==1
+  end
+
+  function Campaign.wonChapterOne(sheet)
+    return sheet and sheet[1] and checked(sheet[1].checks or 0,1)
   end
 
   function Campaign.pathMap()
@@ -1927,6 +2046,10 @@ function Campaign.history(picker,uiTable)
   for i,entry in ipairs(Campaign.earned) do
     add('Idol','earned'..entry[1],entry[2],10+((i-1)%2)*178,34+math.floor((i-1)/2)*25,176)
   end
+  rows[#rows+1]={tag='Text',attributes={id='soloGuardianHint',active=false,
+    text='Won Chapter 1? Check its Goal in Story paths to add Notes on Guardians to the item deck.',
+    rectAlignment='UpperLeft',alignment='MiddleLeft',height=36,fontSize=13,
+    resizeTextForBestFit=true,resizeTextMinSize=11,resizeTextMaxSize=13,raycastTarget=false}}
   add('Text','plotLabel','Separate plot numbers with commas',12,267,338)
   add('Text','pastLabel','Previously earned',12,296,138)
   add('Text','newLabel','New this chapter',12,330,138)
@@ -2075,6 +2198,11 @@ function Campaign.showFinalCode()
   UI.setAttribute('codeHint','active',true)
 end
 
+-- Keep the original reward indices for campaign codes, even when solo skips a card.
+function Campaign.rewardAvailable(n, i, entry, coop)
+  return n>1 and i<=3*n-1 and (not entry.coopOnly or coop)
+end
+
 function Campaign.readHistory(n,target)
   local options=target or options
   options.unlocked,options.plotCards={},{}
@@ -2091,8 +2219,16 @@ function Campaign.readHistory(n,target)
       return false
     end
   end
+  local recipients = Campaign.plotRecipients()
+  -- Campaign book p. 13. A solo win adds this card to the market from
+  -- Chapter 2 onward, even though only co-op can earn it at the cliff.
+  if #recipients==1 and Campaign.wonChapterOne(options.sheet) then
+    options.unlocked['2110']=true
+  end
   for i,entry in ipairs(Campaign.earned) do
-    if i<=3*n-1 and checkToggle('earned'..entry[1]) then options.unlocked[entry[1]]=true end
+    if Campaign.rewardAvailable(n,i,entry,#recipients==2) and checkToggle('earned'..entry[1]) then
+      options.unlocked[entry[1]]=true
+    end
   end
   local used={}
   for _,field in ipairs({'pastPlots','newPlots'}) do
@@ -2109,7 +2245,6 @@ function Campaign.readHistory(n,target)
       if field=='newPlots' then table.insert(options.plotCards,id) else options.unlocked[id]=true end
     end
   end
-  local recipients = Campaign.plotRecipients()
   if #recipients ~= 2 then
     options.plotSeat = nil -- Campaign setup uses the sole player, even if they move from Red to Blue.
   elseif options.plotSeat ~= recipients[1] and options.plotSeat ~= recipients[2] then
@@ -2141,7 +2276,7 @@ do
           or "Use a main action or an effect that overcomes a guardian at a site. You cannot move a cliff guardian."},
         {"After battle", "Take the guardian. Read hidden text 11 for the owl"..players("", " and 27 for the eagle").."."},
         {"Round end", "Take 1 Fear for each of your research tokens sharing a space with a guardian."},
-        {"Camp Compass", "While repairs remain, either + gives 2 compasses and 1 coin and removes a repair. After the last repair, the camp gives just 2 compasses."},
+        {"Camp Compass", "Click either + and choose resources or 1 free item below the camp. Either choice removes 1 repair token. After the last repair, the camp gives just 2 compasses."},
         {"Antoinette", "She never discovers sites. Her research ignores the fog and the guardians on the track."}
       }
       rewards = {
@@ -2480,14 +2615,13 @@ function Campaign.styleHistory(playing)
   style('rewardFields',{width=820,height=480},{width=366})
   text('earnedTitle',24,66,390,true)
   if playing then UI.setAttribute('earnedTitle','offsetXY','12 -6') end
-  for i,entry in ipairs(Campaign.earned) do
-    local col,row=(i-1)%2,math.floor((i-1)/2)
+  for _,entry in ipairs(Campaign.earned) do
     local id='earned'..entry[1]
-    style(id,{offsetXY=(22+col*198)..' '..(-96-row*28),width=198,height=26},
-      {offsetXY=(10+col*178)..' '..(-34-row*25),width=176,height=24})
+    style(id,{width=198,height=26},{width=176,height=24})
     style(id..'Label',{width=172,fontSize=15,color=SETUP_LABEL_COLOR},
       {width=150,fontSize=13,color='#203648'})
   end
+  style('soloGuardianHint',{width=384,color=SETUP_LABEL_COLOR},{width=342,color='#244D65'})
   text('plotLabel',430,66,364,true)
   for i,id in ipairs({'pastPlots','newPlots','plotSeat'}) do
     local y=97+(i-1)*40
@@ -2521,7 +2655,9 @@ end
 function Campaign.historyLayout(n)
   local playing=round>0
   local history=n>1
-  local chooseRecipient=history and #Campaign.plotRecipients()==2
+  local players=#Campaign.plotRecipients()
+  local coop=history and players==2
+  local soloHint=history and players==1
   Campaign.styleHistory(playing)
   UI.setAttribute('scenarioNumber','text','Chapter '..n)
   UI.setAttribute('rewardFields','active',true)
@@ -2538,17 +2674,33 @@ function Campaign.historyLayout(n)
   for _,id in ipairs({'earnedTitle','plotLabel','pastLabel','newLabel','pastPlotsFrame','newPlotsFrame'}) do
     UI.setAttribute(id,'active',history)
   end
-  UI.setAttribute('recipientLabel','active',chooseRecipient)
-  UI.setAttribute('plotSeatFrame','active',chooseRecipient)
+  UI.setAttribute('recipientLabel','active',coop)
+  UI.setAttribute('plotSeatFrame','active',coop)
   for i=1,4 do UI.setAttribute('rescue'..i,'active',n>=3) end
   UI.setAttribute('rescueLabel','active',n>=3)
+  local visibleRewards=0
   for i,entry in ipairs(Campaign.earned) do
-    UI.setAttribute('earned'..entry[1],'active',history and i<=3*n-1)
+    local id='earned'..entry[1]
+    local visible=Campaign.rewardAvailable(n,i,entry,coop)
+    UI.setAttribute(id,'active',visible)
+    if visible then
+      local col,row=visibleRewards%2,math.floor(visibleRewards/2)
+      local x=playing and 10+col*178 or 22+col*198
+      local y=playing and 34+row*25 or 96+row*28
+      UI.setAttribute(id,'offsetXY',x..' '..-y)
+      visibleRewards=visibleRewards+1
+    end
+  end
+  local rewardRows=math.ceil(visibleRewards/2)
+  UI.setAttribute('soloGuardianHint','active',soloHint)
+  if soloHint then
+    local offset=playing and '12 '..-(36+25*rewardRows) or '24 '..-(96+28*rewardRows)
+    UI.setAttribute('soloGuardianHint','offsetXY',offset)
   end
   UI.setAttribute('openStoryMap','active',history)
   UI.setAttribute('storyMap','active',playing)
   UI.setAttribute('plotLabel','text',playing and 'Separate plot numbers with commas' or 'Plot numbers (separate with commas)')
-  local rescueY=chooseRecipient and 218 or 196
+  local rescueY=coop and 218 or 196
   UI.setAttribute('rescueLabel','fontSize',playing and 13 or 17)
   UI.setAttribute('rescueLabel','fontStyle',playing and 'Normal' or 'Bold')
   UI.setAttribute('rescueLabel','color',playing and '#203648' or SETUP_LABEL_COLOR)
@@ -2567,13 +2719,13 @@ function Campaign.historyLayout(n)
   -- Compact the in-game journal to fit the current chapter.
   local y=0
   if history then
-    y=40+25*math.ceil((3*n-1)/2)
+    y=40+25*rewardRows+(soloHint and 36 or 0)
     UI.setAttribute('plotLabel','offsetXY','12 '..-y)
     y=y+28
     for i,id in ipairs({'pastPlotsFrame','newPlotsFrame','plotSeatFrame'}) do
       UI.setAttribute(id,'offsetXY','-12 '..-y)
       UI.setAttribute(({'pastLabel','newLabel','recipientLabel'})[i],'offsetXY','12 '..-(y+2))
-      if i<3 or chooseRecipient then y=y+34 end
+      if i<3 or coop then y=y+34 end
     end
   end
   if n>=3 then
@@ -7049,7 +7201,14 @@ function deliverRewards(playerColor, obj, str)
         broadcastToAll(p .. " does not get a Fear card due to an active Miner's Helmet.")
       end
     elseif reward == 'd' then
-      PlayermatApi.drawCard(playerColor)
+      local drawn, reason = PlayermatApi.drawCard(playerColor)
+      if drawn then
+        broadcastToAll(p .. ' draws 1 card from their deck.')
+      elseif reason == 'empty' then
+        broadcastToAll(p .. ' has no cards left in their deck. No card drawn.')
+      else
+        broadcastToAll(p .. ' needs to draw 1 card manually. The automatic draw failed.')
+      end
     end
   end
 
@@ -9942,6 +10101,7 @@ function rivalTurnButton(buttonZone, clickColor, alt)
   end
   local zone = getRivalButtonZone(color)
   if not zone or buttonZone.getGUID() ~= zone.getGUID() then return end
+  if Campaign and Campaign.planePrompt then Campaign.closePlaneReward() end
   remindToFlipTent(color)
   rivalBusy = true
   startLuaCoroutine(Global, options.campaign and 'campaignEndTurnCoroutine' or 'rivalTurnCoroutine')

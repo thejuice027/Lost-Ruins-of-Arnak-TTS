@@ -1090,6 +1090,121 @@ assert(rivals==6 and table.concat(announced,',')=='Green,Blue')
 print('Co-op Hotseat opening, table and native turns, rival, passes and round review passed')
 """)
 
+# Exercise the real + callbacks, including payment before rewards and campaign encounters.
+mat_source=(Path(__file__).resolve().parents[1]/'src/playermat/PlayermatApi.ttslua').read_text(encoding='utf8')
+LuaRuntime().execute("""
+local vec={}
+function Vector(x,y,z) return setmetatable({x=x,y=y,z=z},vec) end
+vec.__add=function(a,b)return Vector(a.x+b.x,a.y+b.y,a.z+b.z)end
+vec.__sub=function(a,b)return Vector(a.x-b.x,a.y-b.y,a.z-b.z)end
+vec.__index={setAt=function(v,k,n)v[k]=n return v end}
+local function noop()end
+local function same(v)return v end
+local messages, objects, deck, blocked, noPawn, failAt
+local balance, trashed, moves, encounters, draws, fears, jewels
+local function log(m)messages[#messages+1]=m end
+local function saw(s)return table.concat(messages," "):find(s,1,true)~=nil end
+local printToAll,broadcastToAll,broadcastToColor=log,log,function(m,c)assert(c=='Blue') log(m)end
+local Hotseat={actor=function()return 'Blue' end,log=noop}
+local getPlayerName=same
+local PLAYER_VARS={Blue={resourceBags={s='s',c='c'}}}
+local function getObjectFromGUID(k)
+ return {getQuantity=function()return balance[k] end,takeObject=function()
+  if balance[k]==failAt then return end
+  assert(balance[k]>0)
+  balance[k]=balance[k]-1
+  return k
+ end,putObject=function(token)assert(token==k) balance[k]=balance[k]+1 end}
+end
+local function getObjectsWithAllTags(tags)
+ assert(tags[1]=='Trash' and tags[2]=='Blue')
+ return {{putObject=function(k)trashed=trashed+1 end}}
+end
+local Campaign={claimEncounter=function(c)assert(c=='Blue') encounters=encounters+1 end}
+local doneLoading=true
+local function isSeated(c)return c=='Blue' end
+local function getAvailableArcheologist()
+ if not noPawn then return {setPositionSmooth=function()moves=moves+1 end} end
+end
+local SearchLib={inArea=function()return objects end,atPosition=function(_,kind)
+ if kind=='isPawnOrBlocked' then return blocked and {{hasTag=function()return true end}} or {} end
+ assert(kind=='isCardOrDeck')
+ return {deck}
+end}
+local PlayermatApi={getZonePosition=function(c,z) assert(c=='Blue' and z=='Deck')return {} end}
+local function getFearCard(c)assert(c=='Blue') fears=fears+1 end
+local function hasMinersHelmetActive()return false end
+local function gainResource(k,c)assert(c=='Blue' and k=='j') jewels=jewels+1 end
+local RESOURCE_LABELS={j='jewel'}
+local function listToText(l)return table.concat(l,', ')end
+local BoardSpaces={moves={},sites={},buttons={}}
+function BoardSpaces.hide(n)BoardSpaces.buttons[n].hidden=true end
+local board={createButton=function(b) BoardSpaces.buttons[b.click_function]=b end}
+local convertGlobalPosToBoard=same
+local boardButtonIndex=0
+local pawnY=2
+local options={campaign=true,chapter=1}
+"""+mat_source[mat_source.index('  function PlayermatApi.drawCard('):mat_source.index('  function PlayermatApi.getZonePosition(')]+part(
+ 'MAIN_BOARD_DATA ', 'solo                        = {')+part('function BoardSpaces.availablePawn(', 'function getSitePawns(')+part(
+ 'function getBoardFuncName()', 'function convertGlobalPosToBoard(')+part('TEXT_REWARDS = {','local function getRivalButtonZone(')+"""
+local function reset(s,c,map)
+ balance={s=s,c=c}
+ messages,objects,deck={}, {}, nil
+ blocked,noPawn,failAt=false,false,nil
+ trashed,moves,encounters,draws,fears,jewels=0,0,0,0,0,0,0
+ local data=MAIN_BOARD_DATA[map or 'base']
+ local isSpiderTemple=map=='spider'
+"""+part('  -- camp site buttons','  -- buy buttons')+"""
+end
+local function click(key,alt)
+ local name=BoardSpaces.sites[key].moveName
+ _G[name](board,'Green',alt)
+end
+for _,map in ipairs({'base','spider','owl'}) do
+ reset(9,4,map)
+ click('1:1')
+ click('1:1')
+ assert(balance.s==6 and moves==1 and saw('3 compasses') and saw('travel cost'))
+ click('2:1')
+ assert(balance.s==0 and balance.c==4 and trashed==9 and encounters==2 and saw('6 compasses'))
+end
+reset(3,1,'owl')
+click('1:5')
+assert(moves==0 and trashed==0 and balance.s==3 and balance.c==1 and saw('2 coins'))
+balance.c=2
+click('1:5')
+assert(moves==1 and balance.s==0 and balance.c==0 and trashed==5)
+reset(2,0)
+objects={{hasTag=function(t)return t=='idol' end,getGMNotes=function()error('reward before payment')end}}
+click('1:1')
+assert(moves==0 and encounters==0 and balance.s==2 and saw('Right-click'))
+objects={}
+click('1:1',true)
+assert(moves==1 and encounters==1 and trashed==0 and saw('manually') and saw('travel cost'))
+reset(6,0)
+noPawn=true
+click('2:1')
+noPawn,blocked=false,true
+click('2:1')
+blocked,failAt=false,4
+click('2:1')
+assert(balance.s==6 and moves==0 and trashed==0 and encounters==0 and saw('payment failed'))
+-- A manually placed site is a revisit even before the board scan runs.
+reset(6,0)
+objects={{hasTag=function(t)return t=='site1'end,getGMNotes=function()return 'fdj'end}}
+deck={deal=function(n,c)assert(n==1 and c=='Blue')draws=draws+1 return true end}
+click('1:1')
+assert(balance.s==6 and moves==1 and trashed==0 and draws==1 and fears==1 and jewels==1)
+assert(saw('draws 1 card') and saw('Fear card') and saw('1 jewel') and not saw('manually'))
+messages,deck={},nil
+deliverRewards('Blue',nil,'d')
+assert(saw('No card drawn') and not saw('draws 1 card'))
+messages,deck={},{deal=function()return false end}
+deliverRewards('Blue',nil,'d')
+assert(saw('draw 1 card manually') and not saw('draws 1 card'))
+print('Discovery costs, travel reminders, manual payments, revisits and reward draws passed')
+""")
+
 # Exercise the board button callbacks and live piece scan on each board layout.
 LuaRuntime().execute("""
 local vec={}

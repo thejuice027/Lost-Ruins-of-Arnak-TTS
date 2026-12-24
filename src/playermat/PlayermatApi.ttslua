@@ -48,9 +48,8 @@ do
   function PlayermatApi.drawCard(playerColor)
     local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
     local searchResult = SearchLib.atPosition(deckPos, "isCardOrDeck")
-    if #searchResult > 0 then
-      searchResult[1].deal(1, playerColor)
-    end
+    if not searchResult[1] then return false, "empty" end
+    return searchResult[1].deal(1, playerColor)
   end
 
   function PlayermatApi.getZonePosition(matColor, zoneName)
