@@ -27,21 +27,25 @@ function onLoad()
   buttonParameters.label          = "N"
   buttonParameters.position       = { 0, 1, -2.50 }
   buttonParameters.click_function = "attachNorth"
+  buttonParameters.tooltip = "Attach a tooth on the north side.\nRight-click the wheel rim > Unattach Teeth"
   self.createButton(buttonParameters)
 
   buttonParameters.label = "E"
   buttonParameters.position = { -1, 1, -3 }
   buttonParameters.click_function = "attachEast"
+  buttonParameters.tooltip = "Attach a tooth on the east side.\nRight-click the wheel rim > Unattach Teeth"
   self.createButton(buttonParameters)
 
   buttonParameters.label = "S"
   buttonParameters.position = { 0, 1, -3.5 }
   buttonParameters.click_function = "attachSouth"
+  buttonParameters.tooltip = "Attach a tooth on the south side.\nRight-click the wheel rim > Unattach Teeth"
   self.createButton(buttonParameters)
 
   buttonParameters.label = "W"
   buttonParameters.position = { 1, 1, -3 }
   buttonParameters.click_function = "attachWest"
+  buttonParameters.tooltip = "Attach a tooth on the west side.\nRight-click the wheel rim > Unattach Teeth"
   self.createButton(buttonParameters)
 end
 

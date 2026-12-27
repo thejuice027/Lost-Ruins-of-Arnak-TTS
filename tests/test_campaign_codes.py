@@ -35,7 +35,7 @@ function getSeatedPlayers() local r={} for _,c in ipairs(COLOR_LIST) do if Playe
 function broadcastToAll(m) table.insert(messages,m) end
 function printToAll(m) table.insert(chat,m) end
 function startLuaCoroutine(g,n) assert(_G[n]()==1) end
-Wait={frames=function(fn) fn() end}
+Wait={frames=function(fn) fn() end,condition=function(fn,ready) assert(ready()) fn() end}
 local xml={}
 UI={
  setAttribute=function(id,k,v) assert(attrs[id],id) attrs[id][k]=v end,
@@ -55,7 +55,7 @@ function register(list)
   if node.children then register(node.children) end
  end
 end
-"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
+"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('function Campaign.trackAchievement','-- Chapter 2 begins')+part('function Campaign.weaponActive()', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
 local page=leaderSetupPage(xml)
 table.insert(xml,page)
 register(xml)
@@ -95,12 +95,20 @@ do
  options={campaign=false}
  Campaign.startGuide(true)
  setupButtons()
- assert(#buttons==2 and buttons[2].label=='Hide UI')
+ assert(#buttons==3 and buttons[2].label=='Hide UI' and buttons[3].label=='Scores')
+ assert(buttons[3].click_function=='toggleScoreboardButton' and buttons[3].position[1]~=buttons[2].position[1])
  buttons={}
  options.campaign=true
  setupButtons()
  local toggle,info=buttons[2],buttons[3]
- assert(#buttons==3 and info.label=='Campaign Info' and info.click_function=='openCampaignInfo')
+ assert(#buttons==4 and buttons[4].label=='Scores' and info.label=='Campaign Info' and info.click_function=='openCampaignInfo')
+ assert(not checkToggle('preview1') and not checkToggle('time1'))
+ options.scorePreview=checkToggle('preview1')
+ buttons={}
+ setupButtons()
+ assert(not options.scorePreview and #buttons==3 and buttons[3].label=='Campaign Info')
+ clickSetupIdol(nil,nil,'preview1Hit')
+ assert(checkToggle('preview1'))
  assert(info.position[1]==toggle.position[1] and info.position[2]==toggle.position[2])
  assert(info.position[3]<toggle.position[3])
  for n=1,6 do
@@ -108,6 +116,14 @@ do
    for _,coop in ipairs({false,true}) do
     options={campaign=true,chapter=n,chapterMode=mode}
     seatedPlayerColors=coop and {'Blue','Green','Red'} or {'Blue','Red'}
+    if n>1 then
+     for _,entry in ipairs({{}, {score='',checks=2}, {score='-3',checks=1}, {score='-10',checks=1}, {score=-10,checks=15}}) do
+      options.sheet={[n-1]=entry}
+      Campaign.startGuide(true)
+      for i=1,6 do assert(not attrs['guideBlueRow'..i..'Label'].text:find('loss')) end
+     end
+     options.sheet={[n-1]={score='-10',checks=14}}
+    end
     Campaign.startGuide(true)
     assert(attrs.guideBlueFrame.active and attrs.guideBlue.visibility=='Blue')
     assert(attrs.guideGreenFrame.active==coop and not attrs.guideYellowFrame.active and not attrs.guideRed)
@@ -145,7 +161,19 @@ do
        assert(label=='Overcome' and rule:find('or an effect') and not rule:find('twice'))
       end
      end
-     if tab==3 and n==1 then assert(attrs.guideBlueRow2Body.text:find(coop and '14 coins' or '7 coins')) end
+     if tab==3 then
+      assert(count==6 and attrs.guideBlueRow4Label.text=='Automatic tracking')
+      assert(attrs.guideBlueRow4Body.text:find('Click an achievement'))
+      assert(attrs.guideBlueRow5Body.text:find('without playing it'))
+      assert(attrs.guideBlueRow6Body.text:find('Calculate Scores'))
+      if n==1 then
+       assert(attrs.guideBlueRow2Body.text:find(coop and '14 coins' or '7 coins'))
+       assert(attrs.guideBlueRow2Body.text:find('Special Delivery'))
+       assert(attrs.guideBlueRow5Body.text:find('Soda Pop'))
+      end
+      if n==1 or n==5 then assert(attrs.guideBlueRow4Body.text:find('click - to undo',1,true)) end
+      if n==6 then assert(attrs.guideBlueRow6Body.text:find('achievement points')) end
+     end
      if coop then assert(attrs.guideGreenRow1Body.text==goal) end
     end
     closeChapterRules(Player.Blue)
@@ -222,7 +250,7 @@ end
 showManualChoices()
 assert(selectedLeader('Blue')=='Random' and selectedLeader('Green')=='Random')
 assert(pickers.manualChoiceBlue.children[12].value=='Random')
-assert(attrs.continueMenu.width==820 and attrs.continueMenu.height==480)
+assert(attrs.continueMenu.width==1600 and attrs.continueMenu.height==684)
 Campaign.layout()
 assert(attrs.historyButton.active and attrs.plotSeatFrame.active)
 assert(attrs.continueMenuTitle.text=='Choose Chapter' and attrs.historyButton.text=='Custom Chapter Settings')
@@ -323,6 +351,243 @@ campaignCodeDone()
 assert(attrs.continueMenu.active and not attrs.historyPanel.active and #messages==0 and options.chapter==2)
 makeCampaignCode()
 assert(not options.lastCampaignCode and #chat==0)
+-- Every chapter can be tracked in the guide or via earned cards.
+do
+ local original,oldSeats=options,seatedPlayerColors
+ Vector=function(x,y,z)return {x=x,y=y,z=z} end
+ SearchLib={atPosition=function()return {} end,inArea=function()return {} end}
+ MAIN_BOARD_DATA={base={lvl1={},lvl2={}}}
+ local noPieces=function()return {} end
+ local guarded=false
+ Campaign.guarded=function()return guarded end
+ getBoardData=function()return {lvl1={{},{},{},{},{},{},{},{}},lvl2={{},{},{},{}}} end
+ PLAYER_VARS={Blue={allZoneGuid='B',playAreaZoneGuid='PB'},Green={allZoneGuid='G',playAreaZoneGuid='PG'}}
+ local groups,zones={},{}
+ getObjectsWithTag=function(tag)return groups[tag] or {} end
+ getObjectFromGUID=function(id)return {getObjects=function()return zones[id] or {} end} end
+ getLocalIdolSlotPositions=noPieces
+ RESEARCH_TRACK_DATA={[5]={rows={{z=4},{z=1},{z=-3},{z=-7},{z=-11},{z=-18}}},[6]={site1pos={10,2,-11}}}
+ local function piece(name,x,z,tag)
+  return {type='Card',getName=function()return name end,getPosition=function()return Vector(x,2,z)end,
+    isSmoothMoving=function() return false end,hasTag=function(t)return tag==t end}
+ end
+ groups.campaign={piece('Professor Kutil',9,6),piece('Professor Kutil',12,6)}
+ groups.idol={piece('',9,-5),piece('',12,-5),piece('',14,-15),piece('',17,-15)}
+ seatedPlayerColors={'Blue','Green','Red'}
+ for n=1,6 do
+  options={campaign=true,chapter=n,researchTrack=Campaign.tracks[n],chapterMode='Normal',unlocked={},playerBoards={},expansions={}}
+  Campaign.journal=nil
+  Campaign.startGuide(false)
+  showChapterRules(Player.Blue,'3')
+  assert(attrs.guideBlueRow1Hit.active and attrs.guideBlueRow1Mark.active)
+  toggleAchievement(Player.Blue,'1')
+  assert(attrs.guideGreenRow1Mark.color=='#FFFFFF')
+  local first=Campaign.achievementId(1)
+  assert(options.achievements[first])
+  if n==1 then assert(first=='2118' and Campaign.achievementId(2)=='2106' and Campaign.achievementId(3)=='2201') end
+  round=Campaign.lastRound()-1
+  local standings={{color='Green',total=63,templeOrder=1},{color='Red',total=67,templeOrder=3},{color='Blue',total=58,templeOrder=2}}
+  local cards={['2113']=true,['2110']=true,[Campaign.achievementId(3)]=true}
+  Campaign.recordFinalScore(standings,cards)
+  assert(not Campaign.journal)
+  round=round+1
+  Campaign.finish()
+  local entry=Campaign.journal.sheet[n]
+  assert(entry.score=='' and entry.checks==2)
+  Campaign.recordFinalScore(standings,cards)
+  local result=n==6 and '1.5' or '-6.5'
+  assert(entry.score==result and entry.checks==11 and attrs['sheetScore'..n].text==result)
+  assert(messages[#messages]:find('Chapter '..n..' won'))
+  assert(entry.checks==11 and entry.score==result)
+  if n<6 then assert(checkToggle('earned'..first) and checkToggle('earned'..Campaign.achievementId(3))) end
+  markChapterBox(nil,nil,'check_'..n..'_3')
+  assert(entry.checks==15 and entry.score==(n==6 and '5.5' or result))
+  markChapterBox(nil,nil,'check_'..n..'_1')
+  assert(messages[#messages]:find('Chapter '..n..' lost'))
+  assert(entry.checks==14 and entry.score=='-10')
+  Campaign.recordFinalScore(standings,cards)
+  assert(entry.checks==14 and entry.score=='-10')
+  markChapterBox(nil,nil,'check_'..n..'_1')
+  toggleAchievement(Player.Green,'3')
+  Campaign.recordFinalScore(standings,cards)
+  assert(entry.checks==7 and entry.score==(n==6 and '0.5' or result))
+  editChapterScore(nil,'12','sheetScore'..n)
+  Campaign.recordFinalScore(standings,cards)
+  assert(entry.score=='12')
+  -- An unmet goal defaults to an accepted loss even with a better VP total.
+  Campaign.journal=nil
+  guarded=true
+  standings[1].templeOrder=9
+  standings[1].total=100
+  local originalIdols=groups.idol
+  groups.idol={}
+  Campaign.recordFinalScore(standings,cards)
+  assert(Campaign.journal.sheet[n].score=='-10' and Campaign.journal.sheet[n].checks%2==0)
+  assert(messages[#messages]:find('Chapter '..n..' lost'))
+  guarded=false
+  groups.idol=originalIdols
+ end
+ options={campaign=true,chapter=2,unlocked={}}
+ Campaign.journal=nil
+ round=4
+ Campaign.recordFinalScore({{color='Blue',total=66,guardian=15,templeOrder=1},{color='Red',total=60}},{})
+ assert(Campaign.journal.sheet[2].score=='6' and Campaign.journal.sheet[2].checks==5 and checkToggle('earned2115'))
+ assert(not Campaign.goalMet({{color='Red',templeOrder=1},{color='Blue',templeOrder=2}},1))
+ -- Check real board predicates, including achievements that disappear by scoring.
+ Campaign.journal=nil
+ local function begin(n,coop)
+  groups,zones={},{}
+  round=1
+  options={campaign=true,chapter=n,chapterMode='Normal',researchTrack=Campaign.tracks[n]}
+  seatedPlayerColors=coop and {'Blue','Green','Red'} or {'Blue','Red'}
+  Campaign.startGuide(false)
+  showChapterRules(Player.Blue,'3')
+ end
+ -- The two purchase counters share the values used by scripted purchases.
+ for _,coop in ipairs({false,true}) do
+  for _,n in ipairs({1,5}) do
+   begin(n,coop)
+   local row=n==1 and 2 or 1
+   local key=n==1 and 'itemCoins' or 'marketCount'
+   local limit=(n==1 and 7 or 6)*(coop and 2 or 1)
+   local reward=Campaign.achievementId(row)
+   local prefix='guideBlueRow'..row
+   local function adjust(who,action)
+    local id='guide'..who..'Row'..row..action
+    _G[attrs[id].onClick](Player[who],nil,id)
+   end
+   assert(attrs[prefix..'More'].active and not attrs[prefix..'Less'].interactable)
+   assert(attrs[prefix..'Hit'].width==538 and attrs[prefix..'Body'].width==386)
+   assert(not attrs['guideBlueRow'..(3-row)..'More'].active)
+   adjust('Blue','Less')
+   assert((options[key] or 0)==0)
+   if coop then showChapterRules(Player.Green,'3') end
+   adjust('Blue','More')
+   assert(options[key]==1 and attrs[prefix..'Label'].text:find('1 / '..limit))
+   if coop then assert(attrs['guideGreenRow'..row..'Label'].text==attrs[prefix..'Label'].text) end
+   showChapterRules(Player.Blue,'1')
+   assert(not attrs[prefix..'More'].active and attrs[prefix..'Body'].width==466)
+   adjust('Blue','More')
+   assert(options[key]==1)
+   options[key]=limit-1
+   Campaign.startGuide(false)
+   showChapterRules(Player.Blue,'3')
+   if coop then showChapterRules(Player.Green,'3') end
+   local originalPut=Campaign.putOnDeck
+   Campaign.putOnDeck=function() error('Manual progress must leave the card in place') end
+   local prior=#chat
+   adjust(coop and 'Green' or 'Blue','More')
+   adjust('Blue','More')
+   assert(options[key]==limit and options.achievements[reward] and #chat==prior+1)
+   assert(chat[#chat]:find(n==1 and 'Soda Pop' or "Jeweler's Loupe",1,true))
+   assert(chat[#chat]:find(coop and "either player's deck" or 'your deck',1,true))
+   assert(chat[#chat]:find('without playing it',1,true) and chat[#chat]:find('Click - to undo',1,true))
+   assert(not attrs[prefix..'More'].interactable and attrs[prefix..'Less'].interactable)
+   Campaign.checkAchievements()
+   assert(#chat==prior+1)
+   adjust('Blue','Less')
+   assert(options[key]==limit-1 and options.achievements[reward]==nil)
+   Campaign.journal={sheet={[n]={checks=0}}}
+   adjust('Blue','More')
+   assert(#chat==prior+2 and options.achievements[reward])
+   adjust('Blue','Less')
+   assert(options[key]==limit-1 and options.achievements[reward]==nil)
+   Campaign.journal=nil
+   for _,mark in ipairs({true,false}) do
+    Campaign.setAchievement(row,mark)
+    adjust('Blue','More')
+    assert(attrs[prefix..'Less'].interactable)
+    adjust('Blue','Less')
+    assert(options[key]==limit-1 and options.achievements[reward]==mark)
+   end
+   options.achievements[reward]=nil
+   Campaign.putOnDeck=originalPut
+   options[key]=limit
+   Campaign.checkAchievements()
+   adjust('Blue','Less')
+   assert(options[key]==limit and options.achievements[reward])
+   options.lastCampaignCode='saved'
+   showChapterRules(Player.Blue,'3')
+   assert(not attrs[prefix..'More'].active and not attrs[prefix..'Less'].active)
+  end
+ end
+ print('Shared manual purchase progress, undo, bounds and reward checks passed')
+ local function pile(tag,count)
+  local list={}
+  for i=1,count do list[i]=piece('',50,i,tag) end
+  return list
+ end
+ begin(1,true)
+ groups.research={piece('Blue Magnifying Glass',9,6),piece('Green Magnifying Glass',12,6)}
+ zones.B,zones.G=pile('temple',1),pile('temple',1)
+ zones.B[1].getDescription=function()return '11' end
+ zones.G[1].getDescription=function()return '2' end
+ Campaign.checkAchievements()
+ assert(not options.achievements)
+ zones.G[1].getDescription=function()return '6' end
+ Campaign.checkAchievements()
+ assert(options.achievements['2201'])
+ begin(2,true)
+ zones.B,zones.G=pile('guardian',3),pile('guardian',3)
+ for _,obj in ipairs(pile('idol',3)) do table.insert(zones.B,obj) end
+ local slots=getLocalIdolSlotPositions
+ getLocalIdolSlotPositions=function()return {Vector(50,2,2)} end
+ boards.Blue.positionToWorld=function(p)return p end
+ boards.Green.positionToWorld=boards.Blue.positionToWorld
+ Campaign.checkAchievements()
+ assert(options.achievements['2115'] and not options.achievements['2108'])
+ getLocalIdolSlotPositions=slots
+ Campaign.checkAchievements()
+ assert(options.achievements['2108'])
+ begin(3,false)
+ zones.B=pile('guardian',4)
+ zones.B[4].is_face_down=true
+ zones.PB=pile('artifact',5)
+ getVpValue=function()return 1,'Artifact' end
+ for _,obj in ipairs(zones.PB) do obj.getGMNotes=function()return 'artifact' end end
+ Campaign.checkAchievements()
+ assert(options.achievements['2117'] and not options.achievements['2116'])
+ assert(attrs.guideBlueRow2Label.text:find('3 / 4'))
+ zones.PB={}
+ zones.B[4].is_face_down=false
+ Campaign.checkAchievements()
+ assert(options.achievements['2116'] and options.achievements['2117'])
+ begin(4,false)
+ round=5
+ groups.campaign={piece('Professor Kutil',9,6)}
+ zones.B=pile('guardian',4)
+ Campaign.checkAchievements()
+ assert(options.achievements['2207'] and not options.achievements['2203'])
+ round=4
+ Campaign.checkAchievements()
+ assert(options.achievements['2203'])
+ begin(5,false)
+ MAIN_BOARD_DATA.base.lvl1={{pos=Vector(-17,2,-11)},{pos=Vector(-10,2,-9)}}
+ local markers={piece('Fear',-17,-11),piece('Fear',-17,-11),piece('Fear',-10,-9)}
+ SearchLib.inArea=function()return markers end
+ groups.campaign={piece('Supply convoy',10,-11)}
+ groups.research={piece('Blue Magnifying Glass',10,-11)}
+ Campaign.checkAchievements()
+ assert(options.achievements['2210'] and not options.achievements['2111'])
+ table.insert(markers,piece('Fear',10,-11))
+ Campaign.checkAchievements()
+ assert(options.achievements['2111'])
+ begin(6,false)
+ groups.campaign={piece('Doctor Havran',10,-5)}
+ groups.research={piece('Blue Journal',17,-5)}
+ options.discoveredSites={['1:1']=true,['1:5']=true,['2:1']=true}
+ zones.B=pile('guardian',9)
+ Campaign.checkAchievements()
+ assert(options.achievements['2114'] and options.achievements['2212'] and options.achievements['2205'])
+ groups.idol={piece('',10,-5),piece('',18,-15)}
+ assert(Campaign.goalMet({{color='Blue',templeOrder=9}},1))
+ options.chapterMode='Arnakologist'
+ assert(not Campaign.goalMet({{color='Blue',templeOrder=9}},1))
+ options,seatedPlayerColors,Campaign.journal=original,oldSeats,nil
+ chat={}
+ print('Live team achievements, transient play areas, rescue timing and convoy markers passed')
+ print('All six chapter results, half points, losses, finale bonuses and shared achievements passed')
+end
 round=4 manualSeats=nil
 Campaign.finish()
 assert(#chat==0 and attrs.historyPanel.active and not attrs.campaignCodeFrame.active and attrs.generateCode.active and not attrs.loadCode.active)
@@ -354,7 +619,7 @@ assert(#chat==1 and attrs.campaignCode.text==code and options.chapter==2 and opt
 local data=Campaign.decode(' '..code..' ')
 assert(not pcall(Campaign.decode,code:lower()))
 assert(data.sheet[1].score=='-3.5' and data.sheet[2].score=='0' and data.sheet[3].score=='')
-assert(data.sheet[2].checks==9)
+assert(data.sheet[2].checks==11 and data.unlocked['2108'])
 assert(data.plotOrigins.p13==1 and data.plotOrigins.p21==1 and data.plotOrigins.p36==2)
 assert(attrs.sheetStars1.text=='13,21' and attrs.sheetStars2.text=='36,18')
 assert(data.chapter==3 and data.chapterMode=='Student' and data.plotSeat=='Green' and data.assistants[3])
@@ -393,9 +658,9 @@ campaignCodeDone()
 assert(not attrs.historyPanel.active and not setupInProgress)
 print('Menu order, inline Load Code, error handling and editable review passed')
 assert(options.chapter==3 and options.chapterMode=='Student' and Player.Blue.steam_name=='Alex' and Player.Green.steam_name=='Sam')
-assert(boards.Blue.getStateId()==9 and boards.Green.getStateId()==2)
+assert(boards.Blue.getStateId()==11 and boards.Green.getStateId()==11)
 assert(selectedLeader('Blue')=='Prospector' and selectedLeader('Green')=='Falconer')
-assert(not next(randomLeaderSeats))
+assert(manualLeaders.Blue==9 and manualLeaders.Green==2)
 assert(Campaign.readHistory(3) and options.unlocked['2112'] and options.unlocked['2213'] and options.unlocked['2102'] and options.plotCards[1]=='2121' and options.plotCards[2]=='2211')
 assert(options.plotSeat=='Green' and options.rescued[1]=='b22096')
 assert(messages[#messages]:find('Loaded Chapter 3',1,true))
@@ -446,6 +711,19 @@ for count=1,2 do
  end
 end
 print('All 36 chapter, difficulty and player combinations passed')
+-- A recorded loss with one achievement and a nonstandard score.
+do
+ Player.Green.seated=false
+ showCampaignHistory()
+ editCampaignCode(nil,'48_3WsjCo9lGOwl8l','campaignCode')
+ loadCampaignCode()
+ campaignCodeDone()
+ assert(options.chapter==4 and Campaign.readHistory(4))
+ assert(options.sheet[3].score=='-8' and options.sheet[3].checks==2)
+ assert(Campaign.hasLossPenalty(4) and not Campaign.hasLossPenalty(3))
+ savedChapterFourSheet=options.sheet
+ Player.Green.seated=true
+end
 local d=Campaign.decode('24_8TI047BU')
 assert(Campaign.encode(d)=='24_8TI047BU')
 d.chapter=6
@@ -464,11 +742,26 @@ for i,row in ipairs(d.sheet) do
  assert(restored.sheet[i].checks==row.checks and restored.sheet[i].score==row.score)
 end
 print('Compact map plots, card order, score limits and chapter origins passed')
+do
+ local previous=options
+ for n=2,6 do
+  for _,bits in ipairs({0,1,14,15}) do
+   local input=Campaign.decode('24_8TI047BU')
+   input.chapter=n
+   input.sheet={[n-1]={score='-10',checks=bits}}
+   options=Campaign.decode(Campaign.encode(input))
+   assert(Campaign.hasLossPenalty(n)==(bits%2==0))
+   assert(not Campaign.hasLossPenalty(n-1))
+  end
+ end
+ options=previous
+end
+print('Accepted losses and wins at -10 survived campaign code round trips')
 options.campaign=false
 showManualChoices()
 for _,choice in ipairs(pickers.manualChoiceBlue.children) do assert(choice.value~='Random') end
 assert(attrs.continueMenuTitle.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
-assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -118')
+assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -107' and attrs.manualRowGreen.offsetXY=='0 -159')
 options.campaign=true
 Player.Green.seated=false
 showManualChoices()
@@ -500,6 +793,7 @@ assert(options.unlocked['2110'],'Solo code with Chapter 1 goal must add Notes on
 print('Standard picker, solo custom settings, Done and Continue with edited rewards passed')
 -- Use the same seat resolution step as Continue, before the market reserves starting cards.
 TEST_VARS={defineSeated=false}
+options.leaders="choose"
 function wait() end
 local function resolve()
 """+part('  seatedPlayers = TEST_VARS.defineSeated and TEST_VARS.seatedPlayers or getSeatedPlayers()', '  local occupied = {}')+"""
@@ -578,7 +872,7 @@ for _,mode in ipairs({'Normal','Arnakologist'}) do
 end
 assert(locked['5f46af'])
 print('Chapter 2 supply positions and locked research overlay passed')
-"""+part('function Campaign.chapter()', 'function setupCampaignMisc()')+"""
+"""+part('function getLocalIdolSlotPositions(', 'function getGlobalPosForIdolSlot(')+part('function Campaign.chapter()', 'function setupCampaignMisc()')+"""
 options={chapter=3,chapterMode='Normal',researchTrack=1}
 RESEARCH_TRACK_DATA={}
 solo={acquiredStuffPositions={templeTileGold={-62.10,1.93,10.15}}}
@@ -646,9 +940,29 @@ PLAYER_VARS={Blue={},Green={}}
 local blockers={}
 BAG_GUIDS.blocking='blocking'
 local waveZ={-23.36,-19.26,-10.84,-6.02,2.38}
+local fearTiles=0
+-- Blue Baroness mat faces 180 degrees. The largest local x is leftmost.
+PlayermatApi.getPlayermats=function(color)
+ assert(color=='Blue')
+ return {
+  getSnapPoints=function()return {
+   {tags={'idol'},position=Vector(0.255,0,0)},
+   {tags={'idol'},position=Vector(1.524,0,0)},
+   {tags={'idol'},position=Vector(1.126,0,0)},
+   {tags={'idol'},position=Vector(0.655,0,0)}
+  }end,
+  positionToWorld=function(p)return Vector(51-p.x,1,0)end
+ }
+end
+function campaignFear(p,rot)
+ assert(p.x==51-1.524 and rot==faceup)
+ fearTiles=fearTiles+1
+end
 faceup,facedown='up','down'
 for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
  seatedPlayerColors=players
+ options.sheet=#players==2 and savedChapterFourSheet or nil
+ fearTiles=0
  local markers=0
  -- The plane, a Twisted Paths site and a Missing Expedition site all use 1eee42.
  local tiles=#players==2 and {'sz','ssi','t3','cssv','ctt'} or {'cssv','ctt','ssi','sz','t3'}
@@ -703,6 +1017,7 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
   end
  end
  assert(Campaign.chapter() and markers==5 and locked['78827c'] and tilePlaced)
+ assert(fearTiles==(#players==2 and 1 or 0))
  assert(sites[6]=='cssv' and sites[7]=='ctt')
  if #players==2 then
   assert(glasses.Blue.pos.x==13)
@@ -712,7 +1027,7 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
  end
  for _,glass in pairs(glasses) do assert(glass.locked==false) end
 end
-print('Chapter 4 five movable blockers on the left and locked research overlay passed')
+print('Chapter 4 loss code, Baroness leftmost Fear tile, five wave markers and research overlay passed')
 options={chapter=6,chapterMode='Normal',chapterPaths={}}
 Campaign.pathCards={}
 for i=1,8 do options.chapterPaths[i]=true Campaign.pathCards[i]=i end
@@ -1013,6 +1328,7 @@ function Vector(x,y,z)
 end
 Campaign={}
 doneLoading=true
+round=1
 facedown='down'
 tableY=1
 Hotseat={actor=function(c)return c end}
@@ -1098,9 +1414,15 @@ for _,coop in ipairs({false,true}) do
  options={campaign=true,chapter=1,playerBoards={}}
  seatedPlayerColors=coop and {'Blue','Green','Red'} or {'Blue','Red'}
  logs,quantity,owner,stack,awards={},0,nil,coop,0
-"""+part('    Campaign.itemCoins = 0','    reward(5,26,10)')+"""
+"""+part('    options.itemCoins = 0','    reward(5,26,10)')+"""
  buy('Blue',3) -- rejected
  quantity=100
+ options.achievements={['2106']=true}
+ options.itemCoins=coop and 14 or 7
+ buy('Blue',2)
+ assert(awards==0 and #logs==0 and tag)
+ options.achievements=nil
+ options.itemCoins=0
  buy('Red',3)
  buy('Blue',3,'Item',false)
  buy('Blue',3,'Artifact')
@@ -1126,7 +1448,68 @@ for _,coop in ipairs({false,true}) do
  assert(logs[#logs]:find('Soda Pop',1,true))
  local count=#logs
  buy('Blue',3)
- assert(#logs==count and awards==1)
+ assert(#logs==count and awards==1 and options.achievements['2106'])
+ options.chapter=5
+ Campaign.earnedNow=function(i) assert(i==1) Campaign.trackAchievement('2120') end
+ buy('Red',3)
+ buy('Blue',2)
+ for i=1,(coop and 11 or 5) do buy('Blue',3,'Artifact',false) end
+ assert(not options.achievements['2120'])
+ buy(coop and 'Green' or 'Blue',4)
+ assert(options.achievements['2120'])
 end
 print('Chapter 1 Soda Pop payments, shared progress, buyer and delayed top placement passed')
+""")
+
+# Count loose cards, stacks, and automatic exiles from the same physical pile.
+lua.execute("""
+Campaign={}
+function Vector(x,y,z) return {x=x,y=y,z=z} end
+function areaOwner() end
+local pile,logs,dest={},0,nil
+SearchLib={atPosition=function(p) assert(p.x==8 and p.z==38) return pile end}
+DeckLib={placeOrMergeIntoDeck=function(o,p) dest=p end}
+PlayermatApi={getZonePosition=function()return Vector(51,2,10) end}
+function printToAll() logs=logs+1 end
+function getCardBoardLocation() return 'reserve' end
+function Campaign.showProgress()end
+JSON={decode=function(s) return {id=s:sub(2),type=s=='{0000' and 'Fear' or 'Starter'} end}
+"""+part('function getVpValue(', 'function findPurpleSiteActionCard(')+part('function getMetaData(card)', '-- Chapter 1 shares')+part('function Campaign.trackAchievement', '-- Chapter 2 begins')+part('local function weaponCards(', 'function returnToBottom(')+"""
+local function card(id,x)
+ return {type='Card',getGMNotes=function()return '{'..id end,getName=function()return '' end,
+         getPosition=function()return Vector(x or 0,2,10)end,isSmoothMoving=function()return false end}
+end
+round=1
+for _,humans in ipairs({1,2}) do
+ seatedPlayerColors=humans==1 and {'Blue','Red'} or {'Blue','Green','Red'}
+ options={campaign=true,chapter=3,playerBoards={Blue=1}}
+ local stack={{gm_notes='{2104'},{gm_notes='{1111'},{gm_notes='{1024'}}
+ pile={{type='Deck',getObjects=function()return stack end,isSmoothMoving=function()return false end},card('0000')}
+ for i=1,humans*6-3 do table.insert(stack,{gm_notes='{0000'}) end
+ assert(Campaign.checkWeapon() and options.weaponCount==humans*6-1)
+ local before=logs
+ Campaign.checkWeapon()
+ assert(logs==before and not options.achievements)
+ exile(card('0000'),'Blue')
+ assert(dest.x==8 and dest.z==38)
+ exile(card('1024'),'Blue')
+ assert(dest.x==8)
+ options.playerBoards.Blue=6
+ exile(card('0000'),'Blue')
+ assert(dest.x==51)
+ exile(card('0000',51),'Blue')
+ assert(dest.x==8)
+ table.insert(stack,{gm_notes='{0000'})
+ Campaign.checkWeapon()
+ assert(options.weaponComplete and options.achievements['2104'] and options.weaponCount==6*humans)
+ before=logs
+ Campaign.checkWeapon()
+ exile(card('0000'),'Blue')
+ assert(dest=='reserve' and logs==before)
+ options.chapter=2
+ options.weaponComplete=nil
+ exile(card('0000'),'Blue')
+ assert(dest=='reserve')
+end
+print('Chapter 3 manual Fear stacks, auto exile, Hidden Fear, rituals and thresholds passed')
 """)

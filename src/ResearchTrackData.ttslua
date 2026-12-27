@@ -840,7 +840,12 @@ return {
         assistant  = true,
         magnifying = 4,
         journal    = 2,
-        paths      = { { pos = { 15.81, 1.63, -6.29 }, forward = { 1, 2 }, bonus = true } }
+        paths      = { {
+          pos = { 15.81, 1.63, -6.29 }, forward = { 1, 2 }, bonus = true,
+          secretGateways = {
+            { direction = 'right', pos = { 23.72, 1.63, -5.45 }, bonusPos = { { 23.72, 1.63, -7.70 } } }
+          }
+        } }
       },
       {
         z          = -13,

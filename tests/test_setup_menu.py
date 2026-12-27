@@ -7,12 +7,13 @@ def part(a,b):
     return s[i:s.index(b,i)]
 lua=LuaRuntime()
 setup = ''.join([
-    part('local leaderDraftOffers,','local BASIC_LEADERS'),
+    part('STARTER_DECK_DATA ', 'RESOURCE_LABELS '),
     part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID '),
     part('local SETUP_LABEL_COLOR','-- MARK: SETUP\n'),
     part('local function readCardExpansions()', 'function optionOverride()'),
     part('local function regularLeaderPool()', '-- Deck setup uses'),
-    part('local function draftIsReady(', 'local function ownsManualSeat('),
+    part('local function addBasicLeaderStates(', '-- Campaign codes. Keep the order'),
+    part('function SetupParts.prepareManualBoards()', 'function menuStart(_,'),
     part('function menuStart(_,','function drawPlayAreas()'),
     part('function setupDecks()', 'local hotseatCoverSteamId'),
     part('function setupMiscThings()', '  -- distribute blocking') + 'end\n',
@@ -26,6 +27,7 @@ COLOR_LIST={'Blue','Red','Yellow','Green'}
 Turns={}
 getSeatedPlayers=function()return {'Blue'} end
 TEST_VARS={hideSplash=false}
+Time={time=0}
 options={expansions={}}
 round=0
 local function run(f) f() end
@@ -34,8 +36,13 @@ Wait={frames=run,condition=run,time=run}
 Hotseat={refresh=noop}
 drawPlayAreas,setupButtons,createBoardButtons,addAssistantCycleMenu=noop,noop,noop,noop
 getObjects=function()return{}end
-local a,clicks
-local function register(nodes)
+local a,clicks,xml
+local backActions={}
+local function back(page,player)
+  assert(a[page].active,page)
+  _G[assert(backActions[page],page)](player)
+end
+local function register(nodes,parent)
   if not nodes then return end
   if nodes.tag then nodes={nodes} end
   for _,node in ipairs(nodes) do
@@ -43,35 +50,106 @@ local function register(nodes)
     if at.id=='optionsMenu' or at.id=='continueMenu' or at.id=='historyPaper' then
       for _,child in ipairs(node.children) do assert(child.attributes.image~='icon-idols') end
     end
+    if at.id=='closeSplashCrop' or at.id=='closeGameSetupCrop' then
+      assert(node.tag=='Mask' and node.children[1].attributes.id==at.id:gsub('Crop$', 'Icon'))
+    end
     if at.id then a[at.id]=at end
+    if at.text=='Back' then backActions[parent]=at.onClick end
     if at.onClick then clicks[at.onClick]=true end
     assert(node.tag~='Toggle' and node.tag~='ToggleGroup' and node.tag~='ToggleButton')
-    register(node.children)
+    register(node.children,at.id)
   end
 end
-local images={}
+local images,assetBatches={},0
 UI={getCustomAssets=function()return {}end,setCustomAssets=function(assets)
+    assetBatches=assetBatches+1
     for _,asset in ipairs(assets) do images[asset.name]=asset.url end
   end,
-  setXmlTable=function(roots) a,clicks={},{} register(roots) end,
+  getXmlTable=function() return xml end,
+  setXmlTable=function(roots) xml=roots a,clicks,backActions={},{},{} register(roots) end,
   setAttribute=function(id,k,v)
     assert(a[id],id)
     a[id][k]=v
   end,
   getAttribute=function(id,k) return assert(a[id],id)[k] end}
 """ + setup + """
+local previewBoards
 local function loadMenu()
+  local guid,name,api,bags=getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS
+  local function art(prefix,n) return {CustomImage={ImageURL=prefix..n}} end
+  local ref=art('page',1)
+  ref.States={}
+  for n=2,16 do ref.States[tostring(n)]=art('page',n) end
+  BAG_GUIDS={leaderRef='refs'}
+  local cards={}
+  local function addStarter(id)
+    local single=id=='1019'
+    local sheet=single and 81 or (id=='0108' and 273 or 276)
+    local key=single and '81' or sheet
+    local index=single and 0 or tonumber(id)%70
+    cards[#cards+1]={GMNotes='{"id": "'..id..'"}',CardID=sheet*100+index,CustomDeck={
+      [key]={FaceURL=single and 'sheet81' or 'sheet276',NumWidth=single and 1 or 10,NumHeight=single and 1 or 7}}}
+  end
+  for _,ids in pairs(STARTER_DECK_DATA) do for _,id in ipairs(ids) do addStarter(id) end end
+  for _,leader in pairs(BASIC_LEADERS) do for _,id in ipairs(leader.items) do addStarter(id) end end
+  getObjectByName=function(name) return {getData=function() return art(name,'') end} end
+  getObjectFromGUID=function(guid)
+    assert(round==0,'No preview lookups when resuming a game')
+    if guid=='4bfea4' then return {getData=function()return {ContainedObjects=cards} end} end
+    assert(guid=='refs')
+    return {getData=function()return {ContainedObjects={ref}} end}
+  end
+  PLAYERMAT_STATE_TO_LEADER=manualLeaderNames
+  local boards={}
+  for _,color in ipairs(COLOR_LIST) do
+    local state=1
+    local board={interactable=true}
+    board.getStateId=function()return state end
+    board.setState=function(n)state=n return board end
+    board.getData=function()
+      local d=art('mat',state)
+      d.States={}
+      for n=1,8 do if n~=state then d.States[n]=art('mat',n) end end
+      d.States[9]=art('base',color)
+      return d
+    end
+    boards[color]=board
+  end
+  PlayermatApi={getPlayermats=function(c)return c and boards[c] or boards end}
+  previewBoards=boards
+  local prior=assetBatches
+  images={}
 """ + part('  createGlobalXml(function()', '  -- This one formatter') + """
+  getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS=guid,name,api,bags
+  assert(assetBatches==prior+1 and images.arnakSetupIdol)
+  if round==0 then
+    assert(SetupParts.previewsReady and images.arnakStarterSheet81 and images.arnakStarterSheet276)
+    assert(images.arnakLeaderAid16 and images.arnakBaseAid2)
+    assert(not images.arnakStarterSheet273 and SetupParts.starterFaces['0108'].name=='arnakStarterSheet276')
+    local mats=0
+    for key in pairs(images) do if key:match('^arnakLeaderMat') then mats=mats+1 end end
+    assert(mats==8,'Identical mat images must be registered once')
+    for _,color in ipairs(COLOR_LIST) do
+      assert(images['arnakBaseMat'..color]=='base'..color and boards[color].getStateId()==1)
+      assert(images[SetupParts.leaderArt['arnakLeaderMat'..color..8]]=='mat8')
+    end
+  else
+    assert(not images.arnakLeaderAid1 and not images.arnakStarterSheet81)
+  end
 end
 loadMenu()
+assert(not next(leaderDraftOffers) and not next(leaderDraftPicks))
 assert(a.SplashScreen.active and not a.optionsMenu.active and not Turns.enable)
-assert(a.optionsMenu.width==a.continueMenu.width and a.optionsMenu.height==a.continueMenu.height)
+assert(a.continueMenu.width==1600 and a.continueMenu.height==684)
+assert(a.leaderBoard.width==780 and a.leaderBoard.height==202)
+assert(a.leaderAid1.width==364 and a.leaderAid2.height==510)
+assert(a.leaderZoom.width==1600 and not a.leaderZoom.active)
 assert(a.optionsMenu.color==a.continueMenu.color and a.optionsMenuTitle.fontSize==a.continueMenuTitle.fontSize)
 for _,page in ipairs({'optionsMenu','continueMenu','historyPaper'}) do
   local title=a[page..'Title']
-  assert(title.rectAlignment=='UpperCenter' and title.offsetXY=='0 -10' and title.alignment=='MiddleCenter',page)
+  assert(title.rectAlignment=='UpperCenter' and title.offsetXY==(page=='continueMenu' and '-390 -10' or '0 -10') and title.alignment=='MiddleCenter',page)
 end
-assert((a.historyPaper.width-a.historyPaperTitle.width)/2 >= a.scenarioNumber.width+24)
+assert((a.historyPaper.width-a.historyPaperTitle.width)/2 >= a.scenarioNumber.width+62)
 assert(a.manualContinueBlue.width==384 and a.manualContinueBlue.color=='#623820')
 assert(a.chapterCodeFrame.width==780 and a.chapterCodeFrame.height==40)
 assert(clicks.closeSplashScreen and clicks['menuStart(1)'] and clicks['menuStart(2)'] and not clicks.resetSetupOptions and not clicks.baseGameOnly)
@@ -126,6 +204,88 @@ click('staff1')
 click('staff1')
 assert(checkToggle('staff1') and not checkToggle('staff3'))
 checkIdol('staff1')
+do
+  local buttons={{index=0,click_function='other'}}
+  local block={
+    getButtons=function() return buttons end,
+    createButton=function(b) b.index=#buttons table.insert(buttons,b) end,
+    removeButton=function(index) table.remove(buttons,index+1) end
+  }
+  local previous=getObjectFromGUID
+  local close=a.closeGameSetup
+  assert(images.arnakExile:find('5894B3F35E7C067A9BE359F87512C2F9953B2B64'))
+  assert(close.onClick=='hideGameSetup' and a.closeSplash.onClick=='closeSplashScreen')
+  local closeButtons={'closeGameSetup','closeSplash','soloMenuClose','continueMenuClose',
+    'storyMapClose','historyPaperClose'}
+  for _,color in ipairs(COLOR_LIST) do
+    table.insert(closeButtons,'leaderDraft'..color..'Close')
+    assert(not a['leaderDraft'..color..'AidClose'])
+  end
+  for _,id in ipairs(closeButtons) do
+    local icon,hit,crop=a[id..'Icon'],a[id],a[id..'Crop']
+    local size=id=='closeSplash' and 52 or 38
+    assert(crop.rectAlignment=='MiddleCenter' and not crop.showMaskGraphic and not crop.raycastTarget)
+    assert(icon.rectAlignment=='MiddleCenter' and icon.width==size*2 and icon.height==size*2)
+    local sides=a[id..'Sides']
+    assert(sides.image=='arnakExile' and not sides.preserveAspect and sides.type=='Simple')
+    assert(sides.rectAlignment=='MiddleCenter' and not sides.showMaskGraphic and not sides.raycastTarget)
+    -- The straight sides must cut inside even the inset column of the 68px Fear
+    -- icon, leaving its rounded corners and the bottom of the Exile card intact.
+    assert(sides.width/2 < crop.width*(34-5)/68 and sides.height >= crop.height)
+    assert(sides.width/2 > crop.width*(34-9)/68)
+    assert(crop.image=='icon-fear' and not crop.preserveAspect and crop.type=='Simple')
+    local dx,dy=icon.offsetXY:match('^(%S+) (%S+)$')
+    local scale=242/icon.width
+    local left=121-(sides.width/2+tonumber(dx))*scale
+    local right=121+(sides.width/2-tonumber(dx))*scale
+    local top=121-(crop.height*(46-5)/92-tonumber(dy))*scale
+    local bottom=121+(crop.height*(88-46)/92+tonumber(dy))*scale
+    assert(left>=87 and left<88 and right>153 and right<=154,id)
+    assert(top>=74 and top<75 and bottom>=171 and bottom<=172,id)
+    assert(hit.tooltip=='Close' and (id=='closeSplash' or hit.onClick=='hideGameSetup'))
+    assert(icon.image=='arnakExile' and icon.preserveAspect and not icon.raycastTarget)
+    assert(not hit.text and hit.width=='100%' and hit.height=='100%')
+  end
+  getObjectFromGUID=function() return nil end
+  _G[close.onClick]()
+  assert(a.optionsMenu.active)
+  getObjectFromGUID=function(id) assert(id==BUTTON_BLOCK_GUID) return block end
+  for i=1,2 do
+    _G[close.onClick]()
+    _G[close.onClick]()
+    assert(not a.optionsMenu.active and #buttons==2 and buttons[2].label=='Game Setup')
+    _G[buttons[2].click_function](block,'Blue',false)
+    assert(a.optionsMenu.active and checkToggle('staff1') and #buttons==1)
+  end
+  -- The table button should reopen the exact page or subpage, once.
+  uiOff()
+  local function reopen(page,button,nested)
+    a[page].active=true
+    if nested then a[nested].active=true end
+    _G[a[button].onClick]()
+    assert(not a[page].active and not a.optionsMenu.active and #buttons==2)
+    _G[buttons[2].click_function]()
+    assert(a[page].active and not a.optionsMenu.active and #buttons==1)
+    if nested then assert(a[nested].active) a[nested].active=false end
+    a[page].active=false
+  end
+  reopen('soloMenu','soloMenuClose')
+  reopen('continueMenu','continueMenuClose')
+  assert(not a.leaderZoomClose and clicks['zoomLeaderPreview(close)'])
+  reopen('historyPanel','historyPaperClose','historyContent')
+  reopen('historyPanel','storyMapClose','storyMap')
+  leaderDraftOrder,leaderDraftIndex={'Red','Blue'},2
+  reopen('leaderDraftBlue','leaderDraftBlueClose')
+  assert(leaderDraftIndex==2)
+  menuOptions()
+  hideGameSetup()
+  uiOff()
+  reopenGameSetup()
+  assert(not a.optionsMenu.active and #buttons==1 and buttons[1].click_function=='other')
+  menuOptions()
+  getObjectFromGUID=previous
+  print('Passed setup close, repeat clicks, reopen, retained choices and table button cleanup')
+end
 checkIdol('staff3')
 click('staff3')
 click('time1')
@@ -480,7 +640,8 @@ TEST_VARS.hideSplash=true
 loadMenu()
 assert(not a.SplashScreen.active and a.optionsMenu.active)
 local launched
-startLuaCoroutine=function(_,name) launched=name end
+local launches=0
+startLuaCoroutine=function(_,name) launched=name launches=launches+1 end
 getObjectByTag=function() return {getStateId=function()return 1 end} end
 -- Standard solo asks before any board or leader setup. The last slider moved wins.
 TEST_VARS.defineSeated=false
@@ -544,7 +705,7 @@ assert(tonumber(a.purpleSlider.value)==4)
 adjust('purpleSlider',2)
 assert(tonumber(a.redSlider.value)==1)
 for i=0,4 do adjust('objectiveSlider',i) end
-menuOptions()
+back('soloMenu')
 menuStartSolo()
 assert(not launched and a.optionsMenu.active and not a.soloMenu.active)
 menuStart(nil,'2')
@@ -587,6 +748,12 @@ adjust('objectiveSlider',0)
 menuStartSolo()
 assert(options.objectives==0 and menuStartSoloCoroutine()==1)
 assert(taken==1 and shuffled==1 and dealt==2 and acted==2)
+-- In research test mode even the first move is under the tester's control.
+local handedOff=false
+setupButtonRivalTurn=function(busy) assert(not busy) handedOff=true end
+TEST_VARS.researchButtons=true
+assert(menuStartSoloCoroutine()==1 and handedOff and acted==2 and dealt==3)
+TEST_VARS.researchButtons=false
 round=0
 -- Manual and draft show the rival page only once, before choosing leaders.
 local function testDraft()
@@ -598,44 +765,42 @@ local function testDraft()
   Player.Red={color='Red',steam_name='Second',steam_id='2'}
   Turns.getTurnOrder=getSeatedPlayers
   Turns.turn_color='Blue'
-  Time={time=0}
-  local function art(prefix,n) return {CustomImage={ImageURL=prefix..n}} end
-  local ref=art('page',1)
-  ref.States={}
-  for n=2,16 do ref.States[tostring(n)]=art('page',n) end
-  BAG_GUIDS.leaderRef='refs'
-  getObjectFromGUID=function(guid)
-    assert(guid=='refs')
-    return {getData=function()return {ContainedObjects={ref}} end}
-  end
-  PLAYERMAT_STATE_TO_LEADER=manualLeaderNames
-  local boards={}
-  for _,color in ipairs(COLOR_LIST) do
-    local state=1
-    local board={interactable=true}
-    board.getStateId=function()return state end
-    board.setState=function(n)state=n return board end
-    board.getData=function()
-      local d=art('mat',state)
-      d.States={}
-      for n=1,8 do if n~=state then d.States[n]=art('mat',n) end end
-      return d
+  local function checkStarters(player,which,ids)
+    viewStarterCards(player,which)
+    assert(a.starterPreview.active and clicks['viewStarterCards(close)'])
+    assert(not a.starterPreviewClose and #ids==4)
+    for i,id in ipairs(ids) do
+      local image=a['starterFace'..i]
+      local cell=tonumber(id)%70
+      if id=='1019' then
+        assert(images[image.image]=='sheet81' and image.width==376 and image.height==526)
+        assert(image.offsetXY=='-1 1' and a.starterNote.text:find('Special Delivery'))
+      else
+        assert(images[image.image]=='sheet276' and image.width==3760 and image.height==3682)
+        assert(image.offsetXY==(-376*(cell%10)-1)..' '..(526*math.floor(cell/10)+1))
+      end
     end
-    boards[color]=board
+    viewStarterCards(player,'close')
+    assert(not a.starterPreview.active)
   end
-  PlayermatApi.getPlayermats=function(c)return boards[c] end
-  local function prepare()
+  local boards=previewBoards
+  PlayermatApi.getPlayermats=function(c)return c and boards[c] or boards end
+  local batches=assetBatches
+  local function prepare(resuming)
     assert(launched=='prepareLeaderDraftCoroutine')
     local co=coroutine.create(prepareLeaderDraftCoroutine)
     local ok,v=coroutine.resume(co)
-    assert(ok,v)
-    if coroutine.status(co)=='suspended' then ok,v=coroutine.resume(co) end
-    assert(ok and v==1,v)
+    assert(ok and v==1 and coroutine.status(co)=='dead',v)
+    assert(assetBatches==batches)
     assert(a.leaderDraftBlue.active and not a.soloMenu.active and not a.optionsMenu.active)
     assert(a.leaderDraftBlueTitle.text=='Draw 2, Pick 1' and a.leaderDraftBluePrompt.text=='Juice, choose your leader.')
     assert(a.leaderDraftBlue.width==a.optionsMenu.width and a.leaderDraftBlue.height==a.optionsMenu.height)
-    assert(not a.leaderDraftBlueAid.active and not boards.Blue.interactable)
-    assert(a.leaderDraftBlue1Idol.color==a.leaderDraftBlue2Idol.color)
+    assert(not a.leaderDraftBlueAid.active and boards.Blue.interactable)
+    if resuming then
+      assert(a.leaderDraftBlue1Idol.color=='#FFFFFF' and a.leaderDraftBlue2Idol.color=='#00000040')
+    else
+      assert(a.leaderDraftBlue1Idol.color==a.leaderDraftBlue2Idol.color)
+    end
     assert(clicks.advanceLeaderDraft and clicks['viewDraftAid(0)'])
   end
   local function choose(color)
@@ -649,6 +814,9 @@ local function testDraft()
       assert(a[row..'View'].active and a[row..'View'].onClick=='viewDraftAid('..i..')')
       local old=boards[color].getStateId()
       local pick=leaderDraftPicks[color]
+      assert(a[row..'Starters'].onClick=='viewStarterCards('..i..')')
+      checkStarters(player,tostring(i),STARTER_DECK_DATA[manualLeaderNames[n]])
+      assert(a[prefix].active and leaderDraftPicks[color]==pick)
       viewDraftAid(player,tostring(i))
       assert(a[prefix..'Aid'].active)
       for j=1,2 do assert(images[a[prefix..'Sheet'..j].image]=='page'..(2*n-2+j)) end
@@ -656,33 +824,224 @@ local function testDraft()
       assert(not a[prefix..'Aid'].active and a[prefix].active)
       assert(leaderDraftPicks[color]==pick and boards[color].getStateId()==old)
       pickDraftLeader(player,tostring(i))
-      assert(boards[color].getStateId()==n and a[row..'Idol'].color=='#FFFFFF')
+      assert(boards[color].getStateId()==old and leaderDraftPicks[color]==n and a[row..'Idol'].color=='#FFFFFF')
       assert(a[prefix..(3-i)..'Idol'].color=='#00000040')
     end
     advanceLeaderDraft(player)
     assert(not a[prefix].active)
   end
   prepare()
+  local pair=leaderDraftOffers.Blue
+  pickDraftLeader(Player.Blue,'1')
+  back('leaderDraftBlue',Player.Blue)
+  assert(a.soloMenu.active and not a.optionsMenu.active and not a.leaderDraftBlue.active)
+  assert(boards.Blue.interactable and a.soloStart.text=='Continue')
+  adjust('objectiveSlider',2)
+  menuStartSolo()
+  prepare(true)
+  assert(leaderDraftOffers.Blue==pair and leaderDraftPicks.Blue==pair[1])
+  -- A repeated click can land on the new Continue with an existing pick.
+  local count=launches
+  advanceLeaderDraft(Player.Blue)
+  assert(a.leaderDraftBlue.active and launches==count)
+  Time.time=Time.time+0.5
   choose('Blue')
   assert(launched=='setupGame' and boards.Blue.interactable and not a.soloMenu.active)
   setupInProgress=false
   seats={'Blue','Red'}
   Player.getPlayers=function()return {Player.Blue,Player.Red} end
   menuOptions()
+  -- The same player can navigate both hotseat prompts without a TTS handoff.
+  Player.Red.steam_id=Player.Blue.steam_id
+  Turns.turn_color='Blue'
+  local priorOrder=Turns.order
   menuStart(nil,'2')
   prepare()
-  assert(a.leaderDraftBlue.visibility=='Blue' and not a.leaderDraftRed.active)
+  assert(not Turns.enable and not leaderDraftTurnSettings)
+  pickDraftLeader(Player.Blue,'1')
+  advanceLeaderDraft(Player.Blue)
+  assert(a.leaderDraftRed.active and Turns.turn_color=='Blue' and not Turns.enable)
+  checkStarters(Player.Blue,'2',STARTER_DECK_DATA[manualLeaderNames[leaderDraftOffers.Red[2]]])
+  pickDraftLeader(Player.Blue,'2')
+  back('leaderDraftRed',Player.Blue)
+  assert(a.leaderDraftBlue.active and Turns.turn_color=='Blue' and not Turns.enable)
+  advanceLeaderDraft(Player.Blue)
+  assert(leaderDraftPicks.Red==leaderDraftOffers.Red[2])
+  advanceLeaderDraft(Player.Blue)
+  assert(launched=='setupGame' and not Turns.enable and Turns.turn_color=='Blue' and Turns.order==priorOrder)
+  setupInProgress=false
+  Player.Red.steam_id='2'
+  menuOptions()
+  menuStart(nil,'2')
+  prepare()
+  assert(Turns.enable and leaderDraftTurnSettings)
+  assert(not a.leaderDraftBlue.visibility and not a.leaderDraftRed.active)
+  back('leaderDraftBlue',Player.Red)
+  assert(a.leaderDraftBlue.active and not a.optionsMenu.active)
+  back('leaderDraftBlue',Player.Blue)
+  assert(a.optionsMenu.active and not a.soloMenu.active and not a.leaderDraftBlue.active)
+  assert(boards.Blue.interactable and boards.Red.interactable and not Turns.enable)
+  menuStart(nil,'2')
+  prepare()
   viewDraftAid(Player.Red,'1')
   pickDraftLeader(Player.Red,'1')
   assert(not a.leaderDraftBlueAid.active and not leaderDraftPicks.Blue)
   choose('Blue')
-  assert(a.leaderDraftRed.active and a.leaderDraftRed.visibility=='Red')
+  assert(a.leaderDraftRed.active and not a.leaderDraftRed.visibility)
+  local blue,red=leaderDraftOffers.Blue,leaderDraftOffers.Red
+  pickDraftLeader(Player.Red,'1')
+  back('leaderDraftRed',Player.Blue)
+  assert(a.leaderDraftRed.active and Turns.turn_color=='Red')
+  back('leaderDraftRed',Player.Red)
+  assert(a.leaderDraftBlue.active and not a.leaderDraftRed.active and Turns.turn_color=='Blue')
+  assert(leaderDraftPicks.Blue==blue[2] and leaderDraftPicks.Red==red[1])
+  pickDraftLeader(Player.Blue,'1')
+  advanceLeaderDraft(Player.Blue)
+  assert(a.leaderDraftRed.active and not a.leaderDraftBlue.active and Turns.turn_color=='Red')
+  assert(leaderDraftOffers.Blue==blue and leaderDraftOffers.Red==red and leaderDraftPicks.Blue==blue[1])
   choose('Red')
   assert(launched=='setupGame' and boards.Blue.interactable and boards.Red.interactable)
   setupInProgress=false
   menuOptions()
   seats={'Blue'}
   print('Passed solo and multiplayer drafts, player mat previews and two-page leader aids')
+
+  -- The manual picker reads the art from the existing states, without swapping boards.
+  Player.Blue.seated=true
+  Player.Green,Player.Yellow={seated=false},{seated=false}
+  local function manual()
+    assert(launched=='prepareLeaderSelectionCoroutine')
+    local co=coroutine.create(prepareLeaderSelectionCoroutine)
+    local ok,v=coroutine.resume(co)
+    assert(ok and v==1 and coroutine.status(co)=='dead',v)
+    assert(assetBatches==batches)
+    assert(a.continueMenu.active and not a.soloMenu.active and not a.leaderZoom.active)
+  end
+  local function checkArt(id,url)
+    assert(a[id].active and images[a[id..'Image'].image]==url,id)
+    assert(a[id..'Image'].preserveAspect and a[id..'Large'].preserveAspect)
+    assert(a[id..'Image'].image==a[id..'Large'].image)
+    assert(a[id..'Open'].onClick=='zoomLeaderPreview('..id..')')
+  end
+  selectOption('leaders2',true)
+  Player.getPlayers=function()return {Player.Blue} end
+  menuStart(nil,'2')
+  menuStartSolo()
+  manual()
+  local before=launches
+  menuStartSolo()
+  menuStart(nil,'4')
+  assert(launches==before and a.continueMenu.active)
+  Time.time=Time.time+0.5
+  assert(not a.manualViewBlue.active)
+  assert(a.leaderStarters.onClick=='viewStarterCards(manual)')
+  -- Compare the printed edges, not the bounds of the transparent image.
+  do
+    local function xy(id)
+      local x,y=a[id].offsetXY:match('^(%S+) (%S+)$')
+      return tonumber(x),tonumber(y)
+    end
+    local originalSeats,originalLeaders,chapter=manualSeats,manualLeaders,options.chapter
+    options.chapter=1
+    for _,campaign in ipairs({false,true}) do
+      options.campaign=campaign
+      manualSeats,manualLeaders={},{}
+      for count,seat in ipairs(COLOR_LIST) do
+        manualSeats[seat]=true
+        Campaign.layout()
+        local _,row=xy('manualRow'..seat)
+        if not campaign then assert(a.playerLabel.offsetXY=='24 -75') end
+        for _,state in ipairs({0,1,5,6,8,9,11}) do
+          manualLeaders[seat]=state
+          local c=seat
+          local printed=(state==1 or state==5) and 979 or ((state==6 or state==8) and 1270 or 766)
+          local key=(state>0 and state<=8) and 'arnakLeaderMat'..c..state or 'arnakBaseMat'..c
+          local prev=SetupParts.leaderArt[key]
+          SetupParts.leaderArt[key]='preview'
+          viewManualLeader(nil,c)
+          SetupParts.leaderArt[key]=prev
+          local x,y=xy('leaderBoard')
+          local w,h=a.leaderBoard.width,a.leaderBoard.height
+          assert(a.leaderBoardCaption.active==not campaign and a.leaderStarters.active==(state~=0))
+          assert(math.abs(x+w/2-410)<=1 and w<=780 and -y+h<=608)
+          assert(-y>=(campaign and 404 or -row+40+38+18))
+          assert(a.leaderBoardOpen.width=='100%' and a.leaderBoardOpen.height=='100%')
+          if not campaign and count<=2 then assert(w==780) end
+          for _,id in ipairs({'leaderBoardImage','leaderBoardLarge'}) do
+            local dx=xy(id)
+            local img=a[id]
+            local blank=(1270-printed)*img.width/1270
+            local sign=(seat=='Red' or seat=='Yellow') and -1 or 1
+            assert(math.abs(dx-sign*blank/2)<=1)
+            assert(math.abs(img.width-1270*img.height/328)<=3)
+            if id=='leaderBoardImage' then assert(math.abs(img.width-blank-w)<=1) end
+          end
+        end
+      end
+    end
+    manualSeats,manualLeaders,options.campaign,options.chapter=originalSeats,originalLeaders,false,chapter
+    Campaign.layout()
+    viewManualLeader(nil,'Blue')
+    print('Passed leader board centering for all seats, player counts and campaign layouts')
+  end
+  for n,name in ipairs(manualLeaderNames) do
+    pickManualLeader(Player.Blue,name,'manualChoiceBlue')
+    assert(boards.Blue.getStateId()==1 and manualLeaders.Blue==n)
+    local ids=STARTER_DECK_DATA[name] or ({
+      Prospector={'0010','0011','0130','0136'},Traveler={'0009','0012','0111','0108'},Base=STARTER_DECK_DATA.Blue})[name]
+    assert(a.leaderStarters.active)
+    checkStarters(Player.Blue,'manual',ids)
+    assert(a.continueMenu.active and manualLeaders.Blue==n and boards.Blue.getStateId()==1)
+    checkArt('leaderBoard',n<=8 and 'mat'..n or 'baseBlue')
+    checkArt('leaderAid1',n<=8 and 'page'..(2*n-1) or 'Reference - Turn')
+    checkArt('leaderAid2',n<=8 and 'page'..(2*n) or 'Reference - Effects')
+  end
+  pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue')
+  zoomLeaderPreview(Player.Blue,'leaderAid1')
+  assert(a.leaderZoom.height==1040)
+  assert(a.leaderZoom.active and a.leaderAid1Large.active and a.leaderAid2Large.active and not a.leaderBoardLarge.active)
+  zoomLeaderPreview(Player.Blue,'close')
+  assert(not a.leaderZoom.active and a.continueMenu.active)
+  zoomLeaderPreview(Player.Blue,'leaderBoard')
+  assert(a.leaderZoom.height==742)
+  assert(a.leaderBoardLarge.active and not a.leaderAid1Large.active and not a.leaderAid2Large.active)
+  zoomLeaderPreview(Player.Blue,'close')
+  back('continueMenu')
+  menuStartSolo()
+  manual()
+  checkArt('leaderBoard','mat8')
+  assert(a.leaderPreviewTitle.text=='Mechanic' and manualLeaders.Blue==8)
+  Time.time=Time.time+0.5
+  menuStart(nil,'4')
+  assert(launched=='setupGame' and SetupParts.applyManualLeaders(seats) and boards.Blue.getStateId()==8)
+  setupInProgress=false
+  menuOptions()
+  seats={'Blue','Red'}
+  Player.Red.seated=true
+  Player.getPlayers=function()return {Player.Blue,Player.Red} end
+  menuStart(nil,'2')
+  manual()
+  assert(a.manualViewBlue.active and a.manualViewRed.active)
+  pickManualLeader(Player.Red,'Explorer','manualChoiceRed')
+  assert(a.leaderPreviewTitle.text=='Explorer')
+  viewManualLeader(Player.Red,'Blue')
+  checkArt('leaderBoard','mat8')
+  pickManualLeader(Player.Red,'Professor','manualChoiceBlue')
+  assert(manualLeaders.Blue==8 and manualLeaders.Red==5)
+  viewManualLeader(Player.Blue,'Red')
+  checkArt('leaderBoard','mat5')
+  checkStarters(Player.Blue,'manual',STARTER_DECK_DATA.Explorer)
+  assert(boards.Red.getStateId()==1)
+  menuStart(nil,'4')
+  assert(launched=='setupGame' and SetupParts.applyManualLeaders(seats) and boards.Red.getStateId()==5)
+  print('Passed manual leader art, zoom, shared previews, Back and deferred player board changes')
+end
+local function openPicker()
+  assert(launched=='prepareLeaderSelectionCoroutine')
+  setupInProgress=false
+  manualSeats={Blue=true}
+  Campaign.layout()
+  UI.setAttribute('continueMenu','active',true)
 end
 for _,mode in ipairs({'leaders2','leaders4'}) do
   launched=nil
@@ -690,12 +1049,28 @@ for _,mode in ipairs({'leaders2','leaders4'}) do
   selectOption(mode,true)
   menuStart(nil,'2')
   assert(not launched and a.soloMenu.active and a.soloStart.text=='Continue')
+  local before=launches
   menuStartSolo()
+  menuStartSolo()
+  assert(launches==before+1 and not a.soloMenu.active)
   assert(launched==(mode=='leaders2' and 'prepareLeaderSelectionCoroutine' or 'prepareLeaderDraftCoroutine'))
   if mode=='leaders4' then
     testDraft()
   else
-    setupInProgress=false
+    openPicker()
+    back('continueMenu')
+    assert(not a.continueMenu.active and a.soloMenu.active and not a.optionsMenu.active)
+    assert(tonumber(a.purpleSlider.value)==2 and a.soloStart.text=='Continue')
+    back('soloMenu')
+    assert(a.optionsMenu.active and not a.soloMenu.active and checkToggle(mode))
+    menuStart(nil,'2')
+    assert(a.soloMenu.active)
+    menuStartSolo()
+    openPicker()
+    back('continueMenu')
+    menuStartSolo()
+    openPicker()
+    Time.time=Time.time+0.5
     menuStart(nil,'4')
   end
   assert(launched=='setupGame' and not a.soloMenu.active)
@@ -709,8 +1084,17 @@ menuStart(nil,'2')
 assert(launched=='setupGame' and not a.soloMenu.active)
 setupInProgress=false
 menuOptions()
+selectOption('leaders2',true)
+menuStart(nil,'2')
+openPicker()
+back('continueMenu')
+assert(a.optionsMenu.active and not a.soloMenu.active and not a.continueMenu.active)
 menuStart(nil,'1')
 assert(launched=='prepareLeaderSelectionCoroutine' and options.campaign and not a.optionsMenu.active)
+openPicker()
+back('continueMenu')
+assert(a.optionsMenu.active and not a.soloMenu.active and not a.continueMenu.active)
+print('Passed one-page Back navigation for rival strength, manual leaders, shared drafts and campaign setup')
 print('Passed splash, defaults, 512 expansion mixes, centering, saved game, skip splash and both setup actions')
 """)
 
@@ -904,6 +1288,7 @@ local options={campaign=true,solo=true}
 local seatedPlayerColors={'Blue','Green','Red'}
 local Player={Blue={color='Blue',steam_id='1'},Green={color='Green',steam_id='1'}}
 local Hotseat={refresh=noop}
+local Campaign={checkAchievements=noop}
 local function isSeated(c)return Player[c]~=nil or c=='Red' end
 local function getPlayerName(c)return c end
 local function getTent(c)return Player[c] end
@@ -954,7 +1339,7 @@ for _,c in ipairs(seatedPlayerColors) do
   getButtons=function()return {button} end,
   createButton=function(b) assert(not button) b.index=0 button=b end,
   removeButton=function()button=nil end,
-  editButton=function(b)button.label=b.label end
+  editButton=function(b)for k,v in pairs(b) do button[k]=v end end
  }
 end
 local function getObjectFromGUID(id)return zones[id] end
@@ -962,7 +1347,8 @@ local starts,refills,rivals=0,0,0
 local delayBot=false
 local botHasCards=true
 local function getRivalDrawStack()return botHasCards end
-local function refreshRoundControls()end
+local refreshRoundControls
+local function roundComplete()return false end
 local function refillRowCoroutine()refills=refills+1 end
 local function startLuaCoroutine(_,name)
  assert(name=='campaignEndTurnCoroutine')
@@ -970,7 +1356,7 @@ local function startLuaCoroutine(_,name)
 end
 """+part('function Hotseat.isCoop()', 'local function waitForOpeningHotseat')+part(
  'function setupButtons()', 'function getRightMostEmptyDarkTabletSpot(')+part(
- 'local function getRivalButtonZone(', 'refreshRoundControls = function()')+part(
+ 'local function getRivalButtonZone(', '-- MARK: ROUNDS')+part(
  'local lastTurnEnd =', 'function onObjectEnterContainer(')+part(
  'function beginCampaignTurn(', 'function rivalTurnCoroutine()')+part(
  'function rivalTurnButton(', '-- MARK: UTIL')+part(
@@ -988,6 +1374,9 @@ local function check(color,total)
   if seat==color then assert(b and b.label=='End Turn') else assert(not b) end
  end
 end
+local function hint(color,phrase)
+ assert(zones[color].getButtons()[1].tooltip==phrase)
+end
 -- Online co-op and solo stay scripted.
 Player.Green.steam_id='2'
 setupButtons()
@@ -996,6 +1385,11 @@ seatedPlayerColors={'Blue','Red'}
 turn='Blue'
 setupButtons()
 assert(not Turns.enable and not Hotseat.campaignTurns)
+hint('Blue',"Starts rival's turn")
+options.campaign=false
+setupButtonRivalTurn()
+hint('Blue',"Starts rival's turn")
+options.campaign=true
 seatedPlayerColors={'Blue','Green','Red'}
 Player.Green.steam_id='1'
 turn='Green'
@@ -1005,11 +1399,19 @@ check('Green',0)
 announced={}
 beginCampaignTurn('Blue')
 check('Blue',0)
+hint('Blue','Partner goes next')
+Player.Green.is_face_down=true
+refreshRoundControls()
+hint('Blue',"Starts rival's turn")
+Player.Green.is_face_down=false
+refreshRoundControls()
+hint('Blue','Partner goes next')
 rivalTurnButton(zones.Blue,'Blue')
 rivalTurnButton(zones.Blue,'Blue')
 assert(starts==1 and rivalBusy)
 campaignEndTurnCoroutine()
 check('Green',1)
+hint('Green',"Starts rival's turn")
 -- Green ends via the on-screen button. Inspect the hand AND the announcement
 -- before the coroutine starts, during the bot action, and after completion.
 delayBot=true
@@ -1018,6 +1420,7 @@ assert(starts==2 and rivalBusy)
 assert(active=='Green' and table.concat(announced,',')=='Blue,Green','Early handoff before rival')
 campaignEndTurnCoroutine()
 assert(rivals==1 and rivalBusy and active=='Green')
+hint('Red',"Rival's turn")
 assert(zones.Red.getButtons()[1].label=='Rival Turn' and not zones.Blue.getButtons()[1])
 nativeEndTurn()
 rivalTurnButton(zones.Green,'Green')
@@ -1083,6 +1486,11 @@ announced={}
 nativeEndTurn()
 campaignEndTurnCoroutine()
 check('Green',8)
+hint('Green','Partner goes next')
+Player.Blue.is_face_down=true
+refreshRoundControls()
+hint('Green','Rival out of actions')
+Player.Blue.is_face_down=false
 nativeEndTurn()
 campaignEndTurnCoroutine()
 check('Blue',9)
@@ -1220,7 +1628,7 @@ PLAYER_VARS={Blue={pawns={},playAreaZoneGuid='play',allZoneGuid='all'},Red={}}
 solo={pawns={},deckPositions={{}},zones={discard='discard',deck='rival'}}
 TOKEN_GUIDS={food={}}
 Hotseat={restoreTurnOrder=noop,refresh=noop}
-Campaign={refreshPigeons=noop}
+Campaign={refreshPigeons=noop,checkAchievements=noop}
 wait,refillRowCoroutine,resolveFearFromGuardians=noop,noop,noop
 getObjectsWithTag,getStaff,isStandardSolo=empty,noop,noop
 drawCard,drawCardFromPosition,getMarketPos,exile=noop,noop,noop,noop
@@ -1439,6 +1847,13 @@ for state=1,4 do
   edits=0
   local data=getBoardData(board)
   assert(buttons[1].label=='+' and buttons[47].label=='Take / Buy')
+  assert(not buttons[1].tooltip)
+  for i=11,44,3 do
+    assert(buttons[i].tooltip=='Left-click to auto-pay for a new site.\\nRight-click to pay manually.')
+  end
+  for i=47,52 do
+    assert(buttons[i].tooltip=='Left-click to take without paying.\\nRight-click to buy at the listed price.')
+  end
   local left=data.camp[1].pos+SITE_OFFSETS.spotLeft
   local right=data.camp[1].pos+SITE_OFFSETS.spotRight
   local pawn=piece(left+Vector(0.45,0.7,0.25))
@@ -1518,6 +1933,27 @@ for state=1,4 do
   click(39)
   assert(placed==3 and guardians==1 and hidden(39) and hidden(40))
 end
+"""+part('TEST_VARS   ', 'COLOR_LIST  ')+part('function createResearchTestButtons(', '-- MARK: UTIL')+"""
+assert(TEST_VARS.researchButtons==false)
+for state=1,4 do
+  options={board=state,solo=true}
+  local count=state==3 and 54 or 52
+  TEST_VARS.researchButtons=false
+  createBoardButtons(board)
+  assert(#buttons==count)
+  TEST_VARS.researchButtons=true
+  createBoardButtons(board)
+  createBoardButtons(board)
+  assert(#buttons==count+4)
+  for i,label in ipairs({'Research Left','Research Right','Notebook Left','Notebook Right'}) do
+    local b=buttons[count+i]
+    assert(b.tooltip=='Move once and collect track rewards.\\nNo action tile is drawn.')
+    assert(b.label==label and _G[b.click_function] and b.position.x==(state>=3 and 34 or 26))
+  end
+  options.solo=false
+  createBoardButtons(board)
+  assert(#buttons==count)
+end
 print('Passed worker movement, blocked spaces, discovery buttons and board reload on all four boards')
 local spot=Vector(42.77,1.6,15.33)
 local snap=Vector(1.567,0.05,0.699)
@@ -1543,7 +1979,7 @@ end
 doneLoading,componentUiLowered=true,false
 pieces={pawn={piece(spot)}}
 BoardSpaces.addSpecialist('Blue')
-assert(plus.width==0 and plus.position.z==snap.z)
+assert(plus.width==0 and plus.position.z==snap.z and plus.tooltip=="Use a supply assistant's silver effect.")
 -- Button and snap X are mirrored on the Captain mat.
 local buttonX=plus.position.x*mat.getScale().x
 local pawnX=-snap.x*mat.getScale().x
@@ -1581,51 +2017,77 @@ BoardSpaces.refresh()
 assert(plus.label=='+' and hints==1)
 print('Captain specialist placement, owner, hint and manual occupancy passed')
 
--- A single assistant on a mat has a clickable center on both faces. Keep other controls intact.
-local slot=Vector(44,1.5,18)
-mat.getSnapPoints=function()return {{tags={'idol'}},{tags={'assistant'},position=snap}} end
-mat.positionToWorld=function(p)assert(p==snap) return slot end
+-- Exercise the visible mat hit areas, including a flipped card beside a used silver one.
+local top,bottom=Vector(-0.278,0.05,-0.44),Vector(-0.278,0.05,0.425)
+mat.getSnapPoints=function()return {{tags={'idol'}},{tags={'assistant'},position=top},
+  {tags={'assistant'},position=bottom}} end
+mat.positionToWorld=function(p)return Vector(59-5.25*p.x,1.531+p.y,19-5.25*p.z)end
+local hits={plus}
+mat.getButtons=function()return hits end
+mat.createButton=function(b)hits[#hits+1]=b end
+mat.editButton=function(b)
+  local hit=hits[b.index+1]
+  hit.width,hit.height=b.width,b.height
+end
 BoardSpaces.addAssistantSlots('Blue')
-local card=piece(Vector(44,1.6,18),'Card')
-local hits={{click_function='other',index=0}}
-card.getButtons=function()return hits end
-card.createButton=function(b)b.index=#hits hits[#hits+1]=b end
-card.removeButton=function(i)table.remove(hits,i+1) end
-card.hasTag=function(tag)return tag=='assistant' end
-local rot=Vector(0,180,0)
-card.getRotation=function()return rot:copy()end
-card.setRotationSmooth=function(r)rot=r end
-pieces.assistant={card,piece(slot,'Deck'),piece(slot,'Scripting')}
-BoardSpaces.refresh()
-BoardSpaces.refresh()
-assert(#hits==3 and hits[2].position[2]>0 and hits[3].position[2]<0)
-local toggle=_G[hits[2].click_function]
+local function assistant(snap,y)
+  local card=piece(mat.positionToWorld(snap)+Vector(0,0.04,0),'Card')
+  card.rot=Vector(0,y,0)
+  card.getRotation=function()return card.rot:copy()end
+  card.setRotationSmooth=function(r)card.rot=r end
+  return card
+end
+local a,b=assistant(top,180),assistant(bottom,270)
+local upper,lower=hits[2],hits[3]
+local function clickSlot(hit,card,color,alt)
+  assert(hit.width>0 and hit.width==hit.height and hit.color[4]==0)
+  local p=hit.position
+  assert(math.abs(59+5.25*p.x-card.pos.x)<0.01 and math.abs(19-5.25*p.z-card.pos.z)<0.01)
+  assert(1.531+p.y>card.pos.y and hit.rotation==nil)
+  _G[hit.click_function](mat,color,alt)
+end
 Hotseat.actor=same
-toggle(card,'Green')
-toggle(card,'Blue',true)
-assert(rot.y==180)
-for _,side in ipairs({0,180}) do
-  rot.z=side
-  toggle(card,'Blue')
-  assert(rot.y==270 and rot.z==side)
-  toggle(card,'Blue')
-  assert(rot.y==180 and rot.z==side)
+pieces={assistant={a,b,piece(a.pos,'Deck'),piece(a.pos,'Scripting')}}
+BoardSpaces.refresh()
+BoardSpaces.refresh()
+assert(#hits==3 and plus.width==520)
+clickSlot(upper,a,'Green')
+clickSlot(upper,a,'Blue',true)
+assert(a.rot.y==180)
+for _,side in ipairs({0,180,0}) do
+  a.moving=true
+  a.rot.z=side
+  a.is_face_down=side==180
+  BoardSpaces.refresh()
+  clickSlot(upper,a,'Blue')
+  assert(a.rot.y==180)
+  a.moving=false
+  BoardSpaces.refresh()
+  clickSlot(upper,a,'Blue')
+  assert(a.rot.y==270 and a.rot.z==side and b.rot.y==270)
+  BoardSpaces.refresh()
+  clickSlot(upper,a,'Blue')
+  assert(a.rot.y==180 and a.rot.z==side)
 end
 Hotseat.actor=function()return 'Blue' end
-rot.y=269.8
-toggle(card,'Green')
-assert(rot.y==180)
-card.held_by_color='Blue'
-toggle(card,'Blue')
-card.held_by_color=nil
-card.pos=Vector(9,1.6,-30)
-toggle(card,'Blue')
+b.rot.y=269.8
+clickSlot(lower,b,'Green')
+assert(b.rot.y==180)
+a.held_by_color='Blue'
+clickSlot(upper,a,'Blue')
 BoardSpaces.refresh()
-assert(rot.y==180 and #hits==1 and hits[1].click_function=='other')
-card.pos=slot
+assert(upper.width==0 and lower.width>0)
+a.held_by_color=nil
+a.pos=Vector(9,1.6,-30)
 BoardSpaces.refresh()
-assert(#hits==3)
-print('Passed assistant click, upgrade, manual rotation, ownership, supply and drag checks')
+assert(upper.width==0 and a.rot.y==180)
+a.pos=mat.positionToWorld(top)
+BoardSpaces.refresh()
+assert(upper.width>0 and #hits==3)
+a.pos=Vector(9,1.6,-30)
+_G[upper.click_function](mat,'Blue')
+assert(a.rot.y==180 and b.rot.y==180)
+print('Passed mat clicks before and after flips, adjacent assistants, ownership, supply and drag checks')
 
 """)
 
@@ -1794,7 +2256,11 @@ for _,arrow in ipairs({'left','right'}) do
 end
 reset('left',6)
 soloStatus.journal.row=7
+local researchMessage
+broadcastToAll=function(message) researchMessage=message end
 assert(rivalResearch('journal',true) and landing[1]>15)
+assert(researchMessage=='Rival researches with its notebook.')
+broadcastToAll=noop
 assert(rivalResearch('journal',true) and landing[1]>15)
 assert(not rivalResearch('journal',true))
 -- Snake and Spider also use a single space with several bonus slots.
@@ -1872,4 +2338,192 @@ add(slots[5])
 assert(rivalResearch('magnifying',true) and #removed==1 and announcements==1)
 print('Passed campaign research with absent, removed and available bonus tiles')
 print('Passed Waterfall research, shared bonuses, forks, notebook, temple stack and silver timing')
+
+-- Use the real movement coroutine. Drawing a tile or passing the turn would
+-- fail here because none of the rival's deck or turn handlers are installed.
+"""+part('TEST_VARS   ', 'COLOR_LIST  ')+part('local function removeRivalNotebook()', 'local function prepareRivalDeck(')+part(
+    'function createResearchTestButtons(', '-- MARK: UTIL')+"""
+local previousToken,removedBook=getResearchToken,false
+getResearchToken=function()return {destruct=function() removedBook=true end}end
+TEST_VARS.researchButtons=true
+removeRivalNotebook()
+assert(not removedBook)
+TEST_VARS.researchButtons=false
+removeRivalNotebook()
+assert(removedBook)
+getResearchToken=previousToken
+local actions={}
+local board={createButton=function(b)actions[b.label]=_G[b.click_function]end}
+function convertGlobalPosToBoard(pos)return pos end
+function isSeated(color)return color=='Blue' end
+options={solo=true,board=1,researchTrack=6}
+TEST_VARS.researchButtons,doneLoading,round=true,true,1
+local task
+function startLuaCoroutine(_,name)
+  task=coroutine.create(_G[name])
+  assert(coroutine.resume(task))
+  return true
+end
+wait=function()coroutine.yield(0)end
+createResearchTestButtons(board)
+local function click(label)
+  actions[label](board,'Blue')
+  local started=task
+  assert(started and rivalBusy)
+  actions['Research Right'](board,'Blue')
+  assert(task==started)
+  while coroutine.status(task)~='dead' do assert(coroutine.resume(task)) end
+  assert(not rivalBusy and currentDecisionArrow=='right')
+  task=nil
+end
+for _,side in ipairs({'Left','Right'}) do
+  reset('right',0)
+  click('Notebook '..side)
+  assert(soloStatus.journal.row==0)
+  click('Research '..side)
+  click('Notebook '..side)
+  local path=side=='Left' and 1 or 2
+  for _,marker in ipairs({soloStatus.magnifying,soloStatus.journal}) do
+    assert(marker.row==9 and marker.path==path)
+  end
+end
+-- On Spider the glass and notebook may be level on different branches.
+broadcastToAll=function(message) researchMessage=message end
+local glassLimit="The rival's notebook can't move ahead of its magnifying glass."
+local lanternLimit="The rival's notebook can't move ahead of its lantern."
+options.board,options.researchTrack=3,7
+reset('right',0)
+local bonus=add(RESEARCH_TRACK_DATA[7].rows[10].bucketData.pos)
+click('Research Left')
+click('Research Left')
+click('Notebook Right')
+click('Notebook Right')
+assert(soloStatus.magnifying.row==12 and soloStatus.journal.row==13)
+landing=nil
+click('Notebook Right')
+assert(soloStatus.journal.row==13 and not landing and not bonus.gone,
+  'Spider notebook passed the glass at the first fork or took the bonus early')
+assert(researchMessage==glassLimit)
+click('Research Left')
+click('Notebook Right')
+assert(soloStatus.magnifying.row==11 and soloStatus.journal.row==10 and bonus.gone)
+
+-- Compare all pairs of spaces against the printed rows, from start to temple.
+local levels={{0},{14},{12,13},{11,10},{9,8},{5,6,7},{4,3},{2},{1}}
+local height={}
+for row,spaces in ipairs(levels) do
+  for _,space in ipairs(spaces) do height[space]=row end
+end
+local savedWait=wait
+wait=noop
+for glass,limit in pairs(height) do
+  for book,row in pairs(height) do
+    for _,arrow in ipairs({'left','right'}) do
+      reset(arrow,glass)
+      soloStatus.journal.row=book
+      local moved=rivalResearch('journal',true)
+      -- Space 2 is the last notebook space before the temple.
+      assert(moved==(row<limit and book~=2),glass..' / '..book..' / '..arrow)
+      if moved then assert(height[soloStatus.journal.row]==row+1)
+      else assert(not landing and soloStatus.journal.row==book) end
+    end
+  end
+end
+print('Passed Spider notebook limits on all branches and bonus timing')
+
+-- On Owl either the glass or the lantern can be the higher marker.
+options.board,options.researchTrack=4,8
+reset('left',6)
+soloStatus.journal.row=6
+assert(not rivalResearch('journal',true) and researchMessage==glassLimit)
+for _,pair in ipairs({{6,7,glassLimit},{7,6,lanternLimit},{6,6,glassLimit}}) do
+  reset('left',pair[1])
+  soloStatus.hasLantern=true
+  soloStatus.lantern={row=pair[2],path=1}
+  soloStatus.journal.row=7
+  assert(rivalResearch('journal',true) and soloStatus.journal.row==6)
+  assert(not rivalResearch('journal',true) and soloStatus.journal.row==6)
+  assert(researchMessage==pair[3])
+end
+wait=savedWait
+print('Passed Owl notebook limit with either marker ahead')
+
+actions['Research Left'](board,'Grey')
+componentUiLowered=true
+actions['Research Left'](board,'Blue')
+componentUiLowered=false
+TEST_VARS.researchButtons=false
+actions['Research Left'](board,'Blue')
+assert(not task)
+print('Passed research controls, notebook retention, one move per click and arrow restoration')
 """)
+
+# Player and Professor counters share the same click directions.
+LuaRuntime().execute(part('RESOURCE_LABELS ', 'seatedPlayerColors ') +
+    part('function setupButtonsMisc()', 'function onClick_resourceBag(') + """
+local function noop() end
+local buttons={}
+BUTTON_BLOCK_GUID='block'
+BAG_GUIDS={resources={}}
+PLAYER_VARS={Blue={resourceBagZones={},resourceBags={}}}
+for _,r in ipairs({'t','a','j','c','s'}) do
+  PLAYER_VARS.Blue.resourceBagZones[r]='zone'..r
+  PLAYER_VARS.Blue.resourceBags[r]=r
+end
+options={solo=true,playerBoards={Blue=4}}
+SUITCASE_RESOURCE_BAG_GUIDS={t='caseT',s='caseS'}
+seatedPlayerColors={'Blue','Red'}
+BoardSpaces={addAssistantSlots=noop}
+PlayermatApi={getZonePosition=noop}
+SearchLib={atPosition=function()return {} end}
+registerComponentUi,Vector=noop,noop
+function getObjectFromGUID(id)
+  return {getQuantity=function()return 0 end,getScale=function()return {x=1,y=1,z=1} end,
+    createButton=function(b)buttons[id]=b.tooltip end}
+end
+setupButtonsMisc()
+for r,id in pairs(PLAYER_VARS.Blue.resourceBagZones) do
+  assert(buttons[id]=='Left-click to gain 1 '..RESOURCE_LABELS[r]..'.\\nRight-click to spend 1.')
+end
+for r,id in pairs(SUITCASE_RESOURCE_BAG_GUIDS) do
+  assert(buttons[id]=='Left-click to store 1 '..RESOURCE_LABELS[r]..'.\\nRight-click to spend 1 from the suitcase.')
+end
+""")
+
+# The arrow rotates in both directions. Only the wheel's menu detaches teeth.
+for module in ('MechanicBoard','GoldenToothAttacher','Wheel'):
+    code=(Path(__file__).resolve().parents[1]/'src'/(module+'.ttslua')).read_text(encoding='utf8')
+    LuaRuntime().execute("""
+    local seen,menu={},{}
+    local angle,removed=0,0
+    Vector=function(_,y)return y end
+    Wait={time=function(fn)fn()end}
+    self={
+      createButton=function(b)seen[b.click_function]=b.tooltip end,
+      addContextMenuItem=function(label,fn)menu[label]=fn end,
+      removeAttachments=function()removed=removed+1 end,
+      getRotation=function()return angle end,
+      setRotationSmooth=function(y)angle=y end
+    }
+    getObjectsWithTag=function(tag)assert(tag=='Wheel') return {self} end
+    """+code+"""
+    onLoad()
+    if rotateWheel then
+      local tip=seen.rotateWheel
+      assert(tip:find('Left-click to turn 90',1,true) and tip:find('clockwise.\\nRight-click to turn 90',1,true))
+      assert(tip:find('counterclockwise',1,true))
+      rotateWheel(self,'Blue',false)
+      assert(angle==90)
+      rotateWheel(self,'Blue',true)
+      assert(angle==0 and removed==0)
+    elseif attachToWheel then
+      for _,d in ipairs({'North','East','South','West'}) do
+        local hint=seen['attach'..d]
+        assert(hint=='Attach a tooth on the '..d:lower()..' side.\\nRight-click the wheel rim > Unattach Teeth')
+      end
+    else
+      menu['Unattach Teeth']('Blue')
+      assert(removed==1)
+    end
+    """)
+print('Player inventory, suitcase, wheel and golden tooth hints passed')

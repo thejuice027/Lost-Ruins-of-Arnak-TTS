@@ -5,19 +5,19 @@
     "z": 0
   },
   "Autoraise": true,
-  "CardID": 5507,
+  "CardID": 73100,
   "ColorDiffuse": {
     "b": 0.71324,
     "g": 0.71324,
     "r": 0.71324
   },
   "CustomDeck": {
-    "55": {
+    "731": {
       "BackIsHidden": true,
-      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/1862806463732171728/E2EBDA19EAF2265F39F3F36C197C7104CA4802E3/",
-      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/1862807092238653123/9215C3CC6F7FF68DDA6A270A6B7F94320E84F7BC/",
-      "NumHeight": 3,
-      "NumWidth": 4,
+      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/12947858837902458126/7B93DEF933403B0A515E85A9C36CF16B7AB4744E/",
+      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/15145028038156056440/4C288E2A717F573B98D60738359071A1AC2D75EA/",
+      "NumHeight": 1,
+      "NumWidth": 1,
       "Type": 0,
       "UniqueBack": false
     }
@@ -28,7 +28,7 @@
   "GUID": "0b253e",
   "Grid": true,
   "GridProjection": false,
-  "Hands": false,
+  "Hands": true,
   "HideWhenFaceDown": true,
   "IgnoreFoW": false,
   "LayoutGroupSortIndex": 0,
@@ -36,7 +36,7 @@
   "LuaScript": "",
   "LuaScriptState": "",
   "MeasureMovement": false,
-  "Name": "Card",
+  "Name": "CardCustom",
   "Nickname": "Action",
   "SidewaysCard": false,
   "Snap": true,
@@ -49,9 +49,9 @@
     "rotX": 357,
     "rotY": 180,
     "rotZ": 0,
-    "scaleX": 2.3,
-    "scaleY": 1,
-    "scaleZ": 2.3
+    "scaleX": 1.79350007,
+    "scaleY": 1.0,
+    "scaleZ": 1.71552
   },
   "Value": 0,
   "XmlUI": ""
