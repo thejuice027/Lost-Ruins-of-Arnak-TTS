@@ -16,7 +16,10 @@ lua.execute("function Vector(x,y,z) return {x,y,z,x=x,y=y,z=z} end")
 lua.globals().RESEARCH_TRACK_DATA = lua.execute((src / "ResearchTrackData.ttslua").read_text(encoding="utf8"))
 lua.execute(
     part("SITE_OFFSETS ", "solo ") +
+    part("local function resizeFill(", "-- Draw over the corners") +
     part("local scoreboardCategories =", "function createGlobalXml(") +
+    part("local function updateRoundButton(", "function setupButtons()") +
+    part("function recalculateFromScores(", "function getVpValue(") +
     part("function getVpValue(", "-- score empty idol slots") +
     part("function toggleScoreboardButton(", "-- MARK: EVENTS") +
     part("local function rivalTakeIdol(", "function rivalTurnCoroutine()") +
@@ -41,7 +44,7 @@ PLAYERMAT_STATE_TO_LEADER = {}
 RESEARCH_TOKENS = {}
 local colors,active,fearCalls={},{},0
 UI = {setAttribute=function(id,k,v)
- if k=='text' then scores[id]=v elseif k=='color' then colors[id]=v else active[id]=v end
+ if k=='text' then scores[id]=v elseif k=='color' then colors[id]=v elseif k=='active' then active[id]=v end
 end,getAttribute=function(id,k)return active[id]end}
 function resolveFearFromGuardians()fearCalls=fearCalls+1 end
 wait=noop
@@ -50,7 +53,21 @@ function isSeated(c)return c=='Blue' or c=='Red' end
 function scoreUncoveredIdolSlots() return 0 end
 function broadcastToAll(s) table.insert(messages,s) end
 function getPlayerName(c) return c end
+Campaign={lastRound=function()return options.tideLossRound or 5 end}
+""" + part("function Campaign.setHistoryVisible(", "function Campaign.finish()") + """
+BUTTON_BLOCK_GUID='controls'
+buttonLabels={ready1='Calculate Scores',ready2='Final Scores',confirm='Confirm',busy='Scoring'}
+local main,previewButton={index=0},{index=3,click_function='toggleScoreboardButton'}
+local controls={
+ getButtons=function()return options.scorePreview==false and {main} or {main,previewButton} end,
+ editButton=function(b)
+  assert(b.index==0 or b.index==3)
+  local target=b.index==0 and main or previewButton
+  for k,v in pairs(b)do target[k]=v end
+ end
+}
 function getObjectFromGUID(id)
+  if id==BUTTON_BLOCK_GUID then return controls end
   return {
     getObjects=function() return zones[id] end,
     getPosition=function() return id=='coin' and slot or stack end,
@@ -111,7 +128,7 @@ toggleScoreboardButton(nil,'Grey')
 assert(not active.scoreboard)
 toggleScoreboardButton(nil,'Blue')
 assert(active.scoreboard and not active.totalSlot2 and scores.totalSlot1==13)
-assert(scores.nameSlot1=='Red' and colors.totalSlot1=='Red' and scores.idolSlot1==7)
+assert(scores.nameSlot1=='Antoinette' and colors.totalSlot1==Scoreboard.colors.Red and scores.idolSlot1==7)
 toggleScoreboardButton(nil,'Black')
 assert(not active.scoreboard)
 soloStatus.encounters=1
@@ -205,7 +222,7 @@ zones.red={tile(1),card('idol','c')}
 zones.blue={tile(5),tile(1),tile(1)}
 calculateScores()
 assert(scores.totalSlot1==15 and scores.totalSlot2==15)
-assert(scores.nameSlot1=='Blue' and colors.totalSlot1=='Blue' and scores.nameSlot2=='Red')
+assert(scores.nameSlot1=='Blue' and colors.totalSlot1==Scoreboard.colors.Blue and scores.nameSlot2=='Red')
 assert(seatedPlayerColors[1]=='Red' and seatedPlayerColors[2]=='Blue')
 assert(messages[#messages]=='Blue wins by tiebreaker!')
 print('Passed all six Owl passages, lantern follow-up, top row and combined tiebreak')
@@ -259,19 +276,50 @@ options.researchTrack=1
 SearchLib.atPosition=function()return {} end
 zones.red,zones.blue={tile(2)},{tile(6)}
 calculateScores(true)
-assert(scores.nameSlot1=='Blue' and scores.totalSlot1==6 and scores.templeSlot1==6 and colors.nameSlot2=='Red')
+assert(scores.nameSlot1=='Blue' and scores.totalSlot1==6 and scores.templeSlot1==6 and colors.nameSlot2==Scoreboard.colors.Red)
 zones.red={tile(6)}
 calculateScores()
 assert(scores.nameSlot1=='Red' and scores.nameSlot2=='Blue' and messages[#messages]=='Both are tied!')
--- Preview never submits chapter results. Detect rewards even inside decks,
--- excluding the rival, and restore a hidden Scores button only once.
-local calls,buttons=0,0
-Campaign={recordFinalScore=function(rows,cards)
+-- Starting final scoring hides the optional preview without shifting other buttons.
+round,roundReady,finalScoresReady=5,true,false
+options.scorePreview=true
+updateRoundButton(true)
+assert(previewButton.width==0 and previewButton.height==0 and previewButton.label=='')
+assert(not active.scoreboard and main.label=='Calculate Scores')
+updateRoundButton(false)
+assert(previewButton.label=='Scores' and previewButton.width>0 and main.width==0)
+updateRoundButton(true)
+local timers={}
+Wait={time=function(fn,delay) timers[delay]=fn end}
+function roundComplete()return true end
+function printToAll()end
+local function click(alt) calculateScoresButton(controls,'Blue',alt) end
+click()
+timers[0.2]()
+assert(main.label=='Confirm')
+click()
+assert(main.label=='Final Scores' and active.scoreboard and active.scoreRecalculate and not active.scoreActions)
+local fearBefore=fearCalls
+click()
+click()
+assert(active.scoreboard and fearBefore==fearCalls and previewButton.label=='')
+recalculateFromScores({color='Blue'})
+timers[0.2]()
+assert(scores.scoreRecalculate=='Confirm Recount' and fearCalls==fearBefore)
+timers[4]()
+assert(scores.scoreRecalculate=='Recalculate Scores' and main.label=='Final Scores')
+click(true)
+timers[0.2]()
+recalculateFromScores({color='Blue'})
+assert(fearCalls==fearBefore+1 and main.label=='Final Scores' and previewButton.width==0)
+print('Passed final scoring controls, reopening, confirmation timeout and recount')
+-- Preview never submits chapter results. Detect rewards even inside decks, excluding the rival.
+local calls=0
+Campaign.recordFinalScore=function(rows,cards)
  calls=calls+1
  assert(cards['2112'] and cards['2115'] and not cards['2108'] and #rows==2)
-end}
+end
 JSON={decode=function(text)return {id=text:sub(2),points=1,type='Item'} end}
-function createScoresButton()buttons=buttons+1 end
 finalScoresReady=false
 options.campaign,options.solo,options.chapter,options.scorePreview=true,true,2,false
 zones.red={card('item','{2108')}
@@ -279,10 +327,30 @@ local stack=deck({},false)
 stack.getData=function()return {ContainedObjects={{GMNotes='{2115'}}} end
 zones.blue={stack,card('item','{2112')}
 calculateScores(true)
-assert(calls==0 and buttons==0)
+assert(calls==0 and not active.scoreActions and not active.scoreRecalculate)
 calculateScores()
 calculateScores()
-assert(calls==2 and buttons==1)
+assert(calls==2 and #controls.getButtons()==1 and active.scoreActions and main.label=='Final Scores')
+-- A tide loss can replace an open preview or a campaign review. Keep the
+-- numbers available without opening either window automatically.
+round,options.chapter,options.tideLossRound=2,4,2
+finalScoresReady=false
+active.scoreboard,active.historyPanel,active.storyMap=true,true,true
+local priorFear=fearCalls
+calculateScores()
+assert(calls==3 and #controls.getButtons()==1 and finalScoresReady and not active.scoreboard and not active.historyPanel and not active.storyMap)
+click()
+assert(active.scoreboard and not active.historyPanel and scores.totalSlot1 and calls==3)
+showCampaignHistory()
+assert(not active.scoreboard and active.historyPanel and not active.storyMap)
+active.storyMap=true
+toggleScoreboardButton(nil,'Blue')
+assert(active.scoreboard and not active.historyPanel and not active.storyMap)
+toggleScoreboardButton(nil,'Blue')
+assert(not active.scoreboard and calls==3 and fearCalls==priorFear)
+calculateScores()
+assert(active.scoreboard and not active.historyPanel and calls==4 and #controls.getButtons()==1 and fearCalls==priorFear)
+print('Passed silent tide loss, final scores on demand and switching views')
 print('Passed midgame scores, encounter bonus, stable tied rankings and final score toggling')
 print('Passed Spider altar majority and rival exemption with human penalties intact')
 """)

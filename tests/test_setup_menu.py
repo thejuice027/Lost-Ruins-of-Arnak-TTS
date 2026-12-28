@@ -42,6 +42,162 @@ local function back(page,player)
   assert(a[page].active,page)
   _G[assert(backActions[page],page)](player)
 end
+-- The sheet needs one rectangular crop. Opaque panels painted after the
+-- face must hide all four scan tips without covering the straight edges.
+local function checkCardCorners(slot)
+  assert(slot.tag=='Mask' and slot.children[1].tag=='Image')
+  local function covered(corner,x,y)
+    for i=2,#slot.children do
+      local node=slot.children[i]
+      local a=node.attributes
+      assert(node.tag=='Panel' and not a.rotation and a.raycastTarget==false)
+      if a.color=='#382715' then
+        assert(a.offsetXY=='0 0')
+        if a.rectAlignment==corner and a.width>x and a.height>y then return true end
+      end
+    end
+    return false
+  end
+  for _,corner in ipairs({'UpperLeft','UpperRight','LowerLeft','LowerRight'}) do
+    assert(covered(corner,8.5,8.5) and not covered(corner,11.5,11.5))
+    assert(covered(corner,0.5,24.5) and not covered(corner,0.5,32.5))
+    assert(covered(corner,24.5,0.5) and not covered(corner,32.5,0.5))
+  end
+end
+-- TTS may round the position and height independently. At 1440p this
+-- used to leave one-pixel holes through the gold and black splash frames.
+local function checkWindowCorners(fill,color,r,step)
+  assert(fill.attributes.color=='clear')
+  local w,h=fill.attributes.width,fill.attributes.height
+  local body=fill.children[1].attributes
+  assert(body.width==w and body.height==h-2*r and body.color==color)
+  local topShades,levels={},{}
+  for _,align in ipairs({'UpperCenter','LowerCenter'}) do
+    local bottom,lastWidth=0,0
+    for _,node in ipairs(fill.children) do
+      local a=node.attributes
+      assert(node.tag=='Panel' and not a.rotation and not a.raycastTarget)
+      if a.rectAlignment==align and a.color==color then
+        local y=tonumber(a.offsetXY:match('^0 (.*)$'))
+        local top=align=='UpperCenter' and -y or y
+        assert(a.width>lastWidth and (lastWidth>0 or (top==0 and a.width<w-r)))
+        if lastWidth>0 then assert(top<bottom) end
+        bottom,lastWidth=top+a.height,a.width
+      elseif a.rectAlignment==align then
+        local offset=tonumber(a.offsetXY:match('^0 (.*)$'))
+        local y=align=='UpperCenter' and -offset or offset
+        local alpha=tonumber(a.color:sub(8),16)
+        assert(a.color:sub(1,7)==color:sub(1,7) and alpha>0 and alpha<255)
+        levels[alpha]=true
+        assert(y>=0 and y<r and a.height==(step or 0.75) and a.width>=w-2*r and a.width<=w)
+        local key=y..','..a.width..','..a.color
+        if align=='UpperCenter' then topShades[key]=true
+        else assert(topShades[key]) topShades[key]=nil end
+      end
+    end
+    assert(lastWidth==w and bottom>r)
+  end
+  local n=0
+  for _ in pairs(levels) do n=n+1 end
+  assert(n>=4,'Missing blended edge')
+  assert(not next(topShades),'Mismatched top and bottom edges')
+end
+local function checkSoftCurve(node,color,step)
+  local channels,limit=color:sub(1,7),tonumber(color:sub(8),16) or 255
+  local corners,shades={},{}
+  for _,part in ipairs(node.children) do
+    local a=part.attributes
+    if part.tag=='Panel' then
+      assert(not a.raycastTarget and a.color:sub(1,7)==channels)
+      local opacity=tonumber(a.color:sub(8),16) or 255
+      assert(opacity>0 and opacity<=limit)
+      if opacity<limit then
+        assert(a.width==(step or 0.75) and a.height==a.width)
+        shades[opacity]=true
+        corners[a.rectAlignment]=(corners[a.rectAlignment] or 0)+1
+      end
+    end
+  end
+  local n=0
+  for _ in pairs(shades) do n=n+1 end
+  assert(n>=4)
+  assert(corners.UpperLeft and corners.UpperLeft==corners.UpperRight)
+  assert(corners.LowerLeft==corners.UpperLeft and corners.LowerRight==corners.UpperLeft)
+end
+local function checkTranslucent(fill,color,x,y)
+  local w,h=fill.attributes.width,fill.attributes.height
+  local body,left,right=fill.children[1].attributes,fill.children[2].attributes,fill.children[3].attributes
+  assert(body.color==color and body.height==h)
+  assert(left.width==15 and right.width==15 and body.width+left.width+right.width==w)
+  assert(left.height==h-30 and right.height==left.height)
+  -- Fractional center and side dimensions left a one-pixel seam at 1440p.
+  for _,height in ipairs({720,1080,1440,2160}) do
+    for _,v in ipairs({tonumber(x),tonumber(y),w/2,h/2,body.width/2,left.width,left.height/2}) do
+      assert(v*height%1080==0,'Fractional translucent edge at '..height..'p')
+    end
+  end
+  checkSoftCurve(fill,color)
+  -- Each quarter-circle is painted once, including the transition pixels.
+  local seen={}
+  for i=4,#fill.children do
+    local a=fill.children[i].attributes
+    local x,y=a.offsetXY:match('^(%S+) (%S+)$')
+    local left,top=math.abs(tonumber(x)),math.abs(tonumber(y))
+    assert(left+a.width<=15 and top+a.height<=15)
+    for u=left,left+a.width-0.75,0.75 do
+      for v=top,top+a.height-0.75,0.75 do
+        local key=a.rectAlignment..u..','..v
+        assert(not seen[key],'Overlapping translucent corners')
+        seen[key]=true
+      end
+    end
+  end
+end
+local function checkSplash(panel)
+  if not panel.attributes.active then assert(#panel.children==0) return end
+  local parts=panel.children
+  checkWindowCorners(parts[1],'#000000FF',20)
+  checkWindowCorners(parts[2],'#F3B94EFF',17)
+  checkSoftCurve(parts[3],'#F3B94EFF')
+  assert(parts[3].children[1].attributes.image=='arnak-solo-splash')
+  local box=parts[5]
+  local fill,label=box.children[1],box.children[2].attributes
+  local w,h=fill.attributes.width,fill.attributes.height
+  assert(box.attributes.color=='clear' and fill.attributes.color=='clear')
+  assert(box.attributes.width==w and box.attributes.height==h)
+  assert(label.id=='SplashCredits' and label.width==438 and label.height==170 and label.fontSize==17)
+  local x,y=box.attributes.offsetXY:match('^(%S+) (%S+)$')
+  local dx,dy=(label.offsetXY or '0 0'):match('^(%S+) (%S+)$')
+  assert(tonumber(x)+tonumber(dx)==200 and tonumber(y)+tonumber(dy)==-259)
+  assert(fill.children[1].attributes.width>=label.width)
+  checkTranslucent(fill,'#FFFFFF55',x,y)
+end
+-- Every outline must trace the same cutout one screen pixel away at
+-- 1440p. The ink cannot intercept clicks or darken the paper inside it.
+local function checkIconEdges(layers,face)
+  assert(layers[5].attributes==face and face.offsetXY=='0 0')
+  local offsets={['-1 0']=true,['1 0']=true,['0 -1']=true,['0 1']=true}
+  for i=1,4 do
+    local layer=layers[i]
+    local a=layer.attributes
+    assert(layer.tag=='Mask' and a.image==face.image and a.type==face.type)
+    assert(a.width==face.width and a.height==face.height and a.rectAlignment==face.rectAlignment)
+    assert(not a.raycastTarget and not a.showMaskGraphic and not a.preserveAspect)
+    local x,y=a.offsetXY:match('^(%S+) (%S+)$')
+    local key=(tonumber(x)*4/3)..' '..(tonumber(y)*4/3)
+    assert(offsets[key],key)
+    offsets[key]=nil
+    local ink=layer.children[1].attributes
+    assert(ink.color=='#000000' and not ink.raycastTarget and ink.width>=a.width and ink.height>=a.height)
+  end
+  assert(not next(offsets))
+end
+local framed={optionsMenu=true,continueMenu=true,historyPaper=true,soloMenu=true,scoreboard=true}
+for _,color in ipairs(COLOR_LIST) do
+  framed['leaderDraft'..color]=true
+  framed['leaderDraft'..color..'Aid']=true
+  framed['guide'..color..'Frame']=true
+end
 local function register(nodes,parent)
   if not nodes then return end
   if nodes.tag then nodes={nodes} end
@@ -50,8 +206,31 @@ local function register(nodes,parent)
     if at.id=='optionsMenu' or at.id=='continueMenu' or at.id=='historyPaper' then
       for _,child in ipairs(node.children) do assert(child.attributes.image~='icon-idols') end
     end
+    if node.tag=='Mask' and at.id and (at.image=='arnakSetupIdol' or
+        (at.image=='arnakExile' and at.id:match('Crop$'))) then
+      checkIconEdges(nodes,at)
+    end
     if at.id=='closeSplashCrop' or at.id=='closeGameSetupCrop' then
       assert(node.tag=='Mask' and node.children[1].attributes.id==at.id:gsub('Crop$', 'Icon'))
+    end
+    if framed[at.id] then
+      checkWindowCorners(node.children[1],'#382715',16)
+      checkWindowCorners(node.children[2],'#F6E7CB',13)
+    elseif at.id=='historyContent' then
+      checkWindowCorners(node.children[1],'#382715',15)
+      checkWindowCorners(node.children[2],'#F6E7CB',12)
+    elseif at.id=='storyMap' or at.id=='leaderZoom' then
+      checkWindowCorners(node.children[1],'#382715',18)
+    elseif at.id=='starterPreview' then
+      assert(at.color=='clear')
+      checkWindowCorners(node.children[1],'#382715',26,0.85)
+    elseif at.id=='SplashScreen' then
+      checkSplash(node)
+    elseif at.id=='openingHotseatCover' then
+      checkTranslucent(node.children[2],'#091723DC',0,0)
+    elseif at.id and at.id:match('^starterSlot%d$') then
+      checkCardCorners(node)
+      checkSoftCurve(node,'#382715',0.85)
     end
     if at.id then a[at.id]=at end
     if at.text=='Back' then backActions[parent]=at.onClick end
@@ -61,8 +240,13 @@ local function register(nodes,parent)
   end
 end
 local images,assetBatches={},0
-UI={getCustomAssets=function()return {}end,setCustomAssets=function(assets)
+UI={getCustomAssets=function()
+    local assets={}
+    for name,url in pairs(images) do assets[#assets+1]={name=name,url=url} end
+    return assets
+  end,setCustomAssets=function(assets)
     assetBatches=assetBatches+1
+    images={}
     for _,asset in ipairs(assets) do images[asset.name]=asset.url end
   end,
   getXmlTable=function() return xml end,
@@ -73,7 +257,8 @@ UI={getCustomAssets=function()return {}end,setCustomAssets=function(assets)
   end,
   getAttribute=function(id,k) return assert(a[id],id)[k] end}
 """ + setup + """
-local previewBoards
+local previewBoards,previewGuid,previewByName
+local sheetReads=0
 local function loadMenu()
   local guid,name,api,bags=getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS
   local function art(prefix,n) return {CustomImage={ImageURL=prefix..n}} end
@@ -95,7 +280,7 @@ local function loadMenu()
   getObjectByName=function(name) return {getData=function() return art(name,'') end} end
   getObjectFromGUID=function(guid)
     assert(round==0,'No preview lookups when resuming a game')
-    if guid=='4bfea4' then return {getData=function()return {ContainedObjects=cards} end} end
+    if guid=='4bfea4' then sheetReads=sheetReads+1 return {getData=function()return {ContainedObjects=cards} end} end
     assert(guid=='refs')
     return {getData=function()return {ContainedObjects={ref}} end}
   end
@@ -116,25 +301,17 @@ local function loadMenu()
     boards[color]=board
   end
   PlayermatApi={getPlayermats=function(c)return c and boards[c] or boards end}
-  previewBoards=boards
+  previewBoards,previewGuid,previewByName=boards,getObjectFromGUID,getObjectByName
+  local function early() error('No preview lookups during startup') end
+  getObjectFromGUID,getObjectByName,PlayermatApi=early,early,{getPlayermats=early}
   local prior=assetBatches
   images={}
 """ + part('  createGlobalXml(function()', '  -- This one formatter') + """
   getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS=guid,name,api,bags
   assert(assetBatches==prior+1 and images.arnakSetupIdol)
-  if round==0 then
-    assert(SetupParts.previewsReady and images.arnakStarterSheet81 and images.arnakStarterSheet276)
-    assert(images.arnakLeaderAid16 and images.arnakBaseAid2)
-    assert(not images.arnakStarterSheet273 and SetupParts.starterFaces['0108'].name=='arnakStarterSheet276')
-    local mats=0
-    for key in pairs(images) do if key:match('^arnakLeaderMat') then mats=mats+1 end end
-    assert(mats==8,'Identical mat images must be registered once')
-    for _,color in ipairs(COLOR_LIST) do
-      assert(images['arnakBaseMat'..color]=='base'..color and boards[color].getStateId()==1)
-      assert(images[SetupParts.leaderArt['arnakLeaderMat'..color..8]]=='mat8')
-    end
-  else
-    assert(not images.arnakLeaderAid1 and not images.arnakStarterSheet81)
+  assert(not SetupParts.leaderArt and not previews.starterFaces)
+  for name in pairs(images) do
+    assert(not name:match('^arnakLeader') and not name:match('^arnakBase') and not name:match('^arnakStarter'),name)
   end
 end
 loadMenu()
@@ -167,6 +344,11 @@ for _,id in ipairs(switches) do assert(checkToggle(id),id) end
 assert(images.arnakSetupIdol:find('2EB5C4C210DE7B65E9797AAB2C52DFFB7ABDC13D'))
 local function checkIdol(id)
   local icon,hit,label=a[id..'Idol'],a[id..'Hit'],a[id..'Label']
+  local frame,inset=a[id..'IdolFrame'],a[id..'IdolInset']
+  assert(icon.rectAlignment=='MiddleCenter' and frame.width==icon.width and frame.height==icon.height)
+  assert(inset.image==icon.image and not inset.showMaskGraphic and not inset.raycastTarget)
+  assert(inset.rectAlignment=='MiddleCenter' and not inset.preserveAspect)
+  assert(icon.width==inset.width+3 and icon.height==inset.height+2)
   assert(icon.image=='arnakSetupIdol' and icon.preserveAspect and icon.height<=a[id].height,id)
   if a[id].height==31 then
     assert(icon.width==23 and icon.height==28,id)
@@ -179,9 +361,9 @@ local function checkIdol(id)
   assert(not icon.raycastTarget and hit.color=='#FFFFFF00' and hit.onClick=='clickSetupIdol')
   assert(hit.width=='100%' and hit.height=='100%')
   if label then
-    assert(icon.rectAlignment=='MiddleLeft' and label.offsetXY==(icon.width+6)..' 0' and not label.raycastTarget)
+    assert(frame.rectAlignment=='MiddleLeft' and label.offsetXY==(icon.width+6)..' 0' and not label.raycastTarget)
   else
-    assert(icon.rectAlignment=='MiddleCenter' and a[id].width==26)
+    assert(frame.rectAlignment=='MiddleCenter' and a[id].width==26)
   end
 end
 for _,sections in ipairs(setupColumns) do
@@ -215,8 +397,12 @@ do
   local close=a.closeGameSetup
   assert(images.arnakExile:find('5894B3F35E7C067A9BE359F87512C2F9953B2B64'))
   assert(close.onClick=='hideGameSetup' and a.closeSplash.onClick=='closeSplashScreen')
+  assert(a.scoreboardClose.onClick=='closeScoreboard' and a.scoreboardCloseFrame.rectAlignment=='UpperRight')
+  assert(a['scoreLabel-research'].text=='Research' and a.scoreboard.rectAlignment=='MiddleCenter')
+  assert(a.scorePaths.text=='Campaign Paths' and a.scoreCode.text=='Campaign Code')
+  assert(a.scoreRecalculate.onClick=='recalculateFromScores' and not a.scoreRecalculate.active)
   local closeButtons={'closeGameSetup','closeSplash','soloMenuClose','continueMenuClose',
-    'storyMapClose','historyPaperClose'}
+    'storyMapClose','historyPaperClose','scoreboardClose'}
   for _,color in ipairs(COLOR_LIST) do
     table.insert(closeButtons,'leaderDraft'..color..'Close')
     assert(not a['leaderDraft'..color..'AidClose'])
@@ -226,23 +412,17 @@ do
     local size=id=='closeSplash' and 52 or 38
     assert(crop.rectAlignment=='MiddleCenter' and not crop.showMaskGraphic and not crop.raycastTarget)
     assert(icon.rectAlignment=='MiddleCenter' and icon.width==size*2 and icon.height==size*2)
-    local sides=a[id..'Sides']
-    assert(sides.image=='arnakExile' and not sides.preserveAspect and sides.type=='Simple')
-    assert(sides.rectAlignment=='MiddleCenter' and not sides.showMaskGraphic and not sides.raycastTarget)
-    -- The straight sides must cut inside even the inset column of the 68px Fear
-    -- icon, leaving its rounded corners and the bottom of the Exile card intact.
-    assert(sides.width/2 < crop.width*(34-5)/68 and sides.height >= crop.height)
-    assert(sides.width/2 > crop.width*(34-9)/68)
-    assert(crop.image=='icon-fear' and not crop.preserveAspect and crop.type=='Simple')
+    assert(crop.image=='arnakExile' and not crop.preserveAspect and crop.type=='Simple')
     local dx,dy=icon.offsetXY:match('^(%S+) (%S+)$')
     local scale=242/icon.width
-    local left=121-(sides.width/2+tonumber(dx))*scale
-    local right=121+(sides.width/2-tonumber(dx))*scale
-    local top=121-(crop.height*(46-5)/92-tonumber(dy))*scale
-    local bottom=121+(crop.height*(88-46)/92+tonumber(dy))*scale
+    local left=121-(crop.width/2+tonumber(dx))*scale
+    local right=121+(crop.width/2-tonumber(dx))*scale
+    local top=121-(crop.height/2-tonumber(dy))*scale
+    local bottom=121+(crop.height/2+tonumber(dy))*scale
     assert(left>=87 and left<88 and right>153 and right<=154,id)
-    assert(top>=74 and top<75 and bottom>=171 and bottom<=172,id)
-    assert(hit.tooltip=='Close' and (id=='closeSplash' or hit.onClick=='hideGameSetup'))
+    -- Leave room for filtering before the scan fades to paper on row 172.
+    assert(top>=75 and top<76 and bottom>=169 and bottom<=170,id)
+    assert(hit.tooltip=='Close' and (id=='closeSplash' or id=='scoreboardClose' or hit.onClick=='hideGameSetup'))
     assert(icon.image=='arnakExile' and icon.preserveAspect and not icon.raycastTarget)
     assert(not hit.text and hit.width=='100%' and hit.height=='100%')
   end
@@ -770,28 +950,62 @@ local function testDraft()
     assert(a.starterPreview.active and clicks['viewStarterCards(close)'])
     assert(not a.starterPreviewClose and #ids==4)
     for i,id in ipairs(ids) do
+      local slot=a['starterSlot'..i]
+      assert(slot.width==370 and slot.height==520 and not slot.raycastTarget and not slot.showMaskGraphic)
       local image=a['starterFace'..i]
       local cell=tonumber(id)%70
       if id=='1019' then
         assert(images[image.image]=='sheet81' and image.width==376 and image.height==526)
-        assert(image.offsetXY=='-1 1' and a.starterNote.text:find('Special Delivery'))
+        assert(image.offsetXY=='-3 3' and a.starterNote.text:find('Special Delivery'))
       else
         assert(images[image.image]=='sheet276' and image.width==3760 and image.height==3682)
-        assert(image.offsetXY==(-376*(cell%10)-1)..' '..(526*math.floor(cell/10)+1))
+        assert(image.offsetXY==(-376*(cell%10)-3)..' '..(526*math.floor(cell/10)+3))
       end
     end
     viewStarterCards(player,'close')
     assert(not a.starterPreview.active)
   end
   local boards=previewBoards
+  getObjectFromGUID,getObjectByName=previewGuid,previewByName
+  BAG_GUIDS.leaderRef='refs'
   PlayermatApi.getPlayermats=function(c)return c and boards[c] or boards end
-  local batches=assetBatches
+  assert(not SetupParts.leaderArt and sheetReads==0,'Random games should skip all preview artwork')
+  local function slowLoad()
+    local register,condition=UI.setCustomAssets,Wait.condition
+    local pending
+    UI.setCustomAssets=function(assets) register(assets) UI.loading=true end
+    Wait.condition=function(fn,ready)
+      if ready() then fn() else assert(not pending) pending=fn end
+    end
+    return function()
+      assert(UI.loading and pending)
+      UI.loading=false
+      UI.setCustomAssets,Wait.condition=register,condition
+      pending()
+    end
+  end
   local function prepare(resuming)
     assert(launched=='prepareLeaderDraftCoroutine')
+    local batches=assetBatches
+    local finish=not SetupParts.leaderArt and slowLoad()
     local co=coroutine.create(prepareLeaderDraftCoroutine)
     local ok,v=coroutine.resume(co)
     assert(ok and v==1 and coroutine.status(co)=='dead',v)
-    assert(assetBatches==batches)
+    assert(assetBatches<=batches+1)
+    if resuming then assert(assetBatches==batches,'Returning to the same pair must use the cache') end
+    if finish then
+      assert(a.leaderDraftBlue.active and not setupInProgress and UI.loading)
+      assert(a.leaderDraftBluePrompt.text:find('Loading previews'))
+      assert(not a.leaderDraftBlue1Mat.active and not a.leaderDraftBlue1View.active)
+      assert(a.leaderDraftBlue1Name.text==manualLeaderNames[leaderDraftOffers.Blue[1]])
+      assert(sheetReads==0 and not images.arnakStarterSheet81 and not images.arnakBaseAid1)
+      local count=0
+      for k in pairs(images) do if k:match('^arnakLeader') then count=count+1 end end
+      assert(count==6 and assetBatches==batches+1 and images.arnakSetupIdol)
+      finish()
+      assert(a.leaderDraftBlue1Mat.active and a.leaderDraftBlue2View.active)
+      assert(images[SetupParts.leaderArt['arnakLeaderMatBlue'..leaderDraftOffers.Blue[1]]])
+    end
     assert(a.leaderDraftBlue.active and not a.soloMenu.active and not a.optionsMenu.active)
     assert(a.leaderDraftBlueTitle.text=='Draw 2, Pick 1' and a.leaderDraftBluePrompt.text=='Juice, choose your leader.')
     assert(a.leaderDraftBlue.width==a.optionsMenu.width and a.leaderDraftBlue.height==a.optionsMenu.height)
@@ -832,6 +1046,20 @@ local function testDraft()
   end
   prepare()
   local pair=leaderDraftOffers.Blue
+  -- Starter cards are independent. Back before completion cannot reopen the overlay.
+  do
+    local n=assetBatches
+    local finish=slowLoad()
+    viewStarterCards(Player.Blue,'1')
+    assert(a.starterPreview.active and not a.starterSlot1.active and UI.loading)
+    assert(sheetReads==1 and assetBatches==n+1 and images.arnakStarterSheet276)
+    assert((images.arnakStarterSheet81~=nil)==(manualLeaderNames[pair[1]]=='Baroness'))
+    viewStarterCards(Player.Blue,'close')
+    finish()
+    assert(not a.starterPreview.active and not a.starterSlot1.active)
+    checkStarters(Player.Blue,'1',STARTER_DECK_DATA[manualLeaderNames[pair[1]]])
+    assert(a.starterSlot1.active and assetBatches==n+1 and sheetReads==1)
+  end
   pickDraftLeader(Player.Blue,'1')
   back('leaderDraftBlue',Player.Blue)
   assert(a.soloMenu.active and not a.optionsMenu.active and not a.leaderDraftBlue.active)
@@ -911,10 +1139,29 @@ local function testDraft()
   Player.Green,Player.Yellow={seated=false},{seated=false}
   local function manual()
     assert(launched=='prepareLeaderSelectionCoroutine')
+    local batches=assetBatches
+    local finish=not images.arnakBaseAid1 and slowLoad()
+    if finish then manualLeaders.Blue=11 end -- Always test a cold request, independent of the draft.
     local co=coroutine.create(prepareLeaderSelectionCoroutine)
     local ok,v=coroutine.resume(co)
     assert(ok and v==1 and coroutine.status(co)=='dead',v)
-    assert(assetBatches==batches)
+    assert(assetBatches<=batches+1)
+    if finish then
+      assert(a.continueMenu.active and not setupInProgress and UI.loading)
+      assert(not a.leaderBoard.active and a.leaderPreviewHint.text=='Loading preview...')
+      assert(images.arnakBaseAid1 and images.arnakBaseMatBlue and not images.arnakBaseMatRed)
+      -- Ignore a late response after the player switches leaders.
+      local state=manualLeaders.Blue
+      manualLeaders.Blue=pair[1]
+      viewManualLeader(Player.Blue,'Blue')
+      assert(a.leaderBoard.active and a.leaderPreviewTitle.text==manualLeaderNames[pair[1]])
+      local mat=a.leaderBoardImage.image
+      finish()
+      assert(a.leaderBoardImage.image==mat and images[mat]=='mat'..pair[1])
+      manualLeaders.Blue=state
+      viewManualLeader(Player.Blue,'Blue')
+      assert(a.leaderBoard.active and assetBatches==batches+1)
+    end
     assert(a.continueMenu.active and not a.soloMenu.active and not a.leaderZoom.active)
   end
   local function checkArt(id,url)
@@ -996,14 +1243,25 @@ local function testDraft()
     checkArt('leaderAid1',n<=8 and 'page'..(2*n-1) or 'Reference - Turn')
     checkArt('leaderAid2',n<=8 and 'page'..(2*n) or 'Reference - Effects')
   end
+  assert(sheetReads==1 and images.arnakStarterSheet81 and images.arnakStarterSheet276)
+  assert(not images.arnakStarterSheet273 and previews.starterFaces['0108'].name=='arnakStarterSheet276')
+  local mats=0
+  for key in pairs(images) do if key:match('^arnakLeaderMat') then mats=mats+1 end end
+  assert(mats==8,'Identical mat images must be registered once')
+  assert(images.arnakLeaderAid16 and images.arnakBaseAid2 and images.arnakSetupIdol)
+  print('Passed on-demand leader and starter images, slow loads, stale responses and caching')
   pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue')
   zoomLeaderPreview(Player.Blue,'leaderAid1')
   assert(a.leaderZoom.height==1040)
+  assert(a.leaderZoomSurface.height==a.leaderZoom.height)
+assert(a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
   assert(a.leaderZoom.active and a.leaderAid1Large.active and a.leaderAid2Large.active and not a.leaderBoardLarge.active)
   zoomLeaderPreview(Player.Blue,'close')
   assert(not a.leaderZoom.active and a.continueMenu.active)
   zoomLeaderPreview(Player.Blue,'leaderBoard')
   assert(a.leaderZoom.height==742)
+  assert(a.leaderZoomSurface.height==a.leaderZoom.height)
+assert(a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
   assert(a.leaderBoardLarge.active and not a.leaderAid1Large.active and not a.leaderAid2Large.active)
   zoomLeaderPreview(Player.Blue,'close')
   back('continueMenu')
@@ -1554,6 +1812,7 @@ local pawnY=2
 local options={campaign=true,chapter=1}
 """+mat_source[mat_source.index('  function PlayermatApi.drawCard('):mat_source.index('  function PlayermatApi.getZonePosition(')]+part(
  'MAIN_BOARD_DATA ', 'solo                        = {')+part('function BoardSpaces.availablePawn(', 'function getSitePawns(')+part(
+ 'function BoardSpaces.campsFlooded()', 'function BoardSpaces.refresh()')+part(
  'function getBoardFuncName()', 'function convertGlobalPosToBoard(')+part('TEXT_REWARDS = {','local function getRivalButtonZone(')+"""
 local function reset(s,c,map)
  balance={s=s,c=c}
@@ -1679,6 +1938,118 @@ for _,count in ipairs({0,1,3,2}) do
  else assert(not placed) end
 end
 print('Passed Chapter 2 Round 4 cleanup with zero, one, multiple and ungroupable played cards')
+-- Chapter 4 floods only after Round II has finished and the players have returned home.
+do
+ local oldBroadcast=broadcastToAll
+ local events={}
+ function broadcastToAll(msg)
+  if msg:find('Starting Round') then events[#events+1]=msg end
+  if msg:find('hidden text 43') then
+   assert(msg=='Crashed Plane and White Tree now count as both campsites and level I sites. Read hidden text 43.')
+   events[#events+1]='flood '..round
+  end
+ end
+ function Campaign.raiseTide() events[#events+1]='tide '..round return true end
+ function Campaign.waveZ(row) assert(row==1 or row==2) return row==1 and -23.36 or -19.26 end
+ local vec={}
+ function Vector(x,y,z) return setmetatable({x=x,y=y,z=z},vec) end
+ vec.__add=function(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
+ vec.__sub=function(a,b) return Vector(a.x-b.x,a.y-b.y,a.z-b.z) end
+ local function piece(x,y,z)
+  local obj={pos=Vector(x,y,z)}
+  obj.getPosition=function()return obj.pos end
+  obj.setPosition=function(p)obj.pos=p end
+  return obj
+ end
+ local board=piece(0,1.481,-34)
+ local flips,returned=0,0
+ board.getData=function()return {CustomImage={ImageSecondaryURL='water'}}end
+ board.setLock=function(lock)assert(lock)end
+ board.setRotation=function(rot)assert(rot==facedown) flips=flips+1 end
+ board.getSnapPoints=function()return {{tags={'research'}},{tags={'assistant'},position=Vector(-1.144,0.1,-0.409)}}end
+ board.setSnapPoints=function(snaps)
+  assert(#snaps==1 and snaps[1].position.x==1.144 and snaps[1].position.y==-0.1)
+ end
+ zones['0759b1'],zones['3d25c6']=board,piece(13,1.66,-19.26)
+ BAG_GUIDS={resources={t='tablet',a='arrow',j='jewel'},blocking='waves'}
+ zones.tablet,zones.arrow,zones.jewel=piece(-16,1.6,-30),piece(-8,1.6,-30),piece(0,1.6,-30)
+ local waves={piece(7,2,-23.36),piece(7,2,-19.26),piece(7,2,-10.84)}
+ for _,wave in ipairs(waves) do wave.getName=function()return 'Wave'end end
+ function getObjects()return waves end
+ zones.waves={putObject=function(obj) assert(obj~=waves[3]) returned=returned+1 end}
+ ASSISTANT_ZONES={'one','two','three'}
+ local stack,single=piece(9,1.7,-30.73),piece(14,1.7,-30.73)
+ stack.type,single.type='Deck','Card'
+ zones.one,zones.two,zones.three=piece(9,3,-30.73),piece(14,3,-30.73),piece(18,3,-30.73)
+ zones.one.getObjects,zones.two.getObjects,zones.three.getObjects=zone({stack}).getObjects,zone({single}).getObjects,empty
+ local BoardSpaces={refresh=noop}
+ faceup={}
+ SITE_OFFSETS={guardian=Vector(0,0.05,0.7)}
+ local sites={[6]={pos=Vector(-10.62,1.6,-0.38)},[7]={pos=Vector(-3.87,1.6,-1.82)}}
+ function getBoardData() return {lvl1=sites} end
+ local function card(tag,p)
+  local c=piece(p.x,p.y,p.z)
+  c.rot,c.turns=facedown,0
+  c.hasTag=function(t)return t==tag end
+  c.setLock=function(v)c.locked=v end
+  c.setRotation=function(rot)c.rot=rot c.turns=c.turns+1 end
+  return c
+ end
+ local pairsAt,original={},SearchLib.atPosition
+ for i,slot in pairs(sites) do
+  local p=slot.pos
+  local tile=card('site1',p+Vector(0,0.4,0))
+  local guardian=card('guardian',p)
+  slot.tile,slot.guardian=tile,guardian
+  pairsAt[p]=i==6 and {tile,guardian} or {guardian,tile}
+ end
+ local other=card('idol',sites[6].pos)
+ table.insert(pairsAt[sites[6].pos],other)
+ function SearchLib.atPosition(pos,filter)
+  if filter~='isCard' then return original(pos,filter) end
+  assert(round==3 and pairsAt[pos])
+  return pairsAt[pos]
+ end
+""" + part('function BoardSpaces.campsFlooded()', 'function BoardSpaces.refresh()') + part(
+ 'Campaign.highGroundSites =', 'function Campaign.sites(enc)') + part(
+ 'function Campaign.returnWaveAt(', 'function Campaign.drawLossFear(') + part(
+ 'function Campaign.floodCoast()', '-- helper function to detect if a player has a faceup miners helmet') + """
+ options.chapter=4
+ zones.play=zone({})
+ for r=1,3 do
+  round,startPlayerIndex,soloStatus=r,2,{}
+  assert(nextRoundCoroutine()==1 and round==r+1)
+  Campaign.floodCoast() -- A repeat call must not flip, move or announce twice.
+  if r==1 then assert(flips==0 and board.pos.z==-34 and returned==0) end
+  for _,slot in pairs(sites) do
+   local tile,guardian=slot.tile,slot.guardian
+   if r==1 then
+    assert(tile.rot==facedown and guardian.rot==facedown and tile.pos.y>guardian.pos.y)
+   else
+    assert(tile.rot==faceup and guardian.rot==faceup and tile.turns==1 and guardian.turns==1)
+    assert(tile.locked and not guardian.locked and tile.pos==slot.pos)
+    assert(guardian.pos.x==tile.pos.x and guardian.pos.y>tile.pos.y)
+    assert(math.abs(guardian.pos.z-tile.pos.z-0.7)<0.001)
+   end
+  end
+  assert(other.turns==0)
+ end
+ assert(table.concat(events,',')=='tide 1,Starting Round 2,tide 2,Starting Round 3,flood 3,tide 3,Starting Round 4')
+ assert(flips==1 and returned==2 and math.abs(board.pos.z+26.16)<0.001)
+ assert(zones['3d25c6'].pos.y>board.pos.y and zones.tablet.pos.z==-30 and zones.tablet.pos.y>board.pos.y)
+ assert(math.abs(stack.pos.z+22.89)<0.001 and stack.pos.z==zones.one.pos.z)
+ assert(single.pos.z==zones.two.pos.z and stack.pos.z==zones.three.pos.z)
+ -- Never pull a held guardian away or draw a replacement if a tile is missing.
+ round=3
+ sites[6].guardian.held_by_color='Blue'
+ pairsAt[sites[7].pos]={sites[7].guardian}
+ assert(not Campaign.revealHighGround())
+ assert(sites[6].guardian.turns==1 and sites[7].tile.turns==1)
+ assert(sites[6].tile.turns==2 and sites[7].guardian.turns==2)
+ round,SearchLib.atPosition=4,original
+ options.chapter,broadcastToAll=2,oldBroadcast
+end
+print('Passed Chapter 4 flood timing, water board, assistants, site and guardian reveals and chat')
 -- The Baroness may keep Special Delivery when ending a round with cards in hand.
 options.playerBoards.Blue=3
 gainResource=noop
@@ -1852,7 +2223,7 @@ for state=1,4 do
     assert(buttons[i].tooltip=='Left-click to auto-pay for a new site.\\nRight-click to pay manually.')
   end
   for i=47,52 do
-    assert(buttons[i].tooltip=='Left-click to take without paying.\\nRight-click to buy at the listed price.')
+    assert(buttons[i].tooltip=='Left-click to take without paying.\\nRight-click to buy at the listed price.\\nRight-click empty slot to refill')
   end
   local left=data.camp[1].pos+SITE_OFFSETS.spotLeft
   local right=data.camp[1].pos+SITE_OFFSETS.spotRight
@@ -1933,6 +2304,50 @@ for state=1,4 do
   click(39)
   assert(placed==3 and guardians==1 and hidden(39) and hidden(40))
 end
+-- Stale clicks, normal refresh, and recreating the UI all respect the flooded camps.
+do
+  local priorMoves=moves
+  Campaign={}
+""" + part('Campaign.highGroundSites =', 'function Campaign.revealHighGround()') + """
+  pieces,options,round={},{board=2,campaign=true,chapter=4},1
+  local data=getBoardData(board)
+  pieces.site1={piece(data.lvl1[6].pos,'Card'),piece(data.lvl1[7].pos,'Card')}
+  for r=1,2 do
+    round,setupInProgress=r,r==1
+    createBoardButtons(board)
+    assert(hidden(26) and hidden(29))
+    setupInProgress=false
+    BoardSpaces.refresh()
+    for i=1,10 do assert(not hidden(i)) end
+    for i=11,44,3 do assert(hidden(i)==(i==26 or i==29)) end
+    for i=26,31 do assert(hidden(i)) click(i) end
+    assert(moves==priorMoves)
+  end
+  round=3
+  click(1)
+  assert(moves==priorMoves)
+  BoardSpaces.refresh()
+  for pass=1,2 do
+    for i=1,10 do assert(hidden(i)) click(i) end
+    assert(moves==priorMoves and not hidden(26) and not hidden(29) and buttons[47].label=='Take / Buy')
+    createBoardButtons(board)
+  end
+  pieces.pawn={piece(data.lvl1[6].pos+SITE_OFFSETS.spotLvl1)}
+  BoardSpaces.refresh()
+  assert(hidden(26) and not hidden(29) and hidden(27) and hidden(28))
+  pieces.pawn={}
+  BoardSpaces.refresh()
+  assert(not hidden(26))
+  -- A stale callback from an open site must still honor the current round.
+  round=2
+  click(26)
+  click(29)
+  assert(moves==priorMoves)
+  options.chapter=3
+  createBoardButtons(board)
+  assert(not hidden(1) and not hidden(26) and not hidden(29))
+end
+print('Passed Chapter 4 High Ground controls, flooded camps and reload')
 """+part('TEST_VARS   ', 'COLOR_LIST  ')+part('function createResearchTestButtons(', '-- MARK: UTIL')+"""
 assert(TEST_VARS.researchButtons==false)
 for state=1,4 do

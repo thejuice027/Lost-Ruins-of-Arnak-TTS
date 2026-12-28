@@ -56,9 +56,39 @@ function register(list)
  end
 end
 """+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('function Campaign.trackAchievement','-- Chapter 2 begins')+part('function Campaign.weaponActive()', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
+-- This suite isolates campaign navigation from the asynchronous art loader.
+SetupParts.requestLeaderArt=function(_,current,paint) if current() then paint({}) end end
 local page=leaderSetupPage(xml)
 table.insert(xml,page)
+table.insert(xml,Scoreboard.panel())
 register(xml)
+do
+ local players={}
+ for i,color in ipairs(COLOR_LIST) do
+  players[i]={name=color,color=color,total=0}
+  for _,track in ipairs({7,1}) do
+   options.researchTrack=track
+   for _,preview in ipairs({false,true}) do
+    Scoreboard.fill(players,preview)
+    local expected=480+(track==7 and 80 or 0)+(preview and 0 or 76)
+    assert(attrs.scoreboard.height==expected and attrs.scoreBorder.height==expected)
+    assert(attrs.scorePaper.height==expected-6 and attrs.scorePaperBody.height==expected-32)
+    assert(attrs.scoreActions.active==not preview and attrs.scoreRecalculate.active==not preview)
+    assert(attrs['ScoreboardRow-altars'].active==(track==7))
+    assert(attrs['ScoreboardRow-total'].offsetXY=='0 '..-(track==7 and 498 or 418))
+    for j=1,4 do
+     local slot=attrs['nameSlot'..j]
+     assert(slot.active==(j<=i))
+     if slot.active then
+      assert(slot.width==528/i and slot.offsetXY==(172+(j-1)*slot.width)..' 0')
+     end
+    end
+   end
+  end
+ end
+ options.researchTrack=nil
+ print('Passed centered scoreboard layouts for 1-4 players and Spider Temple')
+end
 register({setupMenuPanel()})
 assert(not attrs.planeChoice and not attrs.planeItem and not attrs.planeResources and not attrs.planeCancel)
 -- A chapter briefing is private to each human, including in co-op.
@@ -71,6 +101,12 @@ do
   assert(panel.allowDragging and panel.restrictDraggingToParentBounds)
   assert(panel.returnToOriginalPositionWhenReleased==false and panel.height==430)
   assert(attrs['guide'..color..'Frame'].rectAlignment=='UpperCenter')
+  local id='guide'..color..'Close'
+  local hit,frame=attrs[id],attrs[id..'Frame']
+  assert(hit.onClick=='closeChapterRules' and hit.tooltip=='Close' and not hit.text)
+  assert(attrs[id..'Icon'].image=='arnakExile' and frame.rectAlignment=='UpperRight')
+  local top=-tonumber(frame.offsetXY:match(' (%-?%d+)$'))
+  assert(top>=3 and top+frame.height<49,'Close overlaps the frame or tabs')
  end
  -- Native drag positions aren't XML offsets. Fail if any guide action touches
  -- the draggable parent, including deactivating it when closing the guide.
@@ -131,6 +167,12 @@ do
     assert(title:find(mode) and title:find('Chapter '..n) and title:find(n==2 and '4 rounds' or '5 rounds'))
     assert(attrs.guideBlueRow1Label.text=='Goal')
     local goal=attrs.guideBlueRow1Body.text
+    if n==4 then
+     local start=attrs.guideBlueRow3Body.text
+     assert(start:find('Crashed Plane') and start:find('White Tree') and start:find('after Round II'))
+     assert(start:find(mode=='Student' and '2 idols' or '1 idol'))
+     assert(attrs.guideBlueRow2Body.text:find('automatically') and attrs.guideBlueRow4Body.text:find('1 Fear'))
+    end
     if n==5 then assert(goal:find('temple') and goal:find('five rounds')) end
     if n==6 and mode=='Arnakologist' then assert(goal:find('reach the temple')) end
     if n==1 then assert(attrs.guideBlueRow2Body.text:find(coop and '2 boots' or '1 boot')) end
@@ -176,7 +218,7 @@ do
      end
      if coop then assert(attrs.guideGreenRow1Body.text==goal) end
     end
-    closeChapterRules(Player.Blue)
+    _G[attrs.guideBlueClose.onClick](Player.Blue)
     assert(not attrs.guideBlueFrame.active and attrs.guideGreenFrame.active==coop)
     _G[info.click_function](nil,'Blue')
     assert(attrs.guideBlueFrame.active and attrs.guideGreenFrame.active==coop)
@@ -215,7 +257,7 @@ do
  local goal=attrs.guideGreenRow1Body.text
  showChapterRules(Player.Blue,'2')
  assert(attrs.guideGreenRow1Body.text~=goal and not attrs.guideBlueFrame.active)
- closeChapterRules(Player.Blue)
+ _G[attrs.guideGreenClose.onClick](Player.Blue)
  assert(not attrs.guideGreenFrame.active and not attrs.guideBlueFrame.active)
  openCampaignInfo(nil,'Blue')
  assert(attrs.guideGreenFrame.active and attrs.guideGreenRow1Body.text==goal)
@@ -276,7 +318,7 @@ for _,r in ipairs({0,5}) do
   if r==5 and n==2 then assert(attrs.plotLabel.offsetXY=='12 -90') end
   local solo={}
   assert(Campaign.readHistory(n,solo) and not solo.unlocked['2110'])
-  solo.sheet={{checks=14,score='12'}}
+  solo.sheet={{checks=14,score='-10'}}
   for i=2,6 do solo.sheet[i]={checks=0,score=''} end
   assert(Campaign.readHistory(n,solo) and not solo.unlocked['2110'])
   setIdol('earned2110',false)
@@ -341,6 +383,42 @@ for _,id in ipairs({'pastPlots','newPlots'}) do
 end
 toggleStoryMap()
 assert(attrs.storyMap.active and not attrs.continueMenu.active and not attrs.historyContent.active and attrs.storyMap.rectAlignment=='MiddleCenter')
+-- Only the gold Goal check permits a score other than -10. A blank is unplayed.
+do
+ local count=#chat
+ for i=1,6 do
+  local field='sheetScore'..i
+  local goal='check_'..i..'_1'
+  local achievement='check_'..i..'_2'
+  markChapterBox(nil,nil,achievement)
+  editChapterScore(nil,({'-8','0','8','-3,5','1.25','42'})[i],field)
+  count=count+1
+  assert(#chat==count and chat[count]:find('Chapter '..i,1,true) and chat[count]:find('Goal box is unchecked',1,true))
+  assert(options.sheet[i].score=='-10' and attrs[field].text=='-10' and attrs.sheetTotal.text=='-10')
+  editChapterScore(nil,'-10',field)
+  assert(#chat==count)
+  markChapterBox(nil,nil,goal)
+  editChapterScore(nil,'-8.5',field)
+  assert(attrs[field].text=='-8.5' and attrs.sheetTotal.text=='-8.5' and #chat==count)
+  markChapterBox(nil,nil,goal)
+  count=count+1
+  assert(options.sheet[i].checks==2 and attrs[field].text=='-10' and attrs.sheetTotal.text=='-10' and #chat==count)
+  markChapterBox(nil,nil,achievement)
+  editChapterScore(nil,'',field)
+  assert(options.sheet[i].score=='' and attrs.sheetTotal.text=='' and #chat==count)
+ end
+ -- A bad value in a different column must not block a correction.
+ editChapterScore(nil,'bad','sheetScore1')
+ markChapterBox(nil,nil,'check_3_1')
+ editChapterScore(nil,'6','sheetScore3')
+ markChapterBox(nil,nil,'check_3_1')
+ assert(attrs.sheetScore3.text=='-10' and attrs.sheetTotal.text=='' and attrs.pathHint.text:find('Check Chapter 1'))
+ editChapterScore(nil,'','sheetScore1')
+ assert(attrs.sheetTotal.text=='-10' and #chat==count+1)
+ editChapterScore(nil,'','sheetScore3')
+ chat={}
+ print('Passed all six Goal checks, manual loss correction, negative wins, totals and blanks')
+end
 toggleStoryMap()
 assert(not attrs.storyMap.active and not attrs.continueMenu.active and attrs.historyContent.active)
 editCampaignCode(nil,'   ','campaignCode')
@@ -379,7 +457,11 @@ do
   Campaign.journal=nil
   Campaign.startGuide(false)
   showChapterRules(Player.Blue,'3')
-  assert(attrs.guideBlueRow1Hit.active and attrs.guideBlueRow1Mark.active)
+  assert(attrs.guideBlueRow1Hit.active and attrs.guideBlueRow1MarkFrame.active)
+  assert(attrs.guideBlueRow1MarkInset.image=='arnakSetupIdol')
+  showChapterRules(Player.Blue,'1')
+  assert(not attrs.guideBlueRow1MarkFrame.active)
+  showChapterRules(Player.Blue,'3')
   toggleAchievement(Player.Blue,'1')
   assert(attrs.guideGreenRow1Mark.color=='#FFFFFF')
   local first=Campaign.achievementId(1)
@@ -405,6 +487,10 @@ do
   markChapterBox(nil,nil,'check_'..n..'_1')
   assert(messages[#messages]:find('Chapter '..n..' lost'))
   assert(entry.checks==14 and entry.score=='-10')
+  local prior=#chat
+  editChapterScore(nil,'-8','sheetScore'..n)
+  assert(#chat==prior+1 and attrs['sheetScore'..n].text=='-10' and entry.score=='-10')
+  assert(attrs.codeTitle.text:find('Score -10',1,true))
   Campaign.recordFinalScore(standings,cards)
   assert(entry.checks==14 and entry.score=='-10')
   markChapterBox(nil,nil,'check_'..n..'_1')
@@ -426,6 +512,72 @@ do
   assert(messages[#messages]:find('Chapter '..n..' lost'))
   guarded=false
   groups.idol=originalIdols
+  if n==4 then
+    -- Moving pieces to the temple after a defeat must not change a recount.
+    Campaign.journal=nil
+    options.tideLossRound,options.tideRound,round=2,2,2
+    local prior=#messages
+    standings[1].templeOrder=1
+    assert(Campaign.lastRound()==2 and not Campaign.goalMet(standings,2))
+    Campaign.recordFinalScore(standings,cards)
+    assert(Campaign.journal.sheet[n].score=='-10' and Campaign.journal.sheet[n].checks%2==0)
+    assert(#messages==prior and attrs.journalButton.active and not attrs.historyPanel.active and not attrs.storyMap.active)
+    Scoreboard.fill(standings,false)
+    attrs.scoreboard.active=true
+    assert(attrs.historyPanel.rectAlignment=='MiddleCenter' and attrs.historyPanel.offsetXY=='0 0')
+    assert(attrs.storyMap.rectAlignment=='MiddleCenter' and attrs.storyMap.offsetXY=='0 0')
+    assert(attrs.storyMapBack.text=='Back' and attrs.closeCode.text=='Back')
+    assert(attrs.scoreCampaignResult.text==attrs.codeTitle.text and attrs.codeTitle.text:find('lost'))
+    openScoreCampaign(Player.Blue,nil,'scorePaths')
+    assert(not attrs.scoreboard.active and attrs.storyMap.active and not attrs.historyContent.active)
+    markStoryPath(nil,nil,'pathMark_h1')
+    assert(attrs.circle_h1.active)
+    toggleStoryMap()
+    assert(attrs.scoreboard.active and not attrs.historyPanel.active and not attrs.storyMap.active)
+    openScoreCampaign(Player.Blue,nil,'scoreCode')
+    assert(not attrs.scoreboard.active and attrs.historyContent.active and not attrs.storyMap.active)
+    toggleStoryMap()
+    assert(not attrs.historyContent.active and attrs.storyMap.active and attrs.circle_h1.active)
+    toggleStoryMap()
+    assert(attrs.historyPanel.active and attrs.historyContent.active and not attrs.storyMap.active)
+    campaignCodeDone()
+    assert(attrs.scoreboard.active and not attrs.historyPanel.active and not options.lastCampaignCode)
+    closeScoreboard()
+    assert(not attrs.scoreboard.active and not attrs.historyPanel.active and not attrs.storyMap.active)
+    print('Passed campaign paths, editable marks, code, nested Back and exile close')
+    attrs.scoreboard.active=true
+    showCampaignHistory()
+    assert(attrs.historyPanel.active and not attrs.storyMap.active and not attrs.scoreboard.active)
+    toggleStoryMap()
+    assert(attrs.storyMap.active and attrs.sheetScore4.text=='-10')
+    campaignCodeDone()
+    assert(not attrs.storyMap.active and not attrs.historyPanel.active)
+    Campaign.recordFinalScore(standings,cards)
+    assert(Campaign.journal.sheet[n].score=='-10' and #messages==prior and not attrs.historyPanel.active)
+    -- No panels when the last tide is pending, on a final loss, or on reload with a code.
+    options.tideLossRound,options.tideRound,round=nil,4,5
+    Campaign.journal=nil
+    Campaign.finish()
+    assert(not attrs.historyPanel.active)
+    options.tideLossRound,options.tideRound=5,5
+    Campaign.recordFinalScore(standings,cards)
+    assert(attrs.journalButton.active and not attrs.historyPanel.active and not attrs.storyMap.active)
+    options.lastCampaignCode='saved'
+    Campaign.finish()
+    assert(not attrs.historyPanel.active and attrs.journalButton.active)
+    assert(not attrs.scorePaths.active and attrs.scoreCode.offsetXY=='0 0')
+    attrs.scoreboard.active=true
+    openScoreCampaign(Player.Blue,nil,'scoreCode')
+    assert(attrs.campaignCode.readOnly and attrs.historyPanel.active and not attrs.scoreboard.active)
+    campaignCodeDone()
+    assert(attrs.scoreboard.active)
+    closeScoreboard()
+    showCampaignHistory()
+    assert(attrs.historyPanel.active and attrs.campaignCode.text=='saved' and not attrs.storyMap.active)
+    campaignCodeDone()
+    options.lastCampaignCode=nil
+    print('Passed on-demand journal, map and code after early and final Chapter 4 losses')
+  end
  end
  options={campaign=true,chapter=2,unlocked={}}
  Campaign.journal=nil
@@ -590,14 +742,17 @@ do
 end
 round=4 manualSeats=nil
 Campaign.finish()
+assert(attrs.journalButton.active and not attrs.historyPanel.active and not attrs.storyMap.active)
+showCampaignHistory()
 assert(#chat==0 and attrs.historyPanel.active and not attrs.campaignCodeFrame.active and attrs.generateCode.active and not attrs.loadCode.active)
-assert(not attrs.historyPaper.active and attrs.historyPanel.width==366 and attrs.storyMap.offsetXY=='-502 0')
+assert(not attrs.historyPaper.active and attrs.historyPanel.width==366 and attrs.storyMap.offsetXY=='0 0' and not attrs.storyMap.active)
 assert(attrs.earned2118.offsetXY=='10 -34' and attrs.historyContent.height==attrs.historyPanel.height)
 assert(Campaign.journal.pastPlots=='13, 21' and Campaign.journal.newPlots=='')
 assert(checkToggle('earned2118') and not checkToggle('earned2112'))
 assert(attrs.earned2118Idol.color=='#FFFFFF' and attrs.earned2112Idol.color=='#00000040')
 markChapterBox(nil,nil,'check_2_1')
 markChapterBox(nil,nil,'check_2_4')
+markChapterBox(nil,nil,'check_1_1')
 editChapterScore(nil,'-3.5','sheetScore1')
 editChapterScore(nil,'0','sheetScore2')
 assert(attrs.tick_2_1.active and attrs.tick_2_4.active and attrs.sheetTotal.text=='-3.5')
@@ -711,15 +866,22 @@ for count=1,2 do
  end
 end
 print('All 36 chapter, difficulty and player combinations passed')
--- A recorded loss with one achievement and a nonstandard score.
+-- A legacy code with one achievement and a -8 loss still loads. Only the score changes.
 do
+ local prior=#chat
  Player.Green.seated=false
  showCampaignHistory()
  editCampaignCode(nil,'48_3WsjCo9lGOwl8l','campaignCode')
  loadCampaignCode()
  campaignCodeDone()
  assert(options.chapter==4 and Campaign.readHistory(4))
- assert(options.sheet[3].score=='-8' and options.sheet[3].checks==2)
+ assert(options.sheet[3].score=='-10' and options.sheet[3].checks==2)
+ assert(attrs.sheetScore3.text=='-10' and #chat==prior+1 and chat[#chat]:find('Chapter 3 score changed to -10',1,true))
+ local fixed=Campaign.decode('48_3WsjCo9lGOwl8l')
+ fixed.sheet=options.sheet
+ local nextSheet=Campaign.decode(Campaign.encode(fixed)).sheet
+ assert(nextSheet[3].score=='-10' and nextSheet[3].checks==2)
+ print('Passed legacy campaign loss correction and code round trip')
  assert(Campaign.hasLossPenalty(4) and not Campaign.hasLossPenalty(3))
  savedChapterFourSheet=options.sheet
  Player.Green.seated=true
@@ -852,10 +1014,15 @@ JSON={decode=function()return {cost=3} end}
 SITE_OFFSETS={idolMiddle=Vector(0,0,0),guardian=Vector(0,0.05,0.7)}
 local market={getObjects=function()return cards end}
 decks={items=market,artifacts=market,idols={}}
-local count,locked=0,{}
+local count,locked,alignedChapter2=0,{},false
+faceup='up'
 function campaignTake(stack,p,rot,id)
  if id=='5f46af' or id=='78827c' then
-  return {setLock=function(value) locked[id]=value end}
+  assert(id=='5f46af' and rot==faceup and p.x==19.982 and p.y==1.52 and p.z==-14.622)
+  return {setLock=function(value) locked[id]=value end, setPosition=function(pos)
+   assert(locked[id] and pos.x==19.982 and pos.y==1.52 and pos.z==-14.622)
+   alignedChapter2=true
+  end}
  elseif stack==market then
   count=count+1
   assert(p.x==count and p.y==1 and p.z==count+(count<=8 and 0.95 or 0))
@@ -867,10 +1034,10 @@ watchEncounterReward=empty
 """+part('local function campaignTile(','local function campaignFigure')+"""
 for _,mode in ipairs({'Normal','Arnakologist'}) do
  options.chapterMode=mode
- count=0
+ count,locked['5f46af'],alignedChapter2=0,false,false
  assert(Campaign.sites({getQuantity=function()return 4 end,setRotation=empty,setPosition=empty}) and count==12)
+ assert(locked['5f46af'] and alignedChapter2)
 end
-assert(locked['5f46af'])
 print('Chapter 2 supply positions and locked research overlay passed')
 """+part('function getLocalIdolSlotPositions(', 'function getGlobalPosForIdolSlot(')+part('function Campaign.chapter()', 'function setupCampaignMisc()')+"""
 options={chapter=3,chapterMode='Normal',researchTrack=1}
@@ -980,7 +1147,7 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
   sites[p.x]=table.remove(tiles,args.index+1)
   return {}
  end
- local tilePlaced,glasses,journals=false,{},{}
+ local tilePlaced,tideLocked,glasses,journals=false,false,{},{}
  function getResearchToken(kind,color)
   if color=='Red' then assert(kind=='magnifying') return {setPosition=empty} end
   if kind=='journal' then return {setPosition=function(p) journals[color]=p end} end
@@ -988,10 +1155,15 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
   glasses[color]=glass
   glass.getPosition=function()return glass.pos end
   glass.setPosition=function(p)glass.pos=p end
-  glass.setLock=function(v)assert(v~=tilePlaced) glass.locked=v end
+  glass.setLock=function(v)
+   assert(v~=tilePlaced)
+   if not v then assert(tideLocked, 'Tide must be locked before releasing the glass') end
+   glass.locked=v
+  end
   return glass
  end
  locked['78827c']=false
+ local aligned=false
  function getObjectFromGUID(id)
   if id=='blocking' then return blockers end
   return {getPosition=function()return {setAt=function()return Vector(0,2,0) end} end}
@@ -1001,14 +1173,22 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
    assert(rot==facedown and id==nil)
    guardians[p.x]=p.y
   end
-  if id=='78827c' then return {setLock=function(v) locked[id]=v end} end
+  if id=='78827c' then
+   assert(rot==faceup and p.x==19.962 and p.y==1.529 and p.z==-6.333)
+   return {setLock=function(v) locked[id]=v end, setPosition=function(pos)
+    assert(locked[id] and pos.x==19.962 and pos.y==1.529 and pos.z==-6.333)
+    aligned=true
+   end}
+  end
   if id=='3d25c6' then
    for i=1,#players-1 do
     local g=glasses[players[i]]
     assert(g.locked and g.pos.y>p.y and journals[players[i]].z>p.z)
     assert(g.pos.z==p.z)
    end
+   assert(rot==facedown)
    tilePlaced=true
+   return {setLock=function(v) tideLocked=v end}
   end
   if stack==blockers then
    markers=markers+1
@@ -1016,7 +1196,7 @@ for _,players in ipairs({{'Blue','Red'},{'Blue','Green','Red'}}) do
    return {setName=empty,removeTag=empty,setLock=function(v)assert(v==false)end}
   end
  end
- assert(Campaign.chapter() and markers==5 and locked['78827c'] and tilePlaced)
+ assert(Campaign.chapter() and markers==5 and locked['78827c'] and aligned and tilePlaced and tideLocked)
  assert(fearTiles==(#players==2 and 1 or 0))
  assert(sites[6]=='cssv' and sites[7]=='ctt')
  if #players==2 then
@@ -1238,7 +1418,7 @@ end
 local reward
 function deliverRewards(_,_,r) grants=grants+1 reward=r end
 facedown=Vector(0,180,180)
-"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.planeAt','function getSitePawns')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
+"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.planeAt','function getSitePawns')+part('function BoardSpaces.campsFlooded()', 'function BoardSpaces.refresh()')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
 for _,count in ipairs({4,7}) do
  local owner,removed,awards=nil,false,0
  local markers={}
@@ -1512,4 +1692,221 @@ for _,humans in ipairs({1,2}) do
  assert(dest=='reserve')
 end
 print('Chapter 3 manual Fear stacks, auto exile, Hidden Fear, rituals and thresholds passed')
+""")
+
+# End-of-round and scoring entry points with the real Snake Temple coordinates.
+LuaRuntime().execute("""
+Campaign={checkAchievements=function()end,finish=function()end}
+"""+part('function Campaign.lastRound()', '-- Keep the original control IDs')+"""
+
+function Vector(x,y,z)
+ if type(x)=='table' then x,y,z=x[1],x[2],x[3] end
+ return {x=x,y=y,z=z}
+end
+RESEARCH_TRACK_DATA=(function()
+"""+(Path(__file__).resolve().parents[1]/'src/ResearchTrackData.ttslua').read_text(encoding='utf8')+"""
+end)()
+local waves={-23.36,-19.26,-10.84,-6.02,2.38}
+local rows={-23.36,-19.26,-15.03,-10.84,-6.02,-1.92,2.38,6}
+local logs,moves,books,received={},{},{},{Blue=0,Green=0}
+local supply,tiles,scored,previews=4,0,0,0
+local function log(m) logs[#logs+1]=m end
+printToAll,broadcastToAll=log,log
+local function noop()end
+local function no()return false end
+wait,resolveFearFromGuardians,refillRowCoroutine,resetScoringButton=noop,noop,noop,noop
+doneLoading,roundReady,tableY,facedown=true,true,1.5,'down'
+function isSeated(c)return c=='Blue' or c=='Green' end
+local glasses,kutils,held={Blue=8,Green=8},{8,8},nil
+rows[0]=-27.3
+function getPlayerName(c)return c end
+local function token(row,name,hand)
+ if row then return {isSmoothMoving=no,held_by_color=hand,getName=function()return name end,
+     getPosition=function()return Vector(13,2,rows[row])end} end
+end
+function getResearchToken(kind,c)
+ assert((kind=='journal' or kind=='magnifying') and c~='Red')
+ if kind=='journal' then return token(books[c]) end
+ return token(glasses[c],'Glass',held==c and c or nil)
+end
+function getObjectsWithTag(tag)
+ assert(tag=='campaign')
+ local figures={token(1,'Other')}
+ for _,r in ipairs(kutils) do figures[#figures+1]=token(r,'Professor Kutil') end
+ return figures
+end
+local passed,control,losses=true,{},0
+function allPlayersPassed()return passed end
+getRivalDrawStack,checkTentResets,findRivalButton=no,noop,noop
+Hotseat={syncTurnOrder=noop}
+BUTTON_BLOCK_GUID='controls'
+local tile={setLock=function(v) assert(v) end,setRotation=function(r) assert(r==facedown) end,
+ setPosition=function(p) assert(p.x==13 and p.z==waves[round]) moves[#moves+1]=p.z end}
+function getCardBoardLocation(kind)assert(kind=='Fear')return 'supply' end
+local function piece()
+ return {isSmoothMoving=no,isDestroyed=no,setPositionSmooth=function(p)
+  local c=p[3]==8.5 and 'Blue' or 'Green'
+  assert(p[1]==68 and (p[3]==8.5 or p[3]==-32.5))
+  received[c]=received[c]+1
+ end}
+end
+function drawCardFromPosition(pos)
+ assert(pos=='supply')
+ if supply>0 then supply=supply-1 return piece() end
+end
+BAG_GUIDS={fear='bag',blocking='waveBag'}
+local function marker(x,z,name,held)
+ return {getName=function()return name end,held_by_color=held,getPosition=function()return Vector(x,2,z)end}
+end
+local markers,returned={},0
+for i,z in ipairs(waves) do markers[i]=marker(7,z,'Wave') end
+function getObjects()
+ local objects={marker(8.6,waves[round],'Wave'),marker(7,waves[round],'Wave','Blue'),marker(7,waves[round],'Other')}
+ for i=#waves,1,-1 do if not markers[i].gone then table.insert(objects,markers[i]) end end
+ return objects
+end
+local waveBag={putObject=function(obj)
+ assert(obj==markers[round] and not obj.gone and moves[round]==waves[round])
+ obj.gone=true
+ returned=returned+1
+end}
+PLAYER_VARS={Blue={playAreaZoneGuid='Blue'},Green={playAreaZoneGuid='Green'}}
+function getObjectFromGUID(id)
+ if id=='controls' then return {editButton=function(b)control=b end,getButtons=function()return {} end} end
+ if id=='3d25c6' then return tile end
+ if id=='waveBag' then return waveBag end
+ if id=='bag' then return {takeObject=function() tiles=tiles+1 return piece() end} end
+ assert(isSeated(id))
+ return {getPosition=function()return {51.5,2.4,id=='Blue' and 8.5 or -32.5}end}
+end
+function calculateScores(preview)
+ if preview then previews=previews+1 return end
+ if options.tideLossRound then
+  assert(roundReady and not setupInProgress and Campaign.lastRound()==round)
+  losses=losses+1
+  return
+ end
+ assert(moves[5] and received.Blue==7 and received.Green==1)
+ scored=scored+1
+end
+UI={getAttribute=no,setAttribute=noop}
+Wait={time=function(f) f()end}
+buttonLabels={ready1='ready',ready2='again',confirm='confirm',busy='busy'}
+function startLuaCoroutine(_,name) assert(_G[name]()==1) end
+"""+part('  local function settled(obj)','  local function chambersFilled(needed)')+part(
+ 'Campaign.tideRows=', 'function Campaign.drawLossFear(')+part(
+ 'function getFearCard(playerColor)', '-- helper function to get the metadata')+part(
+ 'function Campaign.raiseTide()', '-- helper function to detect if a player has a faceup miners helmet')+part(
+ 'local function roundComplete()', 'function setupButtons()')+part(
+ 'refreshRoundControls = function()', '-- MARK: ROUNDS')+part(
+ 'function nextRoundButton(', '-- this attempts to find the first instance')+part(
+ 'function nextRoundCoroutine()', '  Hotseat.restoreTurnOrder()')+"""
+ return 1
+end
+"""+part('function scoreAfterTideCoroutine()', 'function resetScoringButton(')+part(
+ 'function toggleScoreboardButton(', '-- MARK: EVENTS')+"""
+options={campaign=true,chapter=4,researchTrack=2,solo=true}
+seatedPlayerColors={'Blue','Green','Red'}
+books.Blue,books.Green=3,4
+for r=1,4 do
+ round=r
+ nextRoundCoroutine()
+ setupInProgress=false
+ assert(#moves==r and options.tideRound==r and returned==r)
+ for i,marker in ipairs(markers) do assert((marker.gone==true)==(i<=r)) end
+ assert(not table.concat(logs):find('Coastal flooding'), 'Flood announced during tide cleanup')
+ if r==3 then assert(received.Blue==1 and received.Green==0) end
+end
+assert(received.Blue==3 and received.Green==1 and supply==0)
+assert(table.concat(logs):find('Blue gains 2 Fear') and table.concat(logs):find('Green gains 1 Fear'))
+round,books.Green=5,7
+local b={label='ready'}
+local zone={getButtons=function()return {b}end,editButton=function(a)b.label=a.label end}
+toggleScoreboardButton(nil,'Blue')
+calculateScoresButton(zone,'Blue')
+assert(previews==1 and b.label=='confirm' and #moves==4 and tiles==0 and returned==4)
+calculateScoresButton(zone,'Blue')
+assert(scored==1 and tiles==4 and #moves==5 and returned==5)
+-- Simulate a loaded save and another score count.
+options={campaign=true,chapter=4,researchTrack=2,tideRound=options.tideRound}
+b.label='confirm'
+calculateScoresButton(zone,'Blue')
+assert(scored==2 and #moves==5 and tiles==4 and returned==5)
+seatedPlayerColors={'Blue','Red'}
+options.tideRound=nil
+round,books.Blue=3,2
+nextRoundCoroutine()
+assert(received.Blue==9 and tiles==6)
+tile,books.Blue,round=nil,nil,4
+markers[4].gone=false
+nextRoundCoroutine()
+assert(not markers[4].gone and returned==5)
+assert(tiles==6 and table.concat(logs):find('manually') and table.concat(logs):find('by hand'))
+local count=#logs
+for _,o in ipairs({{campaign=false,chapter=4},{campaign=true,chapter=2}}) do
+ options=o
+ nextRoundCoroutine()
+ assert(#logs==count and not options.tideRound)
+end
+print('Chapter 4 tide, one wave per rise, solo and co-op notebook Fear, supply fallback, final scoring and recount passed')
+
+-- Never proceed to cleanup or Round III flooding on a loss or a paused rise.
+resolveFearFromGuardians=function() error('continued after tide stop') end
+refillRowCoroutine=function() error('changed the market after tide stop') end
+Player={Blue={getHandObjects=function()return {} end},Green={getHandObjects=function()return {} end},
+ Red={getHandObjects=function()return {} end}}
+tile={setLock=noop,setRotation=noop,setPosition=function(p)
+ assert(p.z==waves[round])
+ moves[round]=p.z
+end}
+local function reset(r,blue,green,figures)
+ options={campaign=true,chapter=4,researchTrack=2,solo=true}
+ round,roundReady,setupInProgress,passed=r,true,false,true
+ seatedPlayerColors=green and {'Blue','Green','Red'} or {'Blue','Red'}
+ glasses,kutils,logs={Blue=blue,Green=green},figures,{}
+ for i,m in ipairs(markers) do m.gone=i<r end
+end
+local function lose(who)
+ local before,w=losses,returned
+ if round==5 then b.label='confirm' calculateScoresButton(zone,'Blue')
+ else nextRoundButton(nil,'Blue') end
+ assert(options.tideLossRound==round and losses==before+1 and returned==w+1)
+ local joined=table.concat(logs)
+ assert(joined:find('Chapter 4 lost (-10)',1,true) and joined:find('caught '..who,1,true) and tiles==6)
+ assert(not joined:find('The tide rose',1,true))
+ if round<5 then assert(control.click_function=='calculateScoresButton' and control.label==buttonLabels.ready2 and control.width>0) end
+ nextRoundButton(nil,'Blue')
+ assert(losses==before+1 and returned==w+1)
+end
+reset(1,0,nil,{4})
+lose("Blue's magnifying glass")
+reset(2,3,2,{4,4})
+lose("Green's magnifying glass")
+-- Even after reload, flipping a tent or moving the glass cannot resume the chapter.
+passed,roundReady,glasses.Green=false,false,8
+local before=losses
+refreshRoundControls()
+refreshRoundControls()
+assert(losses==before+1 and roundReady and control.click_function=='calculateScoresButton')
+reset(3,5,5,{5,4})
+lose('Professor Kutil')
+reset(4,6,nil,{4})
+lose('Professor Kutil')
+reset(1,1,nil,{4})
+held='Blue'
+local old=returned
+nextRoundButton(nil,'Blue')
+assert(not options.tideRound and roundReady and returned==old and table.concat(logs):find('Tide paused'))
+assert(control.click_function=='nextRoundButton' and #logs==1)
+held=nil
+lose("Blue's magnifying glass")
+reset(5,8,8,{8})
+b.label='confirm'
+calculateScoresButton(zone,'Blue')
+assert(not options.tideRound and table.concat(logs):find('Tide paused'))
+kutils={8,7}
+lose('Professor Kutil')
+reset(5,7,nil,{8})
+lose("Blue's magnifying glass")
+print('Chapter 4 solo and co-op tide defeat, start, ties, retries, reload and final rise passed')
 """)
