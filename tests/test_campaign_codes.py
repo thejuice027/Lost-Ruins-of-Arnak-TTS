@@ -56,8 +56,6 @@ function register(list)
  end
 end
 """+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('function Campaign.trackAchievement','-- Chapter 2 begins')+part('function Campaign.weaponActive()', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
--- This suite isolates campaign navigation from the asynchronous art loader.
-SetupParts.requestLeaderArt=function(_,current,paint) if current() then paint({}) end end
 local page=leaderSetupPage(xml)
 table.insert(xml,page)
 table.insert(xml,Scoreboard.panel())
@@ -656,11 +654,36 @@ do
    Campaign.putOnDeck=originalPut
    options[key]=limit
    Campaign.checkAchievements()
-   adjust('Blue','Less')
-   assert(options[key]==limit and options.achievements[reward])
+   assert(options.achievements[reward] and not attrs[prefix..'More'].interactable)
+   assert(attrs[prefix..'Less'].interactable==(n==5))
+   adjust(coop and 'Green' or 'Blue','Less')
+   if n==5 then
+    -- Even an automatic Loupe completion is reversible, including from the other seat.
+    assert(options[key]==limit-1 and options.achievements[reward]==nil)
+    assert(attrs[prefix..'More'].interactable)
+    assert(attrs[prefix..'Label'].text:find((limit-1)..' / '..limit,1,true))
+    if coop then assert(attrs.guideGreenRow1Label.text==attrs[prefix..'Label'].text) end
+    Campaign.checkAchievements()
+    assert(not options.achievements[reward])
+    adjust('Blue','More')
+    assert(options.achievements[reward] and options[key]==limit)
+    -- An explicit mark change after reaching the target is independent of the tally.
+    toggleAchievement(Player.Blue,'1')
+    adjust('Blue','Less')
+    assert(options[key]==limit-1 and options.achievements[reward]==false)
+    adjust('Blue','More')
+    toggleAchievement(Player.Blue,'1')
+    adjust('Blue','Less')
+    assert(options[key]==limit-1 and options.achievements[reward]==true)
+   else
+    assert(options[key]==limit and options.achievements[reward])
+   end
    options.lastCampaignCode='saved'
    showChapterRules(Player.Blue,'3')
    assert(not attrs[prefix..'More'].active and not attrs[prefix..'Less'].active)
+   local frozen=options[key]
+   adjust('Blue','Less')
+   assert(options[key]==frozen)
   end
  end
  print('Shared manual purchase progress, undo, bounds and reward checks passed')
@@ -1521,7 +1544,7 @@ local soda={isDestroyed=function()return false end,addTag=function(t)tag=t end,r
 local function reward(i,x,z)assert(i==4) return soda end
 function getObjectsWithTag(t) return t==tag and {soda} or {} end
 function broadcastToAll(msg)
- if msg:find('Customer of the Year',1,true) then logs[#logs+1]=msg end
+ if msg:find('Customer of the Year',1,true) or msg:find("Jeweler's Loupe",1,true) then logs[#logs+1]=msg end
 end
 broadcastToColor=noop
 function getPlayerName(c) return c end
@@ -1541,7 +1564,7 @@ end
 trashObject=noop
 PLAYER_VARS={}
 for _,c in ipairs({'Blue','Green','Red'}) do PLAYER_VARS[c]={resourceBags={s='s',c='c'}} end
-local item={type='Card',getName=function()return 'Test' end,getGMNotes=function()return md end}
+local item={type='Card',getName=function()return md.id=='1117' and 'Army Belt' or 'Test' end,getGMNotes=function()return md end}
 item.isSmoothMoving=function()return moving end
 item.isDestroyed=function()return false end
 item.setLock=noop
@@ -1576,8 +1599,8 @@ DeckLib={placeOrMergeIntoDeck=function(card,...)
  lib.placeOrMergeIntoDeck({card},...)
 end}
 """+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function getMetaData(card)','-- i goes from 1 to 6')+part('function isSeated(playerColor)','function listToText')+"""
-local function buy(c,cost,kind,paid)
- md={type=kind or 'Item',cost=cost}
+local function buy(c,cost,kind,paid,id)
+ md={type=kind or 'Item',cost=cost,id=id}
  settled,merged=false,false
  local prior=awards
  buyFromMarket(c,{},paid~=false)
@@ -1630,15 +1653,38 @@ for _,coop in ipairs({false,true}) do
  buy('Blue',3)
  assert(#logs==count and awards==1 and options.achievements['2106'])
  options.chapter=5
- Campaign.earnedNow=function(i) assert(i==1) Campaign.trackAchievement('2120') end
+ local target,displayed,earned=coop and 12 or 6,0,0
+ logs={}
+ Campaign.showProgress=function(i) assert(i==1) displayed=options.marketCount end
+ Campaign.earnedNow=function(i)
+  assert(i==1 and options.marketCount==target)
+  earned=earned+1
+  Campaign.trackAchievement('2120')
+ end
  buy('Red',3)
  buy('Blue',2)
- for i=1,(coop and 11 or 5) do buy('Blue',3,'Artifact',false) end
- assert(not options.achievements['2120'])
+ -- Two failed purchases followed by a successful 4-coin Army Belt.
+ for coins=2,4 do
+  quantity=coins
+  buy('Blue',4,'Item',true,'1117')
+  if coins<4 then assert(displayed==0 and #logs==0 and not options.marketCount) end
+ end
+ assert(quantity==0 and options.marketCount==1 and displayed==1 and #logs==1)
+ assert(logs[1]:find("Jeweler's Loupe",1,true) and logs[1]:find('1/'..target,1,true))
+ for i=2,target-1 do
+  buy('Blue',3,'Artifact',false)
+  assert(displayed==i and #logs==i and logs[i]:find('takes Test',1,true))
+ end
+ assert(not options.achievements['2120'] and earned==0)
+ quantity=10
  buy(coop and 'Green' or 'Blue',4)
- assert(options.achievements['2120'])
+ assert(options.achievements['2120'] and displayed==target and earned==1)
+ assert(logs[target]:find(target..'/'..target,1,true))
+ buy('Blue',3)
+ assert(options.marketCount==target and #logs==target and earned==1)
 end
 print('Chapter 1 Soda Pop payments, shared progress, buyer and delayed top placement passed')
+print("Chapter 5 Army Belt purchase, immediate Jeweler's Loupe progress, free Take and shared targets passed")
 """)
 
 # Count loose cards, stacks, and automatic exiles from the same physical pile.

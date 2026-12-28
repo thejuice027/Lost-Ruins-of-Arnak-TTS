@@ -1,4 +1,5 @@
 """Offline startup and component selection checks with a small TTS UI stub."""
+import json
 from pathlib import Path
 from lupa.lua52 import LuaRuntime
 s = (Path(__file__).resolve().parents[1] / 'src/Global.ttslua').read_text(encoding='utf8')
@@ -239,27 +240,36 @@ local function register(nodes,parent)
     register(node.children,at.id)
   end
 end
-local images,assetBatches={},0
+local images,assetBatches,xmlReads={},0,0
 UI={getCustomAssets=function()
     local assets={}
     for name,url in pairs(images) do assets[#assets+1]={name=name,url=url} end
     return assets
-  end,setCustomAssets=function(assets)
-    assetBatches=assetBatches+1
-    images={}
-    for _,asset in ipairs(assets) do images[asset.name]=asset.url end
   end,
-  getXmlTable=function() return xml end,
-  setXmlTable=function(roots) xml=roots a,clicks,backActions={},{},{} register(roots) end,
+  getXmlTable=function() xmlReads=xmlReads+1 return xml end,
+  setXmlTable=function(roots,assets)
+    if assets then
+      assetBatches=assetBatches+1
+      images={}
+      for _,asset in ipairs(assets) do
+        assert(not images[asset.name],asset.name)
+        images[asset.name]=asset.url
+      end
+    end
+    xml=roots a,clicks,backActions={},{},{} register(roots)
+  end,
   setAttribute=function(id,k,v)
     assert(a[id],id)
     a[id][k]=v
   end,
   getAttribute=function(id,k) return assert(a[id],id)[k] end}
 """ + setup + """
-local previewBoards,previewGuid,previewByName
+local previewBoards
 local sheetReads=0
-local function loadMenu()
+local function loadMenu(mode)
+  local late=mode=='late'
+  sheetReads=0
+  SetupParts.leaderArt,SetupParts.starterFaces=nil,nil
   local guid,name,api,bags=getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS
   local function art(prefix,n) return {CustomImage={ImageURL=prefix..n}} end
   local ref=art('page',1)
@@ -277,9 +287,16 @@ local function loadMenu()
   end
   for _,ids in pairs(STARTER_DECK_DATA) do for _,id in ipairs(ids) do addStarter(id) end end
   for _,leader in pairs(BASIC_LEADERS) do for _,id in ipairs(leader.items) do addStarter(id) end end
+  if mode=='cached' then
+    for i=1,math.floor(#cards/2) do
+      local j=#cards+1-i
+      cards[i],cards[j]=cards[j],cards[i]
+    end
+  end
   getObjectByName=function(name) return {getData=function() return art(name,'') end} end
   getObjectFromGUID=function(guid)
     assert(round==0,'No preview lookups when resuming a game')
+    if guid=='4bfea4' and late then late=false return nil end
     if guid=='4bfea4' then sheetReads=sheetReads+1 return {getData=function()return {ContainedObjects=cards} end} end
     assert(guid=='refs')
     return {getData=function()return {ContainedObjects={ref}} end}
@@ -301,20 +318,43 @@ local function loadMenu()
     boards[color]=board
   end
   PlayermatApi={getPlayermats=function(c)return c and boards[c] or boards end}
-  previewBoards,previewGuid,previewByName=boards,getObjectFromGUID,getObjectByName
-  local function early() error('No preview lookups during startup') end
-  getObjectFromGUID,getObjectByName,PlayermatApi=early,early,{getPlayermats=early}
+  previewBoards=boards
   local prior=assetBatches
-  images={}
+  if mode~='cached' then images={unrelated='keep'} end
+  local wait,pending=Wait.condition
+  if mode=='slow' then
+    doneLoading=false
+    UI.loading=true
+    Wait.condition=function(fn,ready)
+      assert(not ready() and not pending)
+      pending=fn
+    end
+  end
 """ + part('  createGlobalXml(function()', '  -- This one formatter') + """
+  if mode=='slow' then
+    assert(not doneLoading and pending and images.arnakLeaderAid16 and images.arnakStarterSheet81)
+    UI.loading=false
+    Wait.condition=wait
+    pending()
+    assert(doneLoading)
+  end
   getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS=guid,name,api,bags
-  assert(assetBatches==prior+1 and images.arnakSetupIdol)
-  assert(not SetupParts.leaderArt and not previews.starterFaces)
-  for name in pairs(images) do
-    assert(not name:match('^arnakLeader') and not name:match('^arnakBase') and not name:match('^arnakStarter'),name)
+  assert(assetBatches==prior+(mode=='cached' and 0 or 1))
+  assert(images.arnakSetupIdol and images.unrelated=='keep')
+  if round==0 then
+    assert(sheetReads==1 and images.arnakStarterSheet273 and images.arnakStarterSheet81)
+    for i=1,16 do assert(images['arnakLeaderAid'..i]=='page'..i) end
+    for _,color in ipairs(COLOR_LIST) do
+      assert(images['arnakBaseMat'..color]=='base'..color)
+      for i=1,8 do assert(images[SetupParts.leaderArt['arnakLeaderMat'..color..i]]=='mat'..i) end
+    end
+    assert(images.arnakBaseAid1 and images.arnakBaseAid2)
+  else
+    assert(sheetReads==0 and not SetupParts.leaderArt and not SetupParts.starterFaces)
+    assert(not images.arnakLeaderAid1 and not images.arnakStarterSheet273)
   end
 end
-loadMenu()
+loadMenu('slow')
 assert(not next(leaderDraftOffers) and not next(leaderDraftPicks))
 assert(a.SplashScreen.active and not a.optionsMenu.active and not Turns.enable)
 assert(a.continueMenu.width==1600 and a.continueMenu.height==684)
@@ -775,7 +815,7 @@ for count=2,4 do
   end
 end
 print('Passed pile filters, campaign overrides, leader pools, idol counts and 200 randomized solo and multiplayer base games')
-loadMenu()
+loadMenu('cached')
 closeSplashScreen()
 selectOption('board3',true)
 assert(not a.research1Hit.interactable and not a.research9Hit.interactable)
@@ -792,7 +832,7 @@ selectOption('leaders4',true)
 selectOption('promos',false)
 getOptionsFromUI()
 assert(options.board==1 and options.leaders=='draft' and options.timeTracking and not options.expansions.promos)
-loadMenu()
+loadMenu('late')
 closeSplashScreen()
 getOptionsFromUI()
 assert(not options.board and not options.researchTrack and options.leaders=='random' and not options.timeTracking and options.expansions.promos)
@@ -966,46 +1006,15 @@ local function testDraft()
     assert(not a.starterPreview.active)
   end
   local boards=previewBoards
-  getObjectFromGUID,getObjectByName=previewGuid,previewByName
-  BAG_GUIDS.leaderRef='refs'
   PlayermatApi.getPlayermats=function(c)return c and boards[c] or boards end
-  assert(not SetupParts.leaderArt and sheetReads==0,'Random games should skip all preview artwork')
-  local function slowLoad()
-    local register,condition=UI.setCustomAssets,Wait.condition
-    local pending
-    UI.setCustomAssets=function(assets) register(assets) UI.loading=true end
-    Wait.condition=function(fn,ready)
-      if ready() then fn() else assert(not pending) pending=fn end
-    end
-    return function()
-      assert(UI.loading and pending)
-      UI.loading=false
-      UI.setCustomAssets,Wait.condition=register,condition
-      pending()
-    end
-  end
+  local startupBatches=assetBatches
   local function prepare(resuming)
     assert(launched=='prepareLeaderDraftCoroutine')
-    local batches=assetBatches
-    local finish=not SetupParts.leaderArt and slowLoad()
     local co=coroutine.create(prepareLeaderDraftCoroutine)
     local ok,v=coroutine.resume(co)
     assert(ok and v==1 and coroutine.status(co)=='dead',v)
-    assert(assetBatches<=batches+1)
-    if resuming then assert(assetBatches==batches,'Returning to the same pair must use the cache') end
-    if finish then
-      assert(a.leaderDraftBlue.active and not setupInProgress and UI.loading)
-      assert(a.leaderDraftBluePrompt.text:find('Loading previews'))
-      assert(not a.leaderDraftBlue1Mat.active and not a.leaderDraftBlue1View.active)
-      assert(a.leaderDraftBlue1Name.text==manualLeaderNames[leaderDraftOffers.Blue[1]])
-      assert(sheetReads==0 and not images.arnakStarterSheet81 and not images.arnakBaseAid1)
-      local count=0
-      for k in pairs(images) do if k:match('^arnakLeader') then count=count+1 end end
-      assert(count==6 and assetBatches==batches+1 and images.arnakSetupIdol)
-      finish()
-      assert(a.leaderDraftBlue1Mat.active and a.leaderDraftBlue2View.active)
-      assert(images[SetupParts.leaderArt['arnakLeaderMatBlue'..leaderDraftOffers.Blue[1]]])
-    end
+    assert(assetBatches==startupBatches and a.leaderDraftBlue1Mat.active and a.leaderDraftBlue2View.active)
+    assert(images[SetupParts.leaderArt['arnakLeaderMatBlue'..leaderDraftOffers.Blue[1]]])
     assert(a.leaderDraftBlue.active and not a.soloMenu.active and not a.optionsMenu.active)
     assert(a.leaderDraftBlueTitle.text=='Draw 2, Pick 1' and a.leaderDraftBluePrompt.text=='Juice, choose your leader.')
     assert(a.leaderDraftBlue.width==a.optionsMenu.width and a.leaderDraftBlue.height==a.optionsMenu.height)
@@ -1046,20 +1055,8 @@ local function testDraft()
   end
   prepare()
   local pair=leaderDraftOffers.Blue
-  -- Starter cards are independent. Back before completion cannot reopen the overlay.
-  do
-    local n=assetBatches
-    local finish=slowLoad()
-    viewStarterCards(Player.Blue,'1')
-    assert(a.starterPreview.active and not a.starterSlot1.active and UI.loading)
-    assert(sheetReads==1 and assetBatches==n+1 and images.arnakStarterSheet276)
-    assert((images.arnakStarterSheet81~=nil)==(manualLeaderNames[pair[1]]=='Baroness'))
-    viewStarterCards(Player.Blue,'close')
-    finish()
-    assert(not a.starterPreview.active and not a.starterSlot1.active)
-    checkStarters(Player.Blue,'1',STARTER_DECK_DATA[manualLeaderNames[pair[1]]])
-    assert(a.starterSlot1.active and assetBatches==n+1 and sheetReads==1)
-  end
+  checkStarters(Player.Blue,'1',STARTER_DECK_DATA[manualLeaderNames[pair[1]]])
+  assert(assetBatches==startupBatches and sheetReads==1)
   pickDraftLeader(Player.Blue,'1')
   back('leaderDraftBlue',Player.Blue)
   assert(a.soloMenu.active and not a.optionsMenu.active and not a.leaderDraftBlue.active)
@@ -1139,29 +1136,10 @@ local function testDraft()
   Player.Green,Player.Yellow={seated=false},{seated=false}
   local function manual()
     assert(launched=='prepareLeaderSelectionCoroutine')
-    local batches=assetBatches
-    local finish=not images.arnakBaseAid1 and slowLoad()
-    if finish then manualLeaders.Blue=11 end -- Always test a cold request, independent of the draft.
     local co=coroutine.create(prepareLeaderSelectionCoroutine)
     local ok,v=coroutine.resume(co)
     assert(ok and v==1 and coroutine.status(co)=='dead',v)
-    assert(assetBatches<=batches+1)
-    if finish then
-      assert(a.continueMenu.active and not setupInProgress and UI.loading)
-      assert(not a.leaderBoard.active and a.leaderPreviewHint.text=='Loading preview...')
-      assert(images.arnakBaseAid1 and images.arnakBaseMatBlue and not images.arnakBaseMatRed)
-      -- Ignore a late response after the player switches leaders.
-      local state=manualLeaders.Blue
-      manualLeaders.Blue=pair[1]
-      viewManualLeader(Player.Blue,'Blue')
-      assert(a.leaderBoard.active and a.leaderPreviewTitle.text==manualLeaderNames[pair[1]])
-      local mat=a.leaderBoardImage.image
-      finish()
-      assert(a.leaderBoardImage.image==mat and images[mat]=='mat'..pair[1])
-      manualLeaders.Blue=state
-      viewManualLeader(Player.Blue,'Blue')
-      assert(a.leaderBoard.active and assetBatches==batches+1)
-    end
+    assert(assetBatches==startupBatches and a.leaderBoard.active)
     assert(a.continueMenu.active and not a.soloMenu.active and not a.leaderZoom.active)
   end
   local function checkArt(id,url)
@@ -1231,6 +1209,7 @@ local function testDraft()
     viewManualLeader(nil,'Blue')
     print('Passed leader board centering for all seats, player counts and campaign layouts')
   end
+  local reads=xmlReads
   for n,name in ipairs(manualLeaderNames) do
     pickManualLeader(Player.Blue,name,'manualChoiceBlue')
     assert(boards.Blue.getStateId()==1 and manualLeaders.Blue==n)
@@ -1243,13 +1222,14 @@ local function testDraft()
     checkArt('leaderAid1',n<=8 and 'page'..(2*n-1) or 'Reference - Turn')
     checkArt('leaderAid2',n<=8 and 'page'..(2*n) or 'Reference - Effects')
   end
-  assert(sheetReads==1 and images.arnakStarterSheet81 and images.arnakStarterSheet276)
-  assert(not images.arnakStarterSheet273 and previews.starterFaces['0108'].name=='arnakStarterSheet276')
+  assert(xmlReads==reads,'Solo leader picks should not read the whole UI')
+  assert(assetBatches==startupBatches and sheetReads==1 and images.arnakStarterSheet81 and images.arnakStarterSheet273)
+  assert(not images.arnakStarterSheet276 and SetupParts.starterFaces['0108'].name=='arnakStarterSheet273')
   local mats=0
   for key in pairs(images) do if key:match('^arnakLeaderMat') then mats=mats+1 end end
   assert(mats==8,'Identical mat images must be registered once')
   assert(images.arnakLeaderAid16 and images.arnakBaseAid2 and images.arnakSetupIdol)
-  print('Passed on-demand leader and starter images, slow loads, stale responses and caching')
+  print('Passed startup preview batch, cached assets, delayed bag and instant solo previews')
   pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue')
   zoomLeaderPreview(Player.Blue,'leaderAid1')
   assert(a.leaderZoom.height==1040)
@@ -1292,6 +1272,7 @@ assert(a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
   assert(boards.Red.getStateId()==1)
   menuStart(nil,'4')
   assert(launched=='setupGame' and SetupParts.applyManualLeaders(seats) and boards.Red.getStateId()==5)
+  assert(assetBatches==startupBatches and sheetReads==1)
   print('Passed manual leader art, zoom, shared previews, Back and deferred player board changes')
 end
 local function openPicker()
@@ -2570,8 +2551,96 @@ end
 print('Passed Take controls, Show UI, and reloading with UI hidden')
 """)
 
-# Run the actual rival movement against bonus tiles from the setup coordinates.
 track_data=(Path(__file__).resolve().parents[1]/'src/ResearchTrackData.ttslua').read_text(encoding='utf8')
+
+# Waterfall setup must use two distinct tiles even if TTS still returns the
+# original bag contents immediately after the first draw.
+waterfall_board=json.loads((Path(__file__).resolve().parents[1]/
+    'objects/BirdTemple.b575a0/WaterfallTemple.8715ec.json').read_text(encoding='utf8'))
+transform=waterfall_board['Transform']
+snaps=[p['Position'] for p in waterfall_board['AttachedSnapPoints'] if 'waterfall' in p.get('Tags',[])]
+assert len(snaps)==4 and transform['rotY']==180
+# The four outline centers on the 2006 x 5594 board image, independent of the setup coordinates.
+for u,v in [(622,2383),(1119,2385),(601,4630),(1099,4629)]:
+    assert any(abs(1003-2797*p['x']-u)<3 and abs(2797+2797*p['z']-v)<3 for p in snaps)
+for guid in ('fa97ae','dcf0e1'):
+    tile=json.loads((Path(__file__).resolve().parents[1]/
+        f'objects/MiscTokens.47fde4/Waterfall.{guid}.json').read_text(encoding='utf8'))
+    assert tile['Snap'] and not tile['Locked'] and 'waterfall' in tile['Tags']
+    assert tile['Transform']['scaleX']==tile['Transform']['scaleZ']==0.397
+
+LuaRuntime().execute("""
+local vec={}
+vec.__index=vec
+function Vector(x,y,z)
+  if type(x)=='table' then return Vector(x[1],x[2],x[3]) end
+  return setmetatable({x,y,z},vec)
+end
+vec.__add=function(a,b)return Vector(a[1]+b[1],a[2]+b[2],a[3]+b[3])end
+function vec:setAt(_,y) return Vector(self[1],y,self[3]) end
+local RESEARCH_TRACK_DATA=(function()
+"""+track_data+"""
+end)()
+local function noop() end
+local faceup,facedown,tileY='up','down',1.6
+local BAG_GUIDS={researchBonus='bonus',miscTokens='misc',campaignItems='campaign'}
+local EXPANSION_DECKS={missingExpedition={assistants='assistants'}}
+local SetupParts={enabled=function()return true end}
+local bags={assistants={getObjects=function()return {} end},campaign={}}
+local options,seatedPlayerColors,boards,sites,warning
+local decks={sites1={}}
+local function moveSetupCardsToTrack(deck,n) sites=n return deck end
+local function getObjectFromGUID(guid)return bags[guid] end
+local function getObjectByTag()
+  return {getStateId=function()return 1 end,setState=function(id)
+    assert(id==6)
+    return {loading_custom=true}
+  end}
+end
+local function broadcastToAll(s) warning=s end
+local spawnObjectData=noop
+"""+part('function checkDoneSpawning()', 'local function readCardExpansions()')+part(
+    'local function usesResearchBonuses()', 'function setupArtifactsItemsFear()')+"""
+local function check(campaign,colors,missing)
+  options={campaign=campaign,chapter=5,researchTrack=6,rescued={}}
+  seatedPlayerColors,boards,sites,warning=colors,{},nil,nil
+  local stock={{GUID='first',Nickname='Waterfall'},{GUID='other',Nickname='Time'}}
+  if not missing then table.insert(stock,{GUID='second',Nickname='Waterfall'}) end
+  local placed,up,down,lower={},0,0,0
+  bags.misc={getData=function()return {ContainedObjects=stock} end,takeObject=function(args)
+    assert(not boards.researchTrack.loading_custom and args.smooth==false and args.rotation==faceup)
+    assert(args.guid and not placed[args.guid])
+    placed[args.guid]=args.position
+    return {}
+  end}
+  bags.bonus={shuffle=noop,takeObject=function(args)
+    assert(not boards.researchTrack.loading_custom and args.smooth==false)
+    if args.rotation==faceup then
+      up=up+1
+      if args.position[3]<-15 then lower=lower+1 end
+    else
+      assert(args.rotation==facedown)
+      down=down+1
+    end
+  end}
+  local run=coroutine.wrap(setupResearchTrack)
+  assert(run()==0 and run()==0 and up==0 and not next(placed))
+  boards.researchTrack.loading_custom=false
+  local result=run()
+  if missing then assert(result==false and warning:find('Waterfall')) return end
+  assert(result~=false and not warning and sites==#colors)
+  assert(up==2+2*#colors and lower==#colors and down==#colors)
+  assert(placed.first[1]==11.235 and placed.first[3]==-2.216)
+  assert(placed.second[1]==11.069 and placed.second[3]==-18.839 and not placed.other)
+end
+check(true,{'Blue','Red'})
+check(true,{'Blue','Green','Red'})
+check(false,{'Blue','Green','Yellow','Red'})
+check(true,{'Blue','Red'},true)
+print('Passed Waterfall setup for Chapter 5 solo, co-op, standard and missing tiles')
+""")
+
+# Run the actual rival movement against bonus tiles from the setup coordinates.
 LuaRuntime().execute("""
 function Vector(x,y,z) return type(x)=='table' and x or {x,y,z} end
 local RESEARCH_TRACK_DATA=(function()
@@ -2604,9 +2673,30 @@ local function add(pos,desc,down,height)
   table.insert(tiles,tile)
   return tile
 end
+local waterfalls={}
+local function waterfallTile(pos)
+  local tile={pos=pos,moves=0,hasTag=function(tag)return tag=='waterfall' end}
+  tile.isSmoothMoving=function()return tile.moving end
+  tile.setPositionSmooth=function(dest)
+    assert(not tile.held_by_color and not tile.moving)
+    if tile.rejected then return false end
+    tile.pos,tile.moves=dest,tile.moves+1
+    return true
+  end
+  table.insert(waterfalls,tile)
+  return tile
+end
 local SearchLib={}
 function SearchLib.atPosition(pos,filter)
   local hits={}
+  if type(filter)=='function' then
+    assert(not filter({hasTag=function()return false end}))
+    for _,tile in ipairs(waterfalls) do
+      if filter(tile) and math.abs(pos[1]-tile.pos[1])<0.5 and math.abs(pos[3]-tile.pos[3])<0.5 then
+        table.insert(hits,tile)
+      end
+    end
+  end
   if filter=='isTempleTile' then
     return {{setRotation=noop,setPositionSmooth=function() silver=pos end}}
   end
@@ -2637,14 +2727,21 @@ for _,arrow in ipairs({'left','right'}) do
     assert(soloStatus.magnifying.row==row and #removed==n)
     assert(landing[3]>=waterfall.rows[row].z and (row==1 or landing[3]<waterfall.rows[row-1].z))
   end
+  waterfalls={}
+  local upper=waterfallTile(waterfall.rows[3].waterfall.left)
+  local lower=waterfallTile(waterfall.rows[7].waterfall.right)
   step(9,0)
   step(8,0)
+  assert(upper.moves==0 and lower.moves==0)
   step(7,1)
+  assert(lower.moves==1 and lower.pos==waterfall.rows[7].waterfall.left and upper.moves==0)
   assert(removed[1]==bonuses[5+shift] and landing[1]==slots[5+shift][1])
   step(6,1)
   step(4,2)
   assert(removed[2]==bonuses[3+shift] and landing[1]==slots[3+shift][1])
+  assert(upper.moves==0 and lower.moves==1)
   step(3,2)
+  assert(upper.moves==1 and upper.pos==waterfall.rows[3].waterfall.right and lower.moves==1)
   step(2,3)
   assert(removed[3]==bonuses[1+shift])
   silver=nil
@@ -2652,6 +2749,7 @@ for _,arrow in ipairs({'left','right'}) do
   assert(removed[4]==top and not bottom.gone and not silver)
   step(1,4)
   assert(silver==waterfall.templeTileData[2].positions[1+shift] and not bottom.gone)
+  assert(upper.moves==1 and lower.moves==1)
 
   -- A shared row lets the rival choose the remaining tile, even behind another token.
   reset(arrow,8)
@@ -2669,6 +2767,40 @@ for _,arrow in ipairs({'left','right'}) do
   step(2,0)
   assert(landing[1]==slots[1+shift][1])
 end
+-- A manual slide between the two rival markers changes which side the notebook finds.
+options.campaign,options.chapter=true,5
+for _,row in ipairs({7,3}) do
+  local pair=waterfall.rows[row].waterfall
+  waterfalls={}
+  local tile=waterfallTile(pair.left)
+  local notices,warnings=0,0
+  broadcastToAll=function(message)
+    if message=='The rival moved the waterfall tile.' then notices=notices+1 end
+    if message:find('Check the waterfall') then warnings=warnings+1 end
+  end
+  reset('right',row+1)
+  soloStatus.journal.row=row+1
+  assert(not rivalResearch('journal',true) and tile.moves==0 and notices==0 and warnings==0)
+  assert(rivalResearch('magnifying',true) and tile.moves==1 and tile.pos==pair.right and notices==1)
+  tile.pos={pair.left[1]+0.05,pair.left[2],pair.left[3]}
+  assert(rivalResearch('journal',true) and tile.moves==2 and tile.pos==pair.right and notices==2)
+  reset('left',row+1)
+  assert(rivalResearch('magnifying',true) and tile.moves==3 and tile.pos==pair.left)
+  assert(notices==3 and warnings==0)
+  for _,state in ipairs({'held_by_color','moving','rejected'}) do
+    reset('left',row+1)
+    tile[state]=true
+    assert(rivalResearch('magnifying',true) and tile.moves==3)
+    tile[state]=nil
+  end
+  waterfalls={}
+  reset('left',row+1)
+  assert(rivalResearch('magnifying',true) and soloStatus.magnifying.row==row)
+  assert(notices==3 and warnings==4)
+  broadcastToAll=noop
+end
+options.campaign,options.chapter=false,nil
+print('Passed rival Waterfall slides, chat confirmations, manual moves and blocked notebook')
 reset('left',6)
 soloStatus.journal.row=7
 local researchMessage

@@ -762,6 +762,8 @@ end
 
 function onObjectSpawn(obj)
   Hotseat.checkSpawn(obj)
+  -- Also cover loose rescue cards and assistants drawn from older saves.
+  if obj.type == 'Card' and obj.hasTag('assistant') then obj.use_hands = true end
   if obj.hasTag("NotInteractable") then
     obj.interactable = false
   end
@@ -844,6 +846,8 @@ local function assistantAt(cards, slot)
 end
 
 function BoardSpaces.addAssistantSlots(color)
+  local slots = {}
+  assistantSlots[color] = slots
   local mat = PlayermatApi.getPlayermats(color)
   if not mat then return end
   local scale = mat.getScale()
@@ -852,7 +856,7 @@ function BoardSpaces.addAssistantSlots(color)
     if snap.tags and snap.tags[1] == 'assistant' then
       local name = 'toggleAssistant' .. color .. i
       local pos = mat.positionToWorld(snap.position)
-      assistantSlots[name] = pos
+      slots[#slots + 1] = {name=name, pos=pos}
       -- A square leaves the edges draggable even when the assistant is sideways.
       local button = {host=mat, index=#(mat.getButtons() or {}), width=1200, height=1200, label='', hidden=true}
       BoardSpaces.buttons[name] = button
@@ -875,13 +879,47 @@ function BoardSpaces.addAssistantSlots(color)
       })
     end
   end
+  -- Snap order varies by leader. Fill the upper space first.
+  table.sort(slots, function(a, b) return a.pos.z > b.pos.z end)
 end
 
 local function refreshAssistantClicks()
   if not next(assistantSlots) then return end
   local cards = getObjectsWithTag('assistant')
-  for name, pos in pairs(assistantSlots) do
-    BoardSpaces.hide(name, not assistantAt(cards, pos))
+  for _, slots in pairs(assistantSlots) do
+    for _, slot in ipairs(slots) do
+      BoardSpaces.hide(slot.name, not assistantAt(cards, slot.pos))
+    end
+  end
+end
+
+function BoardSpaces.placeAssistant(card, color)
+  local mechanic = options.playerBoards[color] == 8
+  local rusty = card.getGUID() == TOKEN_GUIDS.MechanicMonkey
+  local cards = getObjectsWithTag('assistant')
+  for i, slot in ipairs(assistantSlots[color]) do
+    -- The Mechanic's upper space is reserved for Rusty, even before round III.
+    local rustyOnly = mechanic and i == 1
+    if rustyOnly == rusty and not slot.pending and not assistantAt(cards, slot.pos)
+        and #SearchLib.atPosition(slot.pos, 'isCardOrDeck') == 0 then
+      -- Reserve the space while moving, even if several cards were dealt together.
+      slot.pending = true
+      local locked = card.getLock()
+      card.setLock(true)
+      card.use_hands = false
+      card.setRotation(card.is_face_down and facedown or faceup)
+      card.setPositionSmooth(slot.pos + Vector(0, 0.15, 0), false, true)
+      local function finish()
+        slot.pending = nil
+        if card.isDestroyed() then return end
+        card.setLock(locked)
+        card.use_hands = true
+      end
+      Wait.condition(finish, function()
+        return card.isDestroyed() or not card.isSmoothMoving()
+      end, 2, finish)
+      return
+    end
   end
 end
 
@@ -2431,6 +2469,8 @@ function Campaign.setAchievement(i,on)
   if not options.campaign or options.lastCampaignCode then return end
   options.achievements=options.achievements or {}
   options.achievements[Campaign.achievementId(i)]=on
+  -- Keep a player's explicit Loupe mark when they later correct the card count.
+  if options.chapter==5 and i==1 then options.manualMarketReward=false end
   Campaign.refreshAchievements()
 end
 
@@ -3061,7 +3101,7 @@ do
         {"Havran", "He keeps encounters from his discoveries for 3 points each. "..(hard and "He has four Dig actions in Round I." or "He has four Dig actions per round.")}
       }
       rewards = {
-        {"Jeweler's Loupe", "Buy or gain "..players(6,12).." market cards priced at 3+ coins or compasses. Take / Buy counts them automatically. Manually adjust here for cards taken by hand."},
+        {"Jeweler's Loupe", "Buy or gain "..players(6,12).." market cards priced at 3+ coins or compasses. Take / Buy counts each card. Use + or - to adjust the count, even after reaching the target."},
         {"Flare Gun", "Each time you use a boon to push back a convoy, mark that site with a Fear tile. The game counts distinct marked sites. You need "..players(3,5).."."},
         {"Scepter of Kar-Kal", "The game checks the hidden site for "..players("your magnifying glass and the convoy", "both magnifying glasses and both convoys").." together."}
       }
@@ -3192,13 +3232,16 @@ do
   -- Only cumulative purchase counters need corrections. Other rows reflect
   -- physical pieces and can already be checked or unchecked independently.
   local counters = {
-    [1]={row=2,key='itemCoins',perPlayer=7,unit='coin'},
+    [1]={row=2,key='itemCoins',perPlayer=7,unit='coin',autoPlacesReward=true},
     [5]={row=1,key='marketCount',perPlayer=6,unit='card'}
   }
 
   local function counterState(counter)
     local limit=counter.perPlayer*(#seatedPlayerColors-1)
-    return math.min(options[counter.key] or 0,limit),limit
+    local count=math.min(options[counter.key] or 0,limit)
+    -- Only Soda Pop is physically added to a deck by the automatic purchase.
+    local placed=counter.autoPlacesReward and count==limit and options.manualMarketReward==nil
+    return count,limit,count>0 and not placed
   end
 
   local function progressLabel(i)
@@ -3215,10 +3258,9 @@ do
   end
 
   local function showCounter(row,counter)
-    local count,limit=counterState(counter)
-    local locked=options.lastCampaignCode or (count==limit and options.manualMarketReward==nil)
-    UI.setAttribute(row.."Less","interactable",not locked and count>0)
-    UI.setAttribute(row.."More","interactable",not locked and count<limit)
+    local count,limit,canSubtract=counterState(counter)
+    UI.setAttribute(row.."Less","interactable",not options.lastCampaignCode and canSubtract)
+    UI.setAttribute(row.."More","interactable",not options.lastCampaignCode and count<limit)
   end
 
   function Campaign.showProgress(i)
@@ -3298,7 +3340,7 @@ do
     if not options.campaign or not id or not counter or pages.tabs[id]~=3
         or round<1 or setupInProgress or options.lastCampaignCode then return end
     local row=id..'Row'..counter.row
-    local count,limit=counterState(counter)
+    local count,limit,canSubtract=counterState(counter)
     local reward=Campaign.achievementId(counter.row)
     if button==row..'More' and count<limit then
       options[counter.key]=count+1
@@ -3310,10 +3352,10 @@ do
         printToAll(pages[3][2][counter.row][1]..' ('..limit..'/'..limit..' '..counter.unit..'s). '
           ..'If the count is right, put the card on top of '..deck..' without playing it. Click - to undo the count.')
       end
-    elseif button==row..'Less' and count>0 then
+    elseif button==row..'Less' and canSubtract then
       if count==limit then
-        if options.manualMarketReward==nil then return end
-        if options.manualMarketReward then
+        -- A false flag preserves an independent mark. Automatic Loupe awards have no flag.
+        if options.manualMarketReward~=false and (options.achievements or {})[reward] then
           Campaign.setAchievement(counter.row,false)
           options.achievements[reward]=nil -- allow a later purchase to earn it again
         end
@@ -3919,7 +3961,8 @@ function SetupParts.starterPanel()
     width=1600,height=742,scale=scale.." "..scale.." 1",color="clear"},children=children}
 end
 
-local function registerSetupAssets(needed)
+-- Existing saves may be missing artwork. Merge once with the initial UI.
+local function setupAssets(needed)
   local assets = UI.getCustomAssets()
   local existing, changed = {}, false
   for _,asset in ipairs(assets) do existing[asset.name] = asset end
@@ -3932,9 +3975,7 @@ local function registerSetupAssets(needed)
       changed = true
     end
   end
-  if not changed then return false end
-  UI.setCustomAssets(assets)
-  return true
+  if changed then return assets end
 end
 
 local splashOpen = false
@@ -4156,15 +4197,6 @@ Surprise Shipment are from Juice.]]
 
   table.insert(uiTable, splashXml)
 
-  local function showUi()
-    UI.setXmlTable(uiTable)
-    if onReady then
-      Wait.frames(function()
-        Wait.condition(onReady, function() return not UI.loading end, 10, onReady)
-      end, 1)
-    end
-  end
-
   local needed = {
     arnakJewel = 'https://steamusercontent-a.akamaihd.net/ugc/1862806667878865372/E6F33CD8BB661A571DCB183740B1510FB3BAF0D8/',
     arnakArrowhead = 'https://steamusercontent-a.akamaihd.net/ugc/1862806463732176156/B29A083BA9F234815232969D3D56BA1E643BFD39/',
@@ -4176,11 +4208,26 @@ Surprise Shipment are from Juice.]]
     arnakHandoff1 = "https://steamusercontent-a.akamaihd.net/ugc/9600850421565120404/E5830CFFF7B95BFCADC4AA01667FD0AF9304403F/",
     arnakHandoff2 = "https://steamusercontent-a.akamaihd.net/ugc/11784461133615971590/AE86FE136A0D2906B85EC01460AC2F7E1A5AAE40/"
   }
-  -- Leader artwork and starter sheets are requested by their own panels.
-  if not registerSetupAssets(needed) then showUi() return end
-  Wait.frames(function()
-    Wait.condition(showUi, function() return not UI.loading end, 10, showUi)
-  end, 1)
+  local function showUi(retried)
+    -- Seats and expansions can change before setup. Prepare every choice now.
+    if round == 0 then
+      local previews, complete = SetupParts.preloadLeaderArt()
+      if not complete and not retried then
+        -- Give a spawning board or bag a chance to appear before registering images.
+        Wait.frames(function() showUi(true) end, 2)
+        return
+      end
+      for name,url in pairs(previews) do needed[name] = url end
+    end
+    local assets = setupAssets(needed)
+    if assets then UI.setXmlTable(uiTable, assets) else UI.setXmlTable(uiTable) end
+    if onReady then
+      Wait.frames(function()
+        Wait.condition(onReady, function() return not UI.loading end, 10, onReady)
+      end, 1)
+    end
+  end
+  showUi()
 end
 
 -- Function called by the button to hide the UI
@@ -4245,7 +4292,6 @@ function uiOff()
     Turns.enable = settings.enable
   end
   leaderDraftOrder, leaderDraftIndex = {}, nil
-  SetupParts.starterRequest = nil
   UI.setAttribute('starterPreview','active',false)
   UI.setAttribute('optionsMenu', 'active', false)
   UI.setAttribute('continueMenu', 'active', false)
@@ -4897,7 +4943,10 @@ end
 local function setupDeckPile(deckData, scale, first, last, position, rotation)
   local cards = {}
   for i = first, last do
-    cards[#cards + 1] = deckData.ContainedObjects[i]
+    local card = deckData.ContainedObjects[i]
+    -- Some assistant sets ship with hand entry disabled on individual cards.
+    if card.Tags and card.Tags[1] == 'assistant' then card.Hands = true end
+    cards[#cards + 1] = card
   end
   local pile = DeckLib.generateDeckDataFromCardList(cards, position, rotation, scale)
   pile.Nickname = deckData.Nickname
@@ -4941,11 +4990,27 @@ function setupResearchTrack()
       -- Spider / Owl Temple are build into the board
       researchTrack.destruct()
     elseif researchTrack.getStateId() ~= options.researchTrack then
-      boards.researchTrack = researchTrack.setState(options.researchTrack)
+      researchTrack = researchTrack.setState(options.researchTrack)
+      boards.researchTrack = researchTrack
     end
   end
 
+  -- Let the Waterfall board settle before putting pieces directly on it.
+  -- A smooth draw from the bags can cross Red's zone during solo cleanup.
+  local waterfallPositions = {}
+  for _, row in ipairs(trackInfo.rows) do
+    if row.waterfall then table.insert(waterfallPositions, row.waterfall.left) end
+  end
+  if #waterfallPositions > 0 then
+    if not researchTrack then
+      broadcastToAll('Cannot find the Waterfall research track. Please reload the mod.')
+      return false
+    end
+    repeat coroutine.yield(0) until checkDoneSpawning()
+  end
+
   if usesResearchBonuses() then
+    local smooth = #waterfallPositions == 0
     local bonusBag = getObjectFromGUID(BAG_GUIDS.researchBonus)
 
     if not SetupParts.enabled('twistedPaths') then
@@ -4960,12 +5025,12 @@ function setupResearchTrack()
       if i == 4 then
         for _, pos in ipairs(list) do
           for j = 1, #seatedPlayerColors do
-            bonusBag.takeObject({ position = Vector(pos) + Vector(0, j * 0.1, 0), rotation = facedown })
+            bonusBag.takeObject({ position = Vector(pos) + Vector(0, j * 0.1, 0), rotation = facedown, smooth = smooth })
           end
         end
       elseif i == 1 or #seatedPlayerColors > i then
         for _, pos in ipairs(list) do
-          bonusBag.takeObject({ position = pos, rotation = faceup })
+          bonusBag.takeObject({ position = pos, rotation = faceup, smooth = smooth })
         end
       end
     end
@@ -4973,11 +5038,13 @@ function setupResearchTrack()
 
   -- place temple tiles
   local tokenBag = getObjectFromGUID(BAG_GUIDS.miscTokens)
-  local tileSpawnData = {}
+  local tileSpawnData, waterfallGuids = {}, {}
 
   for _, tokenData in ipairs(tokenBag.getData().ContainedObjects) do
     if tokenData.Tags and tokenData.Tags[1] == "temple" then
       tileSpawnData[tokenData.Description] = tokenData
+    elseif tokenData.Nickname == "Waterfall" then
+      table.insert(waterfallGuids, tokenData.GUID)
     end
   end
 
@@ -5151,15 +5218,14 @@ function setupResearchTrack()
     decks.idols.setName("Idol Reserve")
   end
 
-  -- maybe place waterfall tiles
-  if trackInfo.waterfallPositions then
-    for _, posList in ipairs(trackInfo.waterfallPositions) do
-      for _, objData in ipairs(tokenBag.getData().ContainedObjects) do
-        if objData.Nickname == "Waterfall" then
-          tokenBag.takeObject({ guid = objData.GUID, position = posList[math.random(#posList)] })
-          break
-        end
-      end
+  -- The Cataracts (The Missing Expedition, p. 11). Both tiles start on
+  -- the left and stay movable so players can slide them after researching.
+  for i, pos in ipairs(waterfallPositions) do
+    if not waterfallGuids[i] or not tokenBag.takeObject({
+      guid = waterfallGuids[i], position = pos, rotation = faceup, smooth = false
+    }) then
+      broadcastToAll('Cannot place both Waterfall tiles. Please reload the mod.')
+      return false
     end
   end
 end
@@ -6805,7 +6871,7 @@ local function showCurrentDraftSeat()
   end
   UI.setAttribute('leaderDraft' .. color .. 'Aid', 'active', false)
   UI.setAttribute('leaderDraft' .. color, 'active', true)
-  SetupParts.showDraftArt(order, color)
+  SetupParts.showDraftArt(color)
 end
 
 local function currentDraftSeat(player)
@@ -6858,56 +6924,12 @@ function SetupParts.starterIds(color,state)
   end
 end
 
--- Keep an index of names separate from the images actually sent to TTS.
--- Several mats and some starter sheets share a URL.
-local previews = {byUrl={},urls={},loaded={}}
-function previews.include(name,url)
-  if not url or url=="" then return end
-  local key = previews.byUrl[url] or name
-  previews.byUrl[url],previews.urls[key] = key,url
-  return key
-end
-
--- Let the picker draw first. Serialize changes to the shared asset list and
--- check the selection again after loading, since Back and other picks stay live.
-function previews.load(needed,current,paint)
-  local function finish(ok)
-    if current() then paint(ok) end
-  end
-  local function complete(ok)
-    previews.busy = false
-    if ok then
-      for name,url in pairs(needed) do previews.loaded[name]=url end
-    end
-    finish(ok)
-  end
-  local function start()
-    if not current() then return end
-    if not registerSetupAssets(needed) then complete(true) return end
-    previews.busy = true
-    Wait.frames(function()
-      Wait.condition(function() complete(true) end, function() return not UI.loading end,
-        10, function() complete(false) end)
-    end,1)
-  end
-  for name,url in pairs(needed) do
-    if previews.loaded[name]~=url then
-      Wait.frames(function()
-        Wait.condition(start, function() return not previews.busy and not UI.loading end,
-          10, function() finish(false) end)
-      end,1)
-      return
-    end
-  end
-  finish(true)
-end
-
--- Index the starter sheets once, without spawning cards or touching the deal.
-local function indexStarterImages()
-  local wanted,faces={},{}
-  previews.starterFaces=faces
+-- Read the card sheet coordinates once, without spawning cards or touching the deal.
+local function indexStarterImages(include)
+  local wanted,faces,sheetIds={},{},{}
+  SetupParts.starterFaces=faces
   local bag=getObjectFromGUID("4bfea4")
-  if not bag then return end
+  if not bag then return false end
   for _,ids in pairs(STARTER_DECK_DATA) do
     for _,id in ipairs(ids) do wanted[id]=true end
   end
@@ -6924,17 +6946,23 @@ local function indexStarterImages()
       local rows=deck and tonumber(deck.NumHeight)
       local cell=card.CardID%100
       if cols and rows and cols>0 and rows>0 and cell<cols*rows and deck.FaceURL and deck.FaceURL~="" then
-        local name=previews.include("arnakStarterSheet"..sheet,deck.FaceURL)
-        faces[id]={name=name,cols=cols,rows=rows,x=cell%cols,y=math.floor(cell/cols)}
+        -- Use the same name for a shared sheet regardless of the bag order.
+        local url=deck.FaceURL
+        sheetIds[url]=math.min(sheetIds[url] or sheet,sheet)
+        faces[id]={url=url,cols=cols,rows=rows,x=cell%cols,y=math.floor(cell/cols)}
         wanted[id]=nil
       end
     end
   end
+  for _,face in pairs(faces) do
+    face.name=include("arnakStarterSheet"..sheetIds[face.url],face.url)
+    face.url=nil
+  end
+  return next(wanted)==nil
 end
 
 function viewStarterCards(player,which)
   if which=="close" then
-    SetupParts.starterRequest=nil
     UI.setAttribute("starterPreview","active",false)
     return
   end
@@ -6949,52 +6977,38 @@ function viewStarterCards(player,which)
   end
   local ids=SetupParts.starterIds(color,state)
   if not ids then return end
-  local faces=previews.starterFaces or {}
+  local faces=SetupParts.starterFaces or {}
   for _,id in ipairs(ids) do
     if not faces[id] then
-      indexStarterImages()
-      faces=previews.starterFaces
-      break
-    end
-  end
-  local needed={}
-  for _,id in ipairs(ids) do
-    local face=faces[id]
-    if not face then
       broadcastToAll("Some starter card images are unavailable.")
       return
     end
-    needed[face.name]=previews.urls[face.name]
   end
-  local function current() return SetupParts.starterRequest==needed end
-  SetupParts.starterRequest=needed
   UI.setAttribute("starterHeading","text",manualLeaderNames[state].."  /  Starter Cards")
-  UI.setAttribute("starterNote","text","Loading starter cards...")
-  for i=1,4 do UI.setAttribute("starterSlot"..i,"active",false) end
+  for i,id in ipairs(ids) do
+    local face=faces[id]
+    local key="starterFace"..i
+    UI.setAttribute(key,"width",starterW*face.cols)
+    UI.setAttribute(key,"height",starterH*face.rows)
+    UI.setAttribute(key,"offsetXY",(-starterW*face.x-starterInset).." "..(starterH*face.y+starterInset))
+    UI.setAttribute(key,"image",face.name)
+  end
+  local note="The starting deck also includes 2 Fear cards."
+  if manualLeaderNames[state]=="Baroness" then note=note.." Special Delivery starts in your hand." end
+  UI.setAttribute("starterNote","text",note)
   UI.setAttribute("starterPreview","active",true)
-  previews.load(needed,current,function(ok)
-    if not ok then
-      UI.setAttribute("starterNote","text","Starter cards could not load. Go back and try again.")
-      return
-    end
-    for i,id in ipairs(ids) do
-      local face=faces[id]
-      local key="starterFace"..i
-      UI.setAttribute(key,"width",starterW*face.cols)
-      UI.setAttribute(key,"height",starterH*face.rows)
-      UI.setAttribute(key,"offsetXY",(-starterW*face.x-starterInset).." "..(starterH*face.y+starterInset))
-      UI.setAttribute(key,"image",face.name)
-      UI.setAttribute("starterSlot"..i,"active",true)
-    end
-    local note="The starting deck also includes 2 Fear cards."
-    if manualLeaderNames[state]=="Baroness" then note=note.." Special Delivery starts in your hand." end
-    UI.setAttribute("starterNote","text",note)
-  end)
 end
 
-local function indexLeaderArt()
-  local names = {}
-  local function include(name,url) names[name]=previews.include(name,url) end
+function SetupParts.preloadLeaderArt()
+  local names, byUrl, assets = {}, {}, {}
+  local complete = true
+  local function include(name, url)
+    if not url or url=="" then complete=false return end
+    -- Different seats and starter cards can share a single image.
+    local key = byUrl[url] or name
+    byUrl[url], names[name], assets[key] = key, key, url
+    return key
+  end
   local function imageAt(obj, active, state)
     if not obj then return end
     local states = obj.States or {}
@@ -7023,51 +7037,24 @@ local function indexLeaderArt()
     end
   end
   SetupParts.leaderArt = names
+  return assets, indexStarterImages(include) and complete
 end
 
-function SetupParts.requestLeaderArt(keys,current,paint)
-  -- Re-index a missing entry if its object was still spawning last time.
-  for _,key in ipairs(keys) do
-    if not SetupParts.leaderArt or not SetupParts.leaderArt[key] then
-      indexLeaderArt()
-      break
-    end
-  end
-  local assets,needed = SetupParts.leaderArt,{}
-  for _,key in ipairs(keys) do
-    local name = assets[key]
-    if name then needed[name]=previews.urls[name] end
-  end
-  previews.load(needed,current,function(ok) paint(ok and assets or {}) end)
-end
-
-function SetupParts.showDraftArt(order,color)
+function SetupParts.showDraftArt(color)
+  local assets = SetupParts.leaderArt or {}
   local prompt = getPlayerName(color,true)..', choose your leader.'
-  UI.setAttribute('leaderDraft'..color..'Prompt','text',prompt..' Loading previews...')
+  UI.setAttribute('leaderDraft'..color..'Prompt','text',prompt)
   local offer,pick = leaderDraftOffers[color],leaderDraftPicks[color]
   styleDraftChoices(color,pick and (pick==offer[1] and 1 or 2))
-  local keys = {}
   for i,leader in ipairs(offer) do
     local row = 'leaderDraft'..color..i
+    local mat = assets['arnakLeaderMat'..color..leader]
     UI.setAttribute(row..'Name','text',PLAYERMAT_STATE_TO_LEADER[leader])
-    UI.setAttribute(row..'Mat','active',false)
-    UI.setAttribute(row..'View','active',false)
-    keys[#keys+1]='arnakLeaderMat'..color..leader
-    keys[#keys+1]='arnakLeaderAid'..(2*leader-1)
-    keys[#keys+1]='arnakLeaderAid'..(2*leader)
+    if mat then UI.setAttribute(row..'Mat','image',mat) end
+    UI.setAttribute(row..'Mat','active',mat~=nil)
+    UI.setAttribute(row..'View','active',assets['arnakLeaderAid'..(2*leader-1)]~=nil
+      and assets['arnakLeaderAid'..(2*leader)]~=nil)
   end
-  local function current() return order==leaderDraftOrder and order[leaderDraftIndex]==color end
-  SetupParts.requestLeaderArt(keys,current,function(assets)
-    UI.setAttribute('leaderDraft'..color..'Prompt','text',prompt)
-    for i,leader in ipairs(offer) do
-      local row = 'leaderDraft'..color..i
-      local name = 'arnakLeaderMat'..color..leader
-      if assets[name] then UI.setAttribute(row..'Mat','image',assets[name]) end
-      UI.setAttribute(row..'Mat','active',assets[name]~=nil)
-      UI.setAttribute(row..'View','active',assets['arnakLeaderAid'..(2*leader-1)]~=nil
-        and assets['arnakLeaderAid'..(2*leader)]~=nil)
-    end
-  end)
 end
 
 function prepareLeaderDraftCoroutine()
@@ -7273,37 +7260,30 @@ function viewManualLeader(_,color)
   local mat = specialist and 'arnakLeaderMat'..color..state or 'arnakBaseMat'..color
   local first = specialist and 'arnakLeaderAid'..(2*state-1) or 'arnakBaseAid1'
   local second = specialist and 'arnakLeaderAid'..(2*state) or 'arnakBaseAid2'
-  local seats = manualSeats
-  local function current()
-    return manualSeats==seats and SetupParts.previewSeat==color and manualLeaders[color]==state
+  local assets = SetupParts.leaderArt or {}
+  local function show(id,name)
+    local image = assets[name]
+    if image then
+      UI.setAttribute(id..'Image','image',image)
+      UI.setAttribute(id..'Large','image',image)
+    end
+    UI.setAttribute(id,'active',image~=nil)
+    return image~=nil
   end
-  for _,id in ipairs({'leaderBoard','leaderBoardCaption','leaderAid1','leaderAid2'}) do
-    UI.setAttribute(id,'active',false)
+  local board = show('leaderBoard',mat)
+  if board then fitLeaderBoard(color,state) end
+  UI.setAttribute('leaderBoardCaption','active',board and not options.campaign)
+  local aid1,aid2 = show('leaderAid1',first),show('leaderAid2',second)
+  local hint = 'Click the board or either aid to enlarge it.'
+  if state==0 then
+    hint = 'Random leaders are chosen when the game starts.'
+  elseif not board or not aid1 or not aid2 then
+    hint = 'Some artwork is unavailable. Click any preview to enlarge it.'
   end
   UI.setAttribute('leaderPreviewTitle','text',specialist and manualLeaderNames[state] or 'Turn and effects')
   UI.setAttribute('leaderStarters','active',state~=0)
   UI.setAttribute('leaderPreviewHint','width',state==0 and 740 or 540)
-  UI.setAttribute('leaderPreviewHint','text','Loading preview...')
-  SetupParts.requestLeaderArt({mat,first,second},current,function(assets)
-    local function show(id,name)
-      if not assets[name] then return false end
-      UI.setAttribute(id..'Image','image',assets[name])
-      UI.setAttribute(id..'Large','image',assets[name])
-      UI.setAttribute(id,'active',true)
-      return true
-    end
-    local board = show('leaderBoard',mat)
-    if board then fitLeaderBoard(color,state) end
-    UI.setAttribute('leaderBoardCaption','active',board and not options.campaign)
-    local aid1,aid2 = show('leaderAid1',first),show('leaderAid2',second)
-    local hint = 'Click the board or either aid to enlarge it.'
-    if state==0 then
-      hint = 'Random leaders are chosen when the game starts.'
-    elseif not board or not aid1 or not aid2 then
-      hint = 'Some artwork is unavailable. Click any preview to enlarge it.'
-    end
-    UI.setAttribute('leaderPreviewHint','text',hint)
-  end)
+  UI.setAttribute('leaderPreviewHint','text',hint)
   for seat in pairs(manualSeats) do
     UI.setAttribute('manualView'..seat,'text',color==seat and 'Viewing' or 'Preview')
     UI.setAttribute('manualView'..seat,'color',color==seat and '#623820' or '#E2BD85')
@@ -7424,7 +7404,9 @@ function pickManualLeader(player, value, id)
     if name == value then choice = state break end
   end
   if not choice or (choice>0 and not SetupParts.leader(choice)) then refreshManualChoices() return end
+  local shared = false
   for other in pairs(manualSeats) do
+    if other~=color then shared = true end
     if other~=color and choice~=0 and choice~=11 and manualLeaders[other]==choice then
       broadcastToColor("That leader is already taken.", color)
       refreshManualChoices()
@@ -7432,6 +7414,11 @@ function pickManualLeader(player, value, id)
     end
   end
   manualLeaders[color] = choice
+  -- A solo pick cannot change another dropdown. Skip reading the entire UI.
+  if not shared and not UI.loading and not manualRefreshQueued then
+    viewManualLeader(nil,color)
+    return
+  end
   SetupParts.previewSeat = color
   refreshManualChoices()
 end
@@ -8442,14 +8429,10 @@ function buyFromMarket(playerColor, marketPos, isRightClick)
     end
   end
 
-  if options.campaign and options.chapter == 5 and playerColor ~= 'Red'
-      and not options.lastCampaignCode and not (options.achievements or {})['2120']
-      and (md.type == 'Item' or md.type == 'Artifact') and (tonumber(md.cost) or 0) >= 3 then
-    options.marketCount = (options.marketCount or 0) + 1
-    if options.marketCount == 6 * (#seatedPlayerColors - 1) then Campaign.earnedNow(1) end
-  end
   local progress, afterPurchase
-  if isRightClick and md.type == 'Item' then
+  if not isRightClick then
+    payment = coloredName .. ' takes ' .. card.getName() .. '.'
+  elseif md.type == 'Item' then
     progress, afterPurchase = Campaign.recordItemPurchase(playerColor, md.cost)
   end
 
@@ -8464,7 +8447,23 @@ function buyFromMarket(playerColor, marketPos, isRightClick)
     local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
     DeckLib.placeOrMergeIntoDeck(card, deckPos, facedown, true, false, false, afterPurchase)
   end
-  if not isRightClick then payment = coloredName .. ' takes ' .. card.getName() .. '.' end
+
+  -- Jeweler's Loupe counts cards at their printed cost, including free Takes.
+  if options.campaign and options.chapter == 5 and playerColor ~= 'Red'
+      and not options.lastCampaignCode and not (options.achievements or {})['2120']
+      and (md.type == 'Item' or md.type == 'Artifact') and (tonumber(md.cost) or 0) >= 3 then
+    local target = 6 * (#seatedPlayerColors - 1)
+    local count = (options.marketCount or 0) + 1
+    if count <= target then
+      options.marketCount = count
+      Campaign.showProgress(1)
+      -- Regular Buy already announced the payment. Keep Take and split-payment messages.
+      local tally = "Jeweler's Loupe: " .. count .. '/' .. target .. ' cards.'
+      broadcastToAll(payment and (payment .. ' ' .. tally) or tally)
+      if count == target then Campaign.earnedNow(1) end
+      return
+    end
+  end
   broadcastToAll(progress or payment or (coloredName .. ' bought ' .. card.getName() .. ' (' .. md.cost .. suffix .. ")."))
 end
 
@@ -10135,7 +10134,39 @@ function BoardSpaces.watchDrawDeck(deck)
   end, 2, attach)
 end
 
+function BoardSpaces.watchHandAssistant(card)
+  if not doneLoading or setupInProgress or soloSetupPending or round < 1
+      or finalScoresReady or options.tideLossRound then return end
+  -- The zone event can precede the deal. Only act once the card is in a
+  -- player's hand, never while it is being dragged across the hand zone.
+  local owner
+  Wait.condition(function()
+    if owner then BoardSpaces.placeAssistant(card, owner) end
+  end, function()
+    if card.isDestroyed() or not card.use_hands or setupInProgress or finalScoresReady or options.tideLossRound then return true end
+    local id = card.getGUID()
+    if returningCards[id] then return true end
+    if card.held_by_color or card.isSmoothMoving() then return false end
+    for color in pairs(assistantSlots) do
+      local player = Player[color]
+      for i = 1, player.getHandCount() do
+        for _, held in ipairs(player.getHandObjects(i)) do
+          if held.getGUID() == id then
+            owner = color
+            return true
+          end
+        end
+      end
+    end
+    return false
+  end, 3)
+end
+
 function onObjectEnterZone(zone, obj)
+  if zone.type == 'Hand' then
+    if obj.type == 'Card' and obj.hasTag('assistant') then BoardSpaces.watchHandAssistant(obj) end
+    return
+  end
   if obj.type == 'Deck' and round > 0 then
     for _,color in ipairs(seatedPlayerColors) do
       if zone.getGUID() == PLAYER_VARS[color].allZoneGuid then
@@ -11646,6 +11677,22 @@ local function rivalEnterOwlPassage(track, token, arrow)
   return true
 end
 
+-- Read the physical slots so manual slides and reloaded games stay in sync.
+local function rivalSlideWaterfall(slots)
+  local function isWaterfall(obj) return obj.hasTag('waterfall') end
+  local left = SearchLib.atPosition(slots.left, isWaterfall)[1]
+  local right = SearchLib.atPosition(slots.right, isWaterfall)[1]
+  local tile = left or right
+  if tile and not (left and right) and not tile.held_by_color and not tile.isSmoothMoving() then
+    local moved = tile.setPositionSmooth(left and slots.right or slots.left, false, true)
+    if moved ~= false then
+      broadcastToAll('The rival moved the waterfall tile.')
+      return
+    end
+  end
+  broadcastToAll('Check the waterfall below the rival. Slide its tile to the opposite slot.')
+end
+
 function rivalResearch(id, doNotTakeAssistant)
   local tokenName = id == 'journal' and 'notebook' or id
   if id == 'magnifying' then
@@ -11834,6 +11881,7 @@ function rivalResearch(id, doNotTakeAssistant)
       token.setPositionSmooth({ toPos[1], toPos[2] + 0.4, toPos[3] }, false, false)
       soloStatus[id].row = nextRowIndex
       soloStatus[id].path = nextPathIndex
+      if nextRow.waterfall then rivalSlideWaterfall(nextRow.waterfall) end
 
       -- Assistant reward determination
 

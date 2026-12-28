@@ -490,6 +490,8 @@ return {
         z = -2.25,
         magnifying = 10,
         journal = 14,
+        -- Entering this space swaps the waterfall directly below it.
+        waterfall = { left = { 11.235, 1.78, -2.216 }, right = { 14.899, 1.78, -2.216 } },
         assistant = true,
         paths = { { pos = { 13.73, 1.73, -0.55 }, forward = { 1, 2 } } }
       },
@@ -518,6 +520,7 @@ return {
         z = -18.6,
         magnifying = 3,
         journal = 5,
+        waterfall = { left = { 11.069, 1.78, -18.839 }, right = { 14.775, 1.78, -18.839 } },
         assistant = true,
         paths = { { forward = { 1 }, bonusPos = {
           { 9.75, 1.78, -16.95 }, { 12.03, 1.78, -16.93 }, { 14.33, 1.68, -16.98 }, { 16.55, 1.78, -16.95 }
@@ -545,7 +548,6 @@ return {
       Vector(16.19, 2, 6),
     },
     site1pos = { 10.34, 1.69, -10.75 },
-    waterfallPositions = { { { 11.21, 1.69, -2.19 }, { 14.93, 1.69, -2.26 } }, { { 11.04, 1.69, -18.88 }, { 14.81, 1.69, -18.88 } } },
     templeTileData = {
       {
         value     = 2,
