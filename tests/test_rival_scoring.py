@@ -53,7 +53,7 @@ function isSeated(c)return c=='Blue' or c=='Red' end
 function scoreUncoveredIdolSlots() return 0 end
 function broadcastToAll(s) table.insert(messages,s) end
 function getPlayerName(c) return c end
-Campaign={lastRound=function()return options.tideLossRound or 5 end}
+Campaign={lastRound=function()return options.chapterLossRound or 5 end}
 """ + part("function Campaign.setHistoryVisible(", "function Campaign.finish()") + """
 BUTTON_BLOCK_GUID='controls'
 buttonLabels={ready1='Calculate Scores',ready2='Final Scores',confirm='Confirm',busy='Scoring'}
@@ -333,7 +333,7 @@ calculateScores()
 assert(calls==2 and #controls.getButtons()==1 and active.scoreActions and main.label=='Final Scores')
 -- A tide loss can replace an open preview or a campaign review. Keep the
 -- numbers available without opening either window automatically.
-round,options.chapter,options.tideLossRound=2,4,2
+round,options.chapter,options.chapterLossRound=2,4,2
 finalScoresReady=false
 active.scoreboard,active.historyPanel,active.storyMap=true,true,true
 local priorFear=fearCalls

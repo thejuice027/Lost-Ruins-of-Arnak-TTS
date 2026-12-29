@@ -679,6 +679,9 @@ function onLoad(saveState)
     seatedPlayerColors = loadedData.seatedPlayerColors
     startPlayerIndex   = loadedData.startPlayerIndex
     options            = loadedData.options
+    -- Older Chapter 4 saves stored immediate defeats under the tide's name.
+    options.chapterLossRound = options.chapterLossRound or options.tideLossRound
+    options.tideLossRound = nil
     round              = loadedData.round
     for field, value in pairs(loadedData.soloStatus or {}) do
       soloStatus[field] = value
@@ -1083,7 +1086,7 @@ function addMarketButton(board, i)
   local marketPos = getMarketPos(i)
 
   local funcName  = "buy" .. i
-  _G[funcName]    = function(_, playerColor, alt) buyFromMarket(playerColor, marketPos, alt) end
+  _G[funcName]    = function(_, playerColor, alt) buyFromMarket(playerColor, marketPos, alt, i) end
 
   board.createButton({
     click_function = funcName,
@@ -1282,9 +1285,9 @@ function Campaign.finishPlane(color, repair)
   if plane then
     plane.setLock(false)
     Campaign.putOnDeck(color, plane)
-    printToAll(name .. ' gets the plane flying! Repaired Plane is on top of their deck.')
+    printToAll(name .. ' completes ' .. Campaign.achievementNames[1][1] .. '! Repaired Plane is on top of their deck.')
   else
-    printToAll(name .. ' finished the repairs. Place Repaired Plane on top of their deck.')
+    printToAll(name .. ' completes ' .. Campaign.achievementNames[1][1] .. '! Place Repaired Plane on top of their deck.')
   end
 end
 
@@ -1779,6 +1782,17 @@ function Campaign.achievementId(i)
   return Campaign.rewards[n][n==1 and i>1 and i+2 or i]
 end
 
+-- Campaign book, pp. 12, 16, 20, 26, 30 and 35. Use the order of the three
+-- achievement boxes. The market checklist below still uses physical card names.
+Campaign.achievementNames = {
+  {'Repair the Plane', 'Customer of the Year', 'Climb to the Summit'},
+  {'Search Everywhere', 'Beastrider', 'Chart the Path'},
+  {'Find Your Courage', 'Pack of Guardians', 'Artifact Expertise'},
+  {'Explore the Temple', 'Lairs in the Deep', 'Swift Rescue'},
+  {'Big Spender', 'Ambush the Convoy', 'Fated Confrontation'},
+  {'Pave the Way', 'Break the Spell', 'Control the Guardians'}
+}
+
 Campaign.earned = {
   {'2118','Repaired Plane'}, {'2113',"Kutil's Diary"}, {'2110','Notes on Guardians',coopOnly=true},
   {'2106','Soda Pop'}, {'2201','Owl Idol'}, {'2112','Radio Transceiver'},
@@ -2018,7 +2032,7 @@ do
         local key=chapter..'_'..row
         place('Panel',x,y,20,14,{id='tick_'..key,active=false,color='#00000000',raycastTarget=false},
           {stroke(-4,-1.5,8,-52),stroke(3,0.5,14,47)})
-        hit(x,y,24,14,'check_'..key,'markChapterBox',title..(row==1 and 'Goal' or 'Achievement '..(row-1)))
+        hit(x,y,24,14,'check_'..key,'markChapterBox',title..(row==1 and 'Goal' or Campaign.achievementNames[chapter][row-1]))
       end
       place('InputField',x-75,1515,52,32,{id='sheetScore'..chapter,tooltip=title..'Score',
         characterLimit=8,fontSize=14,alignment='MiddleCenter',placeholder=' ',onEndEdit='editChapterScore',
@@ -2167,8 +2181,8 @@ do
     UI.setAttribute('codeTitle','text',summary)
     UI.setAttribute('scoreCampaignResult','text',summary)
     if draft.lastResult~=summary then
-      -- The tide already announced the loss and its cause in one message.
-      if draft.lastResult or not options.tideLossRound or draft.won then
+      -- An immediate defeat already announced the score and its cause.
+      if draft.lastResult or not options.chapterLossRound or draft.won then
         broadcastToAll(summary, draft.won and {0.38,0.9,0.47} or {1,0.58,0.35})
       end
       draft.lastResult=summary
@@ -2192,8 +2206,8 @@ do
     local entry=draft.sheet[n]
     draft.updating=true
     if not draft.margin and entry.score~='' then draft.manualScore=checked(entry.checks,1) end
-    -- A pre-filled goal cannot override the first tide result. Keep later corrections.
-    if options.tideLossRound==round and not draft.margin then draft.manualGoal,draft.manualScore=nil,nil end
+    -- A pre-filled goal cannot override an immediate defeat. Keep later corrections.
+    if options.chapterLossRound==round and not draft.margin then draft.manualGoal,draft.manualScore=nil,nil end
     if not draft.manualGoal then
       draft.won=Campaign.goalMet(standings,count)
       Campaign.setChapterCheck(1,draft.won)
@@ -2448,6 +2462,9 @@ end
 function Campaign.refreshAchievements()
   local draft=Campaign.journal
   local marks=options.achievements or {}
+  if options.loupeDelivery or options.loupePending or options.flareGunPending then
+    Campaign.refreshRewardChoices(marks)
+  end
   for i=1,3 do
     local id=Campaign.achievementId(i)
     local on=marks[id]==true
@@ -2469,7 +2486,7 @@ function Campaign.setAchievement(i,on)
   if not options.campaign or options.lastCampaignCode then return end
   options.achievements=options.achievements or {}
   options.achievements[Campaign.achievementId(i)]=on
-  -- Keep a player's explicit Loupe mark when they later correct the card count.
+  -- Keep a player's explicit Big Spender mark when they later correct the card count.
   if options.chapter==5 and i==1 then options.manualMarketReward=false end
   Campaign.refreshAchievements()
 end
@@ -2578,7 +2595,8 @@ do
       end
       return true
     end
-    if n==4 then return not options.tideLossRound and figureCount('Professor Kutil',temple)>=humans end
+    if options.chapterLossRound then return false end
+    if n==4 then return figureCount('Professor Kutil',temple)>=humans end
     return n==5 and figureCount('Supply convoy',temple)==0
   end
 
@@ -2650,9 +2668,144 @@ do
     return finished
   end
 
+  -- Use the same full tile for convoy stops, glasses and Fear markers.
+  -- Players often leave the center clear and research along an edge.
+  local function atSite(p,x,z)
+    return math.abs(p.x-x)<3.2 and math.abs(p.z-z)<4
+  end
+
   local function hiddenSite(p)
     local site=RESEARCH_TRACK_DATA[options.researchTrack].site1pos
-    return math.abs(p.x-site[1])<2.6 and math.abs(p.z-site[3])<2.1
+    return atSite(p,site[1],site[3])
+  end
+
+  function Campaign.loupePosition()
+    return Vector(-26,1.7,21)
+  end
+
+  function Campaign.flareGunPosition()
+    return Vector(-26,1.7,1)
+  end
+
+  function Campaign.scepterPosition()
+    return Vector(25,1.7,-5)
+  end
+
+  -- Only take the unclaimed reward from its setup spot. A player may have
+  -- already moved the card by hand before the next achievement check.
+  function Campaign.unclaimedReward(id,position)
+    for _,card in ipairs(SearchLib.atPosition(position,'isCard')) do
+      if settled(card) and getMetaData(card).id==id then return card end
+    end
+  end
+
+  -- Chapter 5, pp. 28-29. The hidden site links the bottom and middle rows.
+  local function convoyRoute()
+    local lower,upper=MAIN_BOARD_DATA.base.lvl1,MAIN_BOARD_DATA.base.lvl2
+    local route={}
+    local function add(pos,column)
+      route[#route+1]={pos=pos,column=column}
+    end
+    for col=1,4 do add(lower[col].pos,col) end
+    add(Vector(RESEARCH_TRACK_DATA[options.researchTrack].site1pos),5)
+    for col=4,1,-1 do add(lower[col+4].pos,col) end
+    for col=1,4 do add(upper[col].pos,col) end
+    return route
+  end
+
+  local function convoyStop(route,p)
+    for i,site in ipairs(route) do
+      if atSite(p,site.pos.x,site.pos.z) then return i end
+    end
+  end
+
+  -- Read the figures on each Dig or purchase so manual moves and reloads work.
+  local function convoyGroups(route)
+    local groups,reached={},false
+    for _,piece in ipairs(getObjectsWithTag('campaign')) do
+      if piece.getName()=='Supply convoy' and settled(piece) then
+        local p=piece.getPosition()
+        local stop=convoyStop(route,p)
+        if stop then
+          groups[stop]=groups[stop] or {}
+          table.insert(groups[stop],piece)
+        elseif temple(p) then
+          reached=true
+        end
+      end
+    end
+    return groups,reached
+  end
+
+  local function moveConvoy(piece,p,dx)
+    -- Leave the worker spaces clear.
+    piece.setPositionSmooth(Vector(p.x+dx,2.65,p.z+1.45),false,false)
+  end
+
+  function Campaign.convoyPurchase(column,reminderOnly)
+    if column>5 or options.chapterLossRound or options.lastCampaignCode then return end
+    local route=convoyRoute()
+    local groups,reached=convoyGroups(route)
+    if reached then return end
+
+    -- Only distinct sites require a choice. The starting site cannot retreat.
+    local match
+    for stop=2,#route do
+      if groups[stop] and route[stop].column==column then
+        if reminderOnly then
+          local convoy=#seatedPlayerColors==3 and "one convoy" or "the convoy"
+          broadcastToAll("If you're buying a card, move "..convoy.." in this column back one space.",{1,0.85,0.4})
+          return true
+        end
+        if match then
+          broadcastToAll('Both convoys are in this column. Move one of them back one space.',{1,0.85,0.4})
+          return
+        end
+        match=stop
+      end
+    end
+    if not match then return end
+
+    local p=route[match-1].pos
+    local other=groups[match-1]
+    local dx=0
+    if other then
+      -- Join the other figure without moving it.
+      dx=other[1].getPosition().x<=p.x and 2.1 or -2.1
+    end
+    -- A glass may have arrived since the last periodic check.
+    if match==5 then Campaign.checkAchievements() end
+    moveConvoy(groups[match][1],p,dx)
+    broadcastToAll('The supply convoy moves back one space.')
+  end
+
+  function Campaign.advanceConvoys()
+    local route=convoyRoute()
+    local groups,reached=convoyGroups(route)
+    -- Check before either convoy leaves the hidden site on a Dig.
+    if groups[5] then Campaign.checkAchievements() end
+    local moved=0
+    for stop,pieces in pairs(groups) do
+      local nextSite=route[stop+1]
+      if not nextSite then reached=true end
+      local p=nextSite and nextSite.pos or Vector(12.9,2,6)
+      table.sort(pieces,function(a,b) return a.getPosition().x<b.getPosition().x end)
+      for i,piece in ipairs(pieces) do
+        moveConvoy(piece,p,(i-(#pieces+1)/2)*2.1)
+        moved=moved+1
+      end
+    end
+    if reached then
+      options.chapterLossRound=round
+      broadcastToAll('Chapter 5 lost (-10). A supply convoy reached the temple.',{1,0.58,0.35})
+    else
+      if moved>0 then
+        broadcastToAll(moved==1 and 'The supply convoy advances one space.' or 'Both supply convoys advance one space.')
+      end
+      if moved<#seatedPlayerColors-1 then
+        broadcastToAll('Could not locate a convoy. Advance that figure one space by hand.')
+      end
+    end
   end
 
   -- A Fear tile marks a distinct site where a boon pushed the convoy back.
@@ -2668,7 +2821,7 @@ do
       local key=hiddenSite(p) and 'hidden'
       for _,group in ipairs({board.lvl1,board.lvl2}) do
         for _,site in ipairs(group) do
-          if math.abs(p.x-site.pos.x)<3.2 and math.abs(p.z-site.pos.z)<4 then key=site end
+          if atSite(p,site.pos.x,site.pos.z) then key=site end
         end
       end
       if key and not marked[key] then
@@ -2726,8 +2879,11 @@ do
       if round<=4 and figureCount('Professor Kutil',temple)>=humans then Campaign.earnedNow(3) end
     elseif n==5 then
       Campaign.progress(1,options.marketCount or 0,6*humans)
-      Campaign.progress(2,markedSites(),humans==1 and 3 or 5)
-      if glasses==humans and figureCount('Supply convoy',hiddenSite)>=humans then Campaign.earnedNow(3) end
+      Campaign.progress(2,markedSites(),humans==1 and 3 or 5,not final and Campaign.flareGunPosition())
+      if glasses==humans and figureCount('Supply convoy',hiddenSite)>=humans then
+        -- In co-op either player can take the reward, regardless of turn order.
+        Campaign.earnedNow(3,humans==1 and not final and Campaign.scepterPosition())
+      end
     elseif n==6 then
       Campaign.progress(1,columns(),humans)
       if books>=humans then Campaign.earnedNow(2) end
@@ -2945,10 +3101,13 @@ function Campaign.readHistory(n,target)
     for i,entry in ipairs(Campaign.rescued) do
       if checkToggle('rescue'..i) then table.insert(options.rescued,entry[1]) end
     end
-    if n==4 and #options.rescued>4-#getSeatedPlayers() then
-      broadcastToAll('Leave one unrescued assistant per player for Chapter 4.')
-      Campaign.setHistoryVisible(true)
-      return false
+    if n==4 then
+      local seats=#getSeatedPlayers()
+      if #options.rescued>4-seats then
+        broadcastToAll(seats==1 and 'Leave 1 assistant unrescued for Chapter 4.' or 'Leave 2 assistants unrescued for Chapter 4.')
+        Campaign.setHistoryVisible(true)
+        return false
+      end
     end
   end
   local recipients = Campaign.plotRecipients()
@@ -2992,6 +3151,13 @@ do
     local function players(one, two) return coop and two or one end
     local hard = mode == 'Arnakologist'
     local start, details, rewards, topic, penalty
+    local function achievement(i,card,condition)
+      return {Campaign.achievementNames[n][i], "Earn "..card.." "..condition, card=card}
+    end
+    local fewerCoins = players("Start with 1 fewer coin. ", "Each player starts with 1 fewer coin. ")
+    local function startingCard(card)
+      return players("Start with ", "Each player starts with ")..card..players(" on top of your deck", " on top of their deck").." before drawing."
+    end
     local guardianCount = " guardians. Spent boons count."
     local fogCost = players("1 new site and 1 boot", "2 new sites and 2 boots (you can split the cost)")
     if n == 1 then
@@ -3012,12 +3178,12 @@ do
         {"Antoinette", "She never discovers sites. Her research ignores the fog and the guardians on the track."}
       }
       rewards = {
-        {"Repaired Plane", "Click + and choose a reward at Camp Compass "..players(4,7).." times. Each visit removes a repair marker. The game removes the site after the last repair."},
-        {"Soda Pop", "Spend "..players(7,14).." coins on items. Buy counts coins automatically. For the Baroness's Special Delivery, manually adjust here with + once per coin paid."},
-        {"Owl Idol", players("Reach the temple and research", "Both players must reach the temple and each research").." a 6- or 11-point temple tile. The game checks the magnifying glass and tile for each player."}
+        achievement(1, "Repaired Plane", "by choosing a reward at Camp Compass "..players(4,7).." times. Each visit removes a repair marker. After the last repair, the game removes the site."),
+        achievement(2, "Soda Pop", "by spending "..players(7,14).." coins on items. Buy counts coins automatically. For Special Delivery, click + once per coin paid."),
+        achievement(3, "Owl Idol", "when "..players("you reach", "both players reach").." the temple and "..players("research", "each research").." a 6- or 11-point tile.")
       }
-      if hard then start[5] = {mode, "Start with 1 fewer coin per player. "..cliffRule}
-      elseif mode == 'Student' then start[5] = {mode, "Each player starts with Ostrich, Sea Turtle or Pack Donkey on top of their deck before drawing."} end
+      if hard then start[5] = {mode, fewerCoins..cliffRule}
+      elseif mode == 'Student' then start[5] = {mode, startingCard("Ostrich, Sea Turtle or Pack Donkey")} end
     elseif n == 2 then
       topic = "Research"
       start = {
@@ -3029,15 +3195,15 @@ do
       if hard then start[5] = {mode, "Sites hold artifacts. Mark each space Antoinette leaves. Every visit to a marked space adds 1 Fear to your play area."}
       elseif mode == 'Student' then start[5] = {mode, players("Start with the owl guardian.", "One player starts with the owl, the other with the eagle.")} end
       details = {
-        {"Guardians", "Returning a guardian costs you its 5 points and it no longer counts toward Saddle. You cannot use it to pay for a temple tile."},
+        {"Guardians", "Returning a guardian costs you its 5 points and it no longer counts toward Beastrider. You cannot use it to pay for a temple tile."},
         {"Rescue", "Take an assistant when your magnifying glass reaches the rescue space. On the first rescue, read hidden text 14."},
-        {"Antoinette", "She researches instead of overcoming guardians. She leaves the rescue assistants for you."},
+        {"Antoinette", "She researches instead of overcoming guardians. She leaves "..players("the rescue assistant", "both rescue assistants").." for you."},
         {"Round IV", "Put her red Research tile at the bottom of her stack for the final round."}
       }
       rewards = {
-        {"Radio Transceiver", "Collect the last of "..players(4,8).." encounter cards. The game unlocks Radio Transceiver underneath the stack for you to take."},
-        {"Saddle", "Have "..players(3,6)..guardianCount.." Guardians returned for research no longer count toward the target."},
-        {"Map to the Temple", players("Have 2 idols. The game counts idols in slots too.", "Have 3 idols between you. The game excludes idols in slots.")}
+        achievement(1, "Radio Transceiver", "by collecting the last of "..players(4,8).." encounter cards. The game unlocks the reward under the stack."),
+        achievement(2, "Saddle", "by holding "..players(3,6)..guardianCount.." Guardians returned for research no longer count."),
+        achievement(3, "Map to the Temple", "by holding "..players("2 idols, including idols in slots.", "3 idols between you, excluding idols in slots."))
       }
       penalty = "Fog starts on row 2. It blocks that row and higher. Advance it for "..fogCost.." per row. Remove it at the rescue space."
     elseif n == 3 then
@@ -3048,8 +3214,9 @@ do
         {"First visit", "Reveal all guardians when you first activate a tunnel site. You still get the site effect. Fight them one at a time, in any order."},
         {"Research", "Each barrier blocks progress. From the row below, spend a Research action and pay any printed temple cost to take one 2-point tile. "..players("Keep it.", "Clear both tiles to pass.")}
       }
-      if hard then start[5] = {mode, "At each top tunnel, add 3 guardians you already defeated when revealing its guardians. Spent boons count. Without 3 you cannot dig there."}
-      elseif mode == 'Student' then start[5] = {mode, "Guardian's Crown"..players(" costs", " and War Club each cost").." 2 compasses and stay available until bought. Antoinette ignores them."} end
+      if hard then start[5] = {mode, "When revealing guardians at "..players("the top tunnel site", "each top tunnel site")..", add 3 you already defeated. Spent boons count. Without 3 you cannot dig there."}
+      elseif mode == 'Student' then start[5] = {mode, players("Guardian's Crown costs 2 compasses and stays available until bought. Antoinette ignores it.",
+        "Guardian's Crown and War Club each cost 2 compasses and stay available until bought. Antoinette ignores them.")} end
       details = {
         {"Face down", "Unrevealed guardians count for card effects but cannot be overcome until revealed."},
         {"Encounter", "Reveal and resolve the encounter as soon as the last guardian at that site is gone."},
@@ -3057,9 +3224,9 @@ do
         {"Antoinette", "She ignores guarded tunnels when placing workers and starts with an 11-point temple tile."}
       }
       rewards = {
-        {"Improvised Weapon", "Exile sends Fear to this card. Reach "..players(6,12).." Fear. Hidden Fear and cards placed by hand count too. The Mystic must spend Fear in a ritual first."},
-        {"Wicker Cart", "Have "..players(4,8).." guardians with unused boons. The game counts face-up guardians, so flip each one when you spend its boon."},
-        {"Spectacles", "Have "..players(5,10).." artifacts in play at once. The game checks "..players("your play area.", "both play areas together.")}
+        achievement(1, "Improvised Weapon", "by exiling "..players(6,12).." Fear onto it. Hidden Fear and cards placed by hand count. The Mystic must spend Fear in a ritual first."),
+        achievement(2, "Wicker Cart", "by holding "..players(4,8).." guardians with unused boons. The game counts face-up guardians, so flip each one when you spend its boon."),
+        achievement(3, "Spectacles", "by having "..players(5,10).." artifacts in play at once. The game checks "..players("your play area.", "both play areas together."))
       }
       penalty = "Antoinette advanced one row and used her first three action tiles before your first turn."
     elseif n == 4 then
@@ -3075,37 +3242,38 @@ do
         {"End of II", "At the start of Round III, the supply board covers the camps. Crashed Plane, White Tree and both guardians turn face up automatically. Read hidden text 43."},
         {"High ground", "You cannot dig at or discover these two sites before the flood. Once revealed, each counts as both a campsite and a level I site. The original camps close."},
         {"Find Kutil", "At the rescue space, read hidden text 45, even if you arrived with the Journalist's notebook. "..players("You can now move Kutil.", "Either player can now move either figure.")},
-        {"Move Kutil", "Pay for a Research move to advance a figure instead of your token. Kutil earns no rewards and takes no temple slot."},
+        {"Move Kutil", "Pay for a Research move to advance "..players("Kutil", "either Kutil figure").." instead of your token. Kutil earns no rewards and takes no temple slot."},
         {"Antoinette", "When she would research, she takes all items in the market. Refill the row. She has no Overcome action."}
       }
       rewards = {
-        {"Dinghy", "Collect the last of "..players(4,8).." encounter cards. The game unlocks Dinghy underneath the stack for you to take."},
-        {"Guardian's Blessing", "Have "..players(4,8)..guardianCount.." Keep them in your player area so the game can count them."},
-        {"Mantle of Dusk", "Get "..players("Kutil", "both Kutil figures").." to the temple by the end of Round IV. The game checks "..players("his position", "both positions").." until then."}
+        achievement(1, "Dinghy", "by collecting the last of "..players(4,8).." encounter cards. The game unlocks the reward under the stack."),
+        achievement(2, "Guardian's Blessing", "by holding "..players(4,8)..guardianCount.." Keep the guardians in your player area so the game can count them."),
+        achievement(3, "Mantle of Dusk", "by getting "..players("Kutil", "both Kutil figures").." to the temple by the end of Round IV.")
       }
       penalty = "A Fear tile blocks your leftmost idol slot. The slot scores -2 unless you exile the tile."
     elseif n == 5 then
       topic = "Convoy"
+      local convoy = players("the convoy", "one convoy")
       start = {
         {"Goal", players("Reach the temple", "Both players must reach the temple").." and play all five rounds. You lose immediately if "..players("the convoy", "either convoy").." reaches the temple."},
-        {"Rival digs", "After each Dig, move "..players("the convoy", "both convoys").." one step along the S-shaped route. Convoy figures do not block archaeologists."},
-        {"Buy a card", "Buy a card directly above the convoy's column to push it back one step. For the hidden site on the research track, buy the fifth card."},
+        {"Rival digs", players("The convoy advances", "Both convoys advance").." one space automatically on a successful Dig. A blocked Dig has no effect. "..players("The convoy never blocks", "Neither convoy blocks").." archaeologists."},
+        {"Buy a card", "Right-click Buy to move "..convoy.." in this column back one space. Card five covers the hidden site."},
         {"Spend a boon", "If your archaeologist is at the convoy's site, spend your own guardian boon to push it back one step as a free action. Skip the usual boon effect."}
       }
-      if hard then start[5] = {mode, "The coin Dig returns after Round I. Expect five convoy advances in each of rounds II to V."}
-      elseif mode == 'Student' then start[5] = {mode, "Double each player's starting resources."} end
+      if hard then start[5] = {mode, "The coin Dig returns after Round I. Havran has five Dig tiles per round from Round II onward."}
+      elseif mode == 'Student' then start[5] = {mode, players("Double your starting resources.", "Double each player's starting resources.")} end
       details = {
-        {"Route", "Start at the bottom left. Go right across the bottom row, up and left across the middle, then up and right across the top to the hidden site and temple."},
-        {"Pushback", "Never push past the starting site. "..players("Buying a card or spending a boon moves the convoy one step.", "Each purchase or boon moves just one convoy. Choose one if both qualify.")},
+        {"Route", "Start at the bottom left. Go right across the bottom row to the hidden site, left across the middle row, then right across the top row to the temple."},
+        {"Pushback", "Move "..convoy.." by hand for a manual purchase or boon. It cannot retreat from the start."..players("", " If both qualify on different sites, the buyer chooses one.")},
         {"Discover", "On level I, reveal an encounter instead of an idol. Resolve it immediately before or after the site effect."},
         {"Havran", "He keeps encounters from his discoveries for 3 points each. "..(hard and "He has four Dig actions in Round I." or "He has four Dig actions per round.")}
       }
       rewards = {
-        {"Jeweler's Loupe", "Buy or gain "..players(6,12).." market cards priced at 3+ coins or compasses. Take / Buy counts each card. Use + or - to adjust the count, even after reaching the target."},
-        {"Flare Gun", "Each time you use a boon to push back a convoy, mark that site with a Fear tile. The game counts distinct marked sites. You need "..players(3,5).."."},
-        {"Scepter of Kar-Kal", "The game checks the hidden site for "..players("your magnifying glass and the convoy", "both magnifying glasses and both convoys").." together."}
+        achievement(1, "Jeweler's Loupe", "by buying or gaining "..players(6,12).." cards worth 3+ coins or compasses from the card row. Take / Buy counts them. Manually adjust as needed."),
+        achievement(2, "Flare Gun", "by using guardian boons to push "..players("the convoy back from 3", "either convoy back from 5").." different sites. Mark each site with a Fear tile."),
+        achievement(3, "Scepter of Kar-Kal", "when "..players("your magnifying glass and the convoy are", "both magnifying glasses and both convoys are").." together on the hidden site.")
       }
-      penalty = "Each player automatically draws 1 Fear into their hand at the start of their first turn."
+      penalty = players("You automatically draw 1 Fear at the start of your first turn.", "Each player automatically draws 1 Fear at the start of their first turn.")
     elseif n == 6 then
       topic = "Ceremonies"
       local idols = players("1 idol", "2 idols")
@@ -3116,19 +3284,19 @@ do
         {"Encounters", "Only completed paths give encounters. Resolve one just before or after the site's effect, then reveal its guardian. Ignore research bonuses and temple tiles."},
         {"Next", "Once Havran reaches the lower chamber, check Ceremonies. His next four Research or Overcome actions each place a fear tile."}
       }
-      if hard then start[5] = {mode, "Start with 1 fewer coin each. Check Ceremonies when Havran reaches the lower chamber."}
-      elseif mode == 'Student' then start[5] = {mode, "Each player starts with a vehicle on top of their deck before drawing. Check Ceremonies at the lower chamber."} end
+      if hard then start[5] = {mode, fewerCoins.."Check Ceremonies when Havran reaches the lower chamber."}
+      elseif mode == 'Student' then start[5] = {mode, startingCard("a vehicle").." Check Ceremonies at the lower chamber."} end
       details = {
         {"Fear tiles", "On Research or Overcome, follow the arrow to add fear to the leftmost or rightmost unmarked slot. It can go under an idol. Placing an idol on fear adds 2 Fear to your play area."},
-        {"Fourth tile", "Lose without "..idols.." below. Compare your combined guardians to Havran's stack. Give him 1 artifact from the deck for each guardian he has in excess."},
+        {"Fourth tile", "Lose without "..idols.." below. Compare "..players("your guardians", "your combined guardians").." to Havran's stack. Give him 1 artifact from the deck for each guardian he has in excess."},
         {"Escape", "Move Havran alone to the upper chamber. Remove green Research. New sites get no guardians. Reveal the top 3 guardians left below."},
         {"Clear the way", "Fight from the lower chamber in any order. Reveal a replacement after each defeat. Clear the stack to pass. No round-end Fear here."},
         {"Upper chamber", "Place fear as before. Put red Research last for Round V. Have "..idols.." in the upper chamber by Havran's final action or lose. Finish the round."}
       }
       rewards = {
-        {"Motorcycle", "+3 points. Discover all three sites in "..players("one column.", "each of two columns.").." The game counts completed columns."},
-        {"Gong of Awakening", "+4 points. The game checks when "..players("your notebook is", "both notebooks are").." in the same row as Doctor Havran."},
-        {"Sacred Branch", "+5 points. Overcome all "..players(9,18).." guardians. The game counts the guardians "..players("you have.", "both players have together.")}
+        achievement(1, "Motorcycle", "and 3 points by discovering all three sites in "..players("one column.", "each of two columns.")),
+        achievement(2, "Gong of Awakening", "and 4 points when "..players("your notebook is", "both notebooks are").." in the same row as Doctor Havran."),
+        achievement(3, "Sacred Branch", "and 5 points by overcoming all "..players(9,18).." guardians. The game counts the guardians "..players("you have.", "both players have together."))
       }
       penalty = "Two Fear cards start on top of the item deck. They block market spaces until the moon staff or a card effect exiles them."
     end
@@ -3143,11 +3311,19 @@ do
     if coop then
       table.insert(campaign, 2, {"Pigeons", "Start with 1 each. On either player's turn, send 1 resource per pigeon for free. The receiver keeps it and flips it to the used side. Both turn blue again next round."})
     end
-    local manual = (n==1 or n==5) and " If + reaches the target, follow chat or click - to undo. The card stays put." or ""
-    rewards[4] = {"Automatic tracking", "The game marks earned achievements and announces them in chat. Click an achievement to correct its mark."..manual}
-    rewards[5] = {"Reward cards", (n==1 and "The game places Repaired Plane on your deck automatically. Buy does the same for Soda Pop at the target. Otherwise, put the card"
-      or n==3 and "Leave the Fear cards in exile. Put each reward card" or "Manually place each reward card")..players(" on top of your deck", " on top of either player's deck").." without playing it."}
-    rewards[6] = {"Final scoring", "Calculate Scores checks the goal and reward cards, announces the result and fills in your score. "..(n==6 and "A win includes achievement points automatically." or "Mark story symbols yourself before confirming.")}
+    local deck = players("your deck", "either player's deck")
+    local rewardRule = "Put each reward on top of "..deck.." without playing it."
+    if n==1 then
+      rewardRule = players(
+        "Repaired Plane goes on top of your deck automatically. Buy does the same for Soda Pop. Put any other reward there without playing it.",
+        "Repaired Plane goes on top of the last repairer's deck. Buy puts Soda Pop on top of the buyer's deck. Put any other reward on top of either deck without playing it.")
+    elseif n==3 then
+      rewardRule = "Leave the Fear cards in exile. "..rewardRule
+    elseif n==5 then
+      rewardRule = "Rewards are automated, manual adjustments are fine"
+    end
+    rewards[4] = {"Reward cards", rewardRule}
+    rewards[5] = {"Final scoring", "Calculate Scores checks the goal and reward cards, announces the result and fills in your score. "..(n==6 and "A win includes achievement points automatically." or "Mark story symbols yourself before confirming.")}
     if penalty and Campaign.hasLossPenalty(n) then start[#start+1] = {"Ch. "..(n-1).." loss", penalty} end
     return {{"Start here",start},{topic,details},{"Achievements",rewards},{"Campaign",campaign}}
   end
@@ -3155,13 +3331,107 @@ do
   -- Online players read independently. Hotseat uses one guide for the shared screen.
   local pages
 
-  function Campaign.earnedNow(i)
+  -- Separate prompts allow both rewards to be waiting at the same time.
+  local rewardChoices = {
+    {key="loupe", position=Campaign.loupePosition},
+    {key="flareGun", position=Campaign.flareGunPosition}
+  }
+
+  local function showRewardChoice(i,show)
+    local key=rewardChoices[i].key
+    options[key.."Pending"]=show or nil
+    if show then
+      local colors={seatedPlayerColors[1],seatedPlayerColors[2]}
+      UI.setAttribute(key.."Choice","visibility",table.concat(colors,"|"))
+      UI.setAttribute(key.."Title","text","Who gets "..pages[3][2][i].card.."?")
+      for seat,name in ipairs(Campaign.playerNames(colors)) do
+        UI.setAttribute(key.."Player"..seat,"text",name)
+      end
+    end
+    UI.setAttribute(key.."Choice","active",show)
+  end
+
+  -- Restore pending choices on load. Undoing a mark also cancels delivery.
+  function Campaign.refreshRewardChoices(marks)
+    local active=options.chapter==5 and not Campaign.journal and not options.lastCampaignCode
+    if not active or not marks[Campaign.rewards[5][1]] then options.loupeDelivery=nil end
+    for i,choice in ipairs(rewardChoices) do
+      if options[choice.key.."Pending"] then
+        showRewardChoice(i,active and #seatedPlayerColors==3 and marks[Campaign.rewards[5][i]]==true)
+      end
+    end
+  end
+
+  -- Campaign book, p. 4. Either player can claim the reward for either deck.
+  function chooseChapterReward(player,value,button)
+    local i=tonumber(value)
+    local choice=rewardChoices[i]
+    if not choice or not options[choice.key.."Pending"] or not pages or not player or not pages.seats[player.color] then return end
+    local seat=button==choice.key.."Player1" and 1 or button==choice.key.."Player2" and 2
+    if not seat and button~=choice.key.."Close" then return end
+    -- Clear just this choice before moving the card, even if both players click.
+    showRewardChoice(i,false)
+    local name=pages[3][2][i].card
+    local card=seat and Campaign.unclaimedReward(Campaign.rewards[5][i],choice.position())
+    if card then
+      local color=seatedPlayerColors[seat]
+      Campaign.putOnDeck(color,card)
+      printToAll(name.." is on top of "..getPlayerName(color).."'s deck.")
+    else
+      printToAll("Put "..name.." on top of either player's deck.")
+    end
+  end
+
+  local function giveReward(i,rewardPosition)
+    local entry=pages[3][2][i]
+    local earned=entry[1]..' earned! '
+    local card=rewardPosition and Campaign.unclaimedReward(Campaign.achievementId(i),rewardPosition)
+    if card and #seatedPlayerColors==2 then
+      Campaign.putOnDeck(seatedPlayerColors[1],card)
+      printToAll(earned..entry.card..' is on top of your deck.')
+    elseif card and options.chapter==5 and rewardChoices[i] and #seatedPlayerColors==3 then
+      showRewardChoice(i,true)
+      printToAll(earned..'Choose who gets '..entry.card..'.')
+    else
+      local deck=#seatedPlayerColors==3 and "either player's deck" or "your deck"
+      printToAll(earned..'Put '..entry.card..' on top of '..deck..'.')
+    end
+  end
+
+  -- Only the original purchase can finish its delivery. A correction, a
+  -- second purchase or a completed game must not move a card on a stale timer.
+  local function finishLoupe(delivery,position)
+    if options.loupeDelivery~=delivery then return end
+    options.loupeDelivery=nil
+    if options.chapter~=5 or Campaign.journal or options.lastCampaignCode or options.chapterLossRound then return end
+    if (options.achievements or {})[Campaign.achievementId(1)] and options.marketCount==6*(#seatedPlayerColors-1) then
+      giveReward(1,position)
+    end
+  end
+
+  -- DeckLib calls this after the purchased card arrives. Give TTS another
+  -- second to register a newly merged deck before looking it up.
+  local function scheduleLoupe(delivery,position)
+    delivery.placed=true
+    Wait.time(function() finishLoupe(delivery,position) end,1)
+  end
+
+  function Campaign.earnedNow(i,rewardPosition)
     local id=Campaign.achievementId(i)
     if (options.achievements or {})[id]~=nil or options.lastCampaignCode then return end
     Campaign.trackAchievement(id)
-    if pages and not Campaign.journal then
-      printToAll('Achievement earned! Put '..pages[3][2][i][1]..' on top of a player deck.')
+    if not pages or Campaign.journal then return end
+    if rewardPosition and id==Campaign.rewards[5][1] then
+      local delivery={placed=false}
+      options.loupeDelivery=delivery
+      -- If DeckLib times out without confirming the move, leave the stack
+      -- alone and give the usual manual instructions instead of going silent.
+      Wait.time(function()
+        if not delivery.placed then finishLoupe(delivery,nil) end
+      end,4)
+      return function() scheduleLoupe(delivery,rewardPosition) end
     end
+    giveReward(i,rewardPosition)
   end
 
   function Campaign.guideControls(uiTable)
@@ -3206,7 +3476,7 @@ do
             children[#children+1] = outlinedIdol({id=row.."Mark",active=false,color="#00000040",
               rectAlignment="UpperLeft",offsetXY="25 "..(y-15),width=21,height=26},paper)
             add("Button",{id=row.."Hit",active=false,onClick="toggleAchievement("..i..")",
-              tooltip="Mark or unmark this team achievement.",rectAlignment="UpperLeft",
+              tooltip="Mark or unmark this achievement.",rectAlignment="UpperLeft",
               offsetXY="16 "..y,width=628,height=56,color="#FFFFFF00",
               colors="#FFFFFF00|#C8984930|#C8984950|#FFFFFF00"})
           end
@@ -3219,6 +3489,24 @@ do
           end
         end
       end
+    end
+    for i,reward in ipairs(rewardChoices) do
+      local key=reward.key
+      local callback="chooseChapterReward("..i..")"
+      local choice={
+        roundedFill(420,90,"#382715",16),roundedFill(414,84,"#F6E7CB",13),
+        {tag="Text",attributes={id=key.."Title",rectAlignment="UpperCenter",offsetXY="0 -6",
+          width=330,height=32,fontSize=18,fontStyle="Bold",color=SETUP_LABEL_COLOR,raycastTarget=false}},
+        exileCloseButton(key.."Close",callback,"UpperRight","-8 -4",34)
+      }
+      for seat=1,2 do
+        choice[#choice+1]={tag="Button",attributes={id=key.."Player"..seat,onClick=callback,
+          rectAlignment="UpperLeft",offsetXY=(15+(seat-1)*200).." -40",width=190,height=36,
+          fontSize=16,resizeTextForBestFit=true,resizeTextMinSize=10,resizeTextMaxSize=16,
+          color="#EAC58C",textColor=SETUP_LABEL_COLOR}}
+      end
+      uiTable[#uiTable+1]={tag="Panel",attributes={id=key.."Choice",active=false,rectAlignment="UpperCenter",
+        offsetXY=i==1 and "0 -190" or "0 -90",width=420,height=90,color="clear"},children=choice}
     end
   end
 
@@ -3239,7 +3527,7 @@ do
   local function counterState(counter)
     local limit=counter.perPlayer*(#seatedPlayerColors-1)
     local count=math.min(options[counter.key] or 0,limit)
-    -- Only Soda Pop is physically added to a deck by the automatic purchase.
+    -- Only Soda Pop locks its counter. Big Spender still allows corrections.
     local placed=counter.autoPlacesReward and count==limit and options.manualMarketReward==nil
     return count,limit,count>0 and not placed
   end
@@ -3277,8 +3565,8 @@ do
     end
   end
 
-  function Campaign.progress(i,value,target)
-    if value>=target then Campaign.earnedNow(i) end
+  function Campaign.progress(i,value,target,rewardPosition)
+    if value>=target then Campaign.earnedNow(i,rewardPosition) end
     if not pages then return end
     local text=value..' / '..target
     local counter=counters[options.chapter]
@@ -3305,7 +3593,11 @@ do
     end
     for i=1,6 do
       local row = id.."Row"..i
-      UI.setAttribute(row,"active",rows[i]~=nil)
+      -- The text and background are siblings. Hide all three on shorter tabs.
+      local visible = rows[i]~=nil
+      UI.setAttribute(row,"active",visible)
+      UI.setAttribute(row.."Label","active",visible)
+      UI.setAttribute(row.."Body","active",visible)
       if i<=3 then
         local mark=tab==3
         if i<=2 then
@@ -3349,12 +3641,13 @@ do
         options.manualMarketReward=(options.achievements or {})[reward]==nil
         Campaign.trackAchievement(reward)
         local deck=#seatedPlayerColors==3 and "either player's deck" or "your deck"
-        printToAll(pages[3][2][counter.row][1]..' ('..limit..'/'..limit..' '..counter.unit..'s). '
-          ..'If the count is right, put the card on top of '..deck..' without playing it. Click - to undo the count.')
+        local entry=pages[3][2][counter.row]
+        printToAll(entry[1]..' ('..limit..'/'..limit..' '..counter.unit..'s). '
+          ..'If the count is right, put '..entry.card..' on top of '..deck..' without playing it. Click - to undo the count.')
       end
     elseif button==row..'Less' and canSubtract then
       if count==limit then
-        -- A false flag preserves an independent mark. Automatic Loupe awards have no flag.
+        -- A false flag preserves an independent mark. Automatic Big Spender awards have no flag.
         if options.manualMarketReward~=false and (options.achievements or {})[reward] then
           Campaign.setAchievement(counter.row,false)
           options.achievements[reward]=nil -- allow a later purchase to earn it again
@@ -3391,8 +3684,9 @@ do
     pages = chapterBriefing(n,coop,mode)
     pages.seats,pages.tabs,pages.progress = {},{},{}
     Campaign.refreshAchievements()
+    if options.loupeDelivery then scheduleLoupe(options.loupeDelivery,Campaign.loupePosition()) end
     local title = "Chapter "..n.."    /    "..(coop and "Co-op" or "Solo").."    /    "..mode
-      .."    /    "..(options.tideLossRound and "Lost in round "..options.tideLossRound or Campaign.lastRound().." rounds")
+      .."    /    "..(options.chapterLossRound and "Lost in round "..options.chapterLossRound or Campaign.lastRound().." rounds")
     for _,color in ipairs(seatedPlayerColors) do
       if color ~= "Red" then
         pages.seats[color] = true
@@ -3660,7 +3954,7 @@ end
 
 function Campaign.lastRound()
   -- Keep the actual round for the journal, recounts and saved games.
-  if options.campaign and options.chapter==4 and options.tideLossRound then return options.tideLossRound end
+  if options.campaign and options.chapterLossRound then return options.chapterLossRound end
   return options.campaign and options.chapter == 2 and 4 or 5
 end
 
@@ -4644,7 +4938,7 @@ local function seatPlayersForSetup()
     return false
   end
   if options.campaign and #players > 2 then
-    broadcastToAll('Campaign mode supports one or two players.')
+    broadcastToAll('Campaign mode supports up to 2 players.')
     return false
   end
 
@@ -4755,7 +5049,7 @@ function detectSeatedPlayers()
   end
 
   if options.campaign and #seatedPlayerColors > 2 then
-    broadcastToAll('Campaign mode supports one or two players.')
+    broadcastToAll('Campaign mode supports up to 2 players.')
     return false
   end
 
@@ -6354,9 +6648,9 @@ function Campaign.chapter()
     for i=1,humans do
       campaignFigure('Supply convoy',data.lvl1[1].pos+Vector(i*1.6-2,1,0))
     end
-    reward(1,-26,21)
-    reward(2,-26,1)
-    reward(3,25,-5)
+    campaignCard(Campaign.rewards[n][1],Campaign.loupePosition())
+    campaignCard(Campaign.rewards[n][2],Campaign.flareGunPosition())
+    campaignCard(Campaign.rewards[n][3],Campaign.scepterPosition())
   else
     campaignFigure('Doctor Havran',Vector(10,2,12)).setColorTint('Red')
     red.setPosition(track.templePositions[1])
@@ -6521,7 +6815,7 @@ function setupCampaignMisc()
   if options.chapter == 4 then
     -- Let the first turn announcement clear before showing the starting choice.
     Wait.time(function()
-      if round ~= 1 or setupInProgress or options.tideLossRound then return end
+      if round ~= 1 or setupInProgress or options.chapterLossRound then return end
       local prompt = Hotseat.isCoop() and 'Each player takes 1 starting assistant now.' or 'Take your starting assistant now.'
       broadcastToAll(prompt .. '\nChoose 1 of the 3 face-up assistants on the supply board.', {1, 0.84, 0.36})
     end, 1.5)
@@ -7079,7 +7373,8 @@ function prepareLeaderDraftCoroutine()
   -- Draft regular board states independently of the market card expansions.
   local pool = regularLeaderPool()
   if #colors == 0 or #pool < 2 * #colors then
-    broadcastToAll('Draw 2, Pick 1 needs two leaders per player. Enable more leaders or change leader selection.')
+    local need = #colors == 1 and 'two leaders' or 'two leaders per player'
+    broadcastToAll('Draw 2, Pick 1 needs '..need..'. Enable more leaders or change leader selection.')
     setupInProgress = false
     menuOptions()
     return 1
@@ -7879,7 +8174,7 @@ function menuStart(_, value, _)
   end
   local menuChoice = tonumber(value)
   if menuChoice == 4 and options.leaders == 'draft' and not draftIsReady(getSeatedPlayers()) then
-    broadcastToAll('Each player must choose one of their two leaders before continuing.')
+    broadcastToAll(#getSeatedPlayers()==1 and 'Choose one of your two leaders to continue.' or 'Each player must choose a leader to continue.')
     return
   end
   uiOff()
@@ -8055,7 +8350,7 @@ end
 
 local function roundComplete()
   return doneLoading and round > 0 and not setupInProgress and not soloSetupPending
-      and not rivalBusy and (options.tideLossRound==round
+      and not rivalBusy and (options.chapterLossRound==round
         or (allPlayersPassed() and (not options.solo or not getRivalDrawStack())))
 end
 
@@ -8080,7 +8375,7 @@ local function updateRoundButton(visible)
       end
     end
   end
-  local scored = last and (finalScoresReady or options.tideLossRound)
+  local scored = last and (finalScoresReady or options.chapterLossRound)
   block.editButton({
     index = 0,
     label = visible and (scored and buttonLabels.ready2
@@ -8294,7 +8589,7 @@ function Campaign.recordItemPurchase(color, coins)
   -- Red occupies the last seat in both solo and co-op.
   local target = (#seatedPlayerColors - 1) * 7
   options.itemCoins = (options.itemCoins or 0) + coins
-  local progress = 'Customer of the Year: ' .. options.itemCoins .. '/' .. target .. ' coins.'
+  local progress = Campaign.achievementNames[1][2] .. ': ' .. options.itemCoins .. '/' .. target .. ' coins.'
   if options.itemCoins < target then return progress end
   Campaign.trackAchievement('2106')
 
@@ -8309,9 +8604,41 @@ function Campaign.recordItemPurchase(color, coins)
   return progress .. ' ' .. getPlayerName(color) .. ' earns Soda Pop!', afterPurchase
 end
 
+-- A direct Deal can bypass onObjectPickUp. Keep its source until it reaches
+-- a hand. A pickup consumes the record even when its reminder is suppressed.
+local marketDeals = {}
+local nextPickupReminder = 0
+local function checkMarketCard(color, card, pickedUp)
+  if not options.campaign or options.chapter ~= 5 or not card or card.type ~= 'Card'
+      or not doneLoading or setupInProgress or round < 1 or finalScoresReady or rivalBusy then return end
+  if not pickedUp and (card.held_by_color or card.isSmoothMoving()) then return end
+  local id = card.getGUID()
+  if pickedUp then
+    marketDeals[id] = nil
+    if Time.time < nextPickupReminder then return end
+  end
+  local p = card.getPosition()
+  local data = MAIN_BOARD_DATA.base -- Chapter 5 always uses the Snake board.
+  if math.abs(p.z - data.marketStart.z) > 3.5 then return end
+  local actor = Hotseat.actor(color)
+  if actor == 'Red' or not isSeated(actor) then return end
+  for slot = 1, 5 do
+    local pos = getMarketPos(slot, data)
+    if math.abs(p.x - pos.x) < 3.5 then
+      if pickedUp then
+        -- Only a public pickup reminder starts the cooldown.
+        if Campaign.convoyPurchase(slot, true) then nextPickupReminder = Time.time + 10 end
+      else
+        marketDeals[id] = slot
+      end
+      return
+    end
+  end
+end
+
 local marketCooldown
 
-function buyFromMarket(playerColor, marketPos, isRightClick)
+function buyFromMarket(playerColor, marketPos, isRightClick, marketSlot)
   playerColor = Hotseat.actor(playerColor)
   if not doneLoading or setupInProgress or round < 1 or not isSeated(playerColor) then return end
 
@@ -8436,21 +8763,19 @@ function buyFromMarket(playerColor, marketPos, isRightClick)
     progress, afterPurchase = Campaign.recordItemPurchase(playerColor, md.cost)
   end
 
-  if md.type == "Artifact" then
-    local toPos   = getObjectFromGUID(vars.playAreaZoneGuid).getPosition()
-    local xOffset = 11.5
-    if playerColor == 'Red' or playerColor == 'Yellow' then
-      xOffset = 0 - xOffset
-    end
-    DeckLib.placeOrMergeIntoDeck(card, Vector(toPos[1] + xOffset, tableY + 0.5, toPos[3]))
-  else
-    local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
-    DeckLib.placeOrMergeIntoDeck(card, deckPos, facedown, true, false, false, afterPurchase)
+  -- Cancel any hover record before a scripted Take or Buy moves this card.
+  local chapterFive = marketSlot and options.campaign and options.chapter == 5
+  if chapterFive then marketDeals[card.getGUID()] = nil end
+
+  if chapterFive and playerColor ~= 'Red' and not finalScoresReady then
+    -- Take can mean a gain or another effect. Only Buy confirms the pushback.
+    Campaign.convoyPurchase(marketSlot, not isRightClick)
   end
 
-  -- Jeweler's Loupe counts cards at their printed cost, including free Takes.
-  if options.campaign and options.chapter == 5 and playerColor ~= 'Red'
-      and not options.lastCampaignCode and not (options.achievements or {})['2120']
+  -- Big Spender counts cards at their printed cost, including free Takes.
+  local counted = false
+  if options.campaign and options.chapter == 5 and playerColor ~= 'Red' and not finalScoresReady
+      and not options.chapterLossRound and not options.lastCampaignCode and not (options.achievements or {})['2120']
       and (md.type == 'Item' or md.type == 'Artifact') and (tonumber(md.cost) or 0) >= 3 then
     local target = 6 * (#seatedPlayerColors - 1)
     local count = (options.marketCount or 0) + 1
@@ -8458,18 +8783,35 @@ function buyFromMarket(playerColor, marketPos, isRightClick)
       options.marketCount = count
       Campaign.showProgress(1)
       -- Regular Buy already announced the payment. Keep Take and split-payment messages.
-      local tally = "Jeweler's Loupe: " .. count .. '/' .. target .. ' cards.'
+      local tally = Campaign.achievementNames[5][1] .. ': ' .. count .. '/' .. target .. ' cards.'
       broadcastToAll(payment and (payment .. ' ' .. tally) or tally)
-      if count == target then Campaign.earnedNow(1) end
-      return
+      counted = true
+      if count == target then
+        afterPurchase = Campaign.earnedNow(1, isRightClick and Campaign.loupePosition())
+      end
     end
   end
-  broadcastToAll(progress or payment or (coloredName .. ' bought ' .. card.getName() .. ' (' .. md.cost .. suffix .. ")."))
+
+  if md.type == "Artifact" then
+    local toPos   = getObjectFromGUID(vars.playAreaZoneGuid).getPosition()
+    local xOffset = 11.5
+    if playerColor == 'Red' or playerColor == 'Yellow' then
+      xOffset = 0 - xOffset
+    end
+    DeckLib.placeOrMergeIntoDeck(card, Vector(toPos[1] + xOffset, tableY + 0.5, toPos[3]), nil, false, false, false, afterPurchase)
+  else
+    local deckPos = PlayermatApi.getZonePosition(playerColor, "Deck")
+    DeckLib.placeOrMergeIntoDeck(card, deckPos, facedown, true, false, false, afterPurchase)
+  end
+
+  if not counted then
+    broadcastToAll(progress or payment or (coloredName .. ' bought ' .. card.getName() .. ' (' .. md.cost .. suffix .. ")."))
+  end
 end
 
 -- i goes from 1 to 6
-function getMarketPos(i)
-  local data = getBoardData()
+function getMarketPos(i, data)
+  data = data or getBoardData()
   return Vector.lerp(data.marketStart, data.marketEnd, (i - 1) / 5)
 end
 
@@ -8496,6 +8838,9 @@ end
 function refillRowCoroutine()
   while movingRow do coroutine.yield(0) end
   movingRow = true
+
+  -- A refill can shift the cards into different columns.
+  marketDeals = {}
 
   -- get cards/decks in the row
   local artifacts = {}
@@ -8792,8 +9137,8 @@ refreshRoundControls = function()
       if button then zone.removeButton(button.index) end
     end
   end
-  -- Also restore the loss on reload, without moving the tide again.
-  if options.tideLossRound==round then
+  -- Also restore an immediate defeat on reload without replaying the cause.
+  if options.chapterLossRound==round then
     if options.lastCampaignCode then Campaign.finish() end
     calculateScores()
     return
@@ -8895,7 +9240,7 @@ function Campaign.raiseTide()
     broadcastToAll('Move the tide tile to row '..row..' by hand.')
   end
   if caught then
-    options.tideLossRound=round
+    options.chapterLossRound=round
     broadcastToAll('Chapter 4 lost (-10). The tide reached row '..row..' and caught '..caught..'.', {1,0.58,0.35})
     return true
   end
@@ -9062,12 +9407,12 @@ function nextRoundCoroutine()
   if options.campaign then Campaign.checkAchievements() end
   setupInProgress = true
   if options.campaign and options.chapter==4 then
-    if not Campaign.raiseTide() or options.tideLossRound then
+    if not Campaign.raiseTide() or options.chapterLossRound then
       -- Stop before returning pawns, dealing hands or flooding the camps.
       setupInProgress=false
       roundReady=true
       updateRoundButton(true)
-      if options.tideLossRound then calculateScores() end
+      if options.chapterLossRound then calculateScores() end
       return 1
     end
   end
@@ -9630,13 +9975,13 @@ end
 local function showStandings(standings, preview)
   Scoreboard.fill(standings,preview)
   if options.campaign then Campaign.setHistoryVisible(false) end
-  -- A tide loss prepares the scores silently until the player asks to see them.
+  -- An immediate defeat prepares the scores silently until the player asks to see them.
   UI.setAttribute('scoreboard','offsetXY','0 0')
-  UI.setAttribute('scoreboard','active',not options.tideLossRound or finalScoresReady)
+  UI.setAttribute('scoreboard','active',not options.chapterLossRound or finalScoresReady)
 end
 
 function calculateScores(preview)
-  if not preview and not options.tideLossRound then resolveFearFromGuardians() end
+  if not preview and not options.chapterLossRound then resolveFearFromGuardians() end
   local standings = {}
   local achievements = not preview and options.campaign and {} or nil
   local trackInfo        = RESEARCH_TRACK_DATA[options.researchTrack]
@@ -10070,6 +10415,7 @@ local deckMenus = {}
 function onObjectDestroy(obj)
   local id = obj.getGUID()
   deckMenus[id] = nil
+  if options.campaign and options.chapter == 5 then marketDeals[id] = nil end
   disabled[id], cardPickups[id], returningCards[id] = nil, nil, nil
 end
 
@@ -10136,14 +10482,14 @@ end
 
 function BoardSpaces.watchHandAssistant(card)
   if not doneLoading or setupInProgress or soloSetupPending or round < 1
-      or finalScoresReady or options.tideLossRound then return end
+      or finalScoresReady or options.chapterLossRound then return end
   -- The zone event can precede the deal. Only act once the card is in a
   -- player's hand, never while it is being dragged across the hand zone.
   local owner
   Wait.condition(function()
     if owner then BoardSpaces.placeAssistant(card, owner) end
   end, function()
-    if card.isDestroyed() or not card.use_hands or setupInProgress or finalScoresReady or options.tideLossRound then return true end
+    if card.isDestroyed() or not card.use_hands or setupInProgress or finalScoresReady or options.chapterLossRound then return true end
     local id = card.getGUID()
     if returningCards[id] then return true end
     if card.held_by_color or card.isSmoothMoving() then return false end
@@ -10164,6 +10510,14 @@ end
 
 function onObjectEnterZone(zone, obj)
   if zone.type == 'Hand' then
+    if options.campaign and options.chapter == 5 and obj.type == 'Card' and not obj.held_by_color then
+      local id = obj.getGUID()
+      local slot = marketDeals[id]
+      marketDeals[id] = nil
+      if slot and not setupInProgress and not finalScoresReady and not rivalBusy then
+        Campaign.convoyPurchase(slot, true)
+      end
+    end
     if obj.type == 'Card' and obj.hasTag('assistant') then BoardSpaces.watchHandAssistant(obj) end
     return
   end
@@ -10251,8 +10605,14 @@ function onObjectFlick(obj, color)
   if hotseatColor() then audit('flicked ' .. subject(obj), color) end
 end
 
+-- The Deal menu can send a card to a hand without a pickup or drop.
+function onObjectHover(color, obj)
+  checkMarketCard(color, obj, false)
+end
+
 local tunnelPickups = {}
 function onObjectPickUp(color, obj)
+  checkMarketCard(color, obj, true)
   if options.campaign and options.chapter == 3 and obj.hasTag('guardian') then
     local card = Campaign.encounterAt(obj.getPosition())
     if card then tunnelPickups[obj.getGUID()] = card.getPosition() end
@@ -10502,6 +10862,7 @@ function onObjectNumberTyped(hoveredObject, playerColor, number)
     broadcastToColor("Use the context menu for state changing.", playerColor)
     return true
   end
+  checkMarketCard(playerColor, hoveredObject, false)
 end
 
 function editResourceBagCounter(container)
@@ -10632,7 +10993,7 @@ function Campaign.checkWeapon()
   local need=6*(#seatedPlayerColors-1)
   if count~=options.weaponCount then
     if count>0 or options.weaponCount then
-      printToAll('Improvised Weapon   '..count..'/'..need..' Fear exiled.')
+      printToAll(Campaign.achievementNames[3][1]..': '..count..'/'..need..' Fear exiled.')
     end
     options.weaponCount=count
     Campaign.showProgress(1)
@@ -10640,7 +11001,8 @@ function Campaign.checkWeapon()
   if count>=need then
     options.weaponComplete=true
     Campaign.trackAchievement('2104')
-    printToAll('Improvised Weapon earned! Put only the reward card on top of a player deck. Leave the Fear cards in exile.')
+    local deck=#seatedPlayerColors==3 and "either player's deck" or "your deck"
+    printToAll(Campaign.achievementNames[3][1]..' earned! Put Improvised Weapon on top of '..deck..'. Leave the Fear cards in exile.')
     return
   end
   return pos
@@ -10952,7 +11314,7 @@ function rivalTurnCoroutine()
     finishRivalTurn()
     return 1
   end
-  if not allPlayersPassed() or not getRivalDrawStack() then
+  if options.chapterLossRound or not allPlayersPassed() or not getRivalDrawStack() then
     finishRivalTurn()
   else
     wait(0.5)
@@ -11116,12 +11478,16 @@ function Campaign.resolveRivalAction()
       end
     end
 
+    local resource = resourceText[gmNotes] or 'the required resource'
     if placedPawn then
-      broadcastToAll('Rival is excavating at a site providing ' .. (resourceText[gmNotes] or 'specific resources') .. '.')
+      broadcastToAll('Rival digs at a site offering ' .. resource .. '.')
+      if options.campaign and options.chapter == 5 then
+        wait(0.5)
+        Campaign.advanceConvoys()
+      end
       if soloStatus.pawnsOut > 2 then soloStatus.fulfilledObjectives.arch = true end
     else
-      broadcastToAll('Rival could not find an available site providing ' ..
-        (resourceText[gmNotes] or 'specific resources') .. '-> skipping this action.')
+      broadcastToAll('Rival cannot dig at a site offering ' .. resource .. '.')
     end
   elseif action == 'site' then
     if gmNotes == 'purple' then

@@ -4,6 +4,7 @@ s=(Path(__file__).resolve().parents[1]/'src/Global.ttslua').read_text(encoding='
 def part(a,b):
  st=s.index(a)
  return s[st:s.index(b,st)]
+titles=part('Campaign.achievementNames =','Campaign.earned =')
 lua=LuaRuntime()
 lua.execute("""
 Campaign={}
@@ -55,7 +56,7 @@ function register(list)
   if node.children then register(node.children) end
  end
 end
-"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('function Campaign.trackAchievement','-- Chapter 2 begins')+part('function Campaign.weaponActive()', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
+"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function getMetaData(card)','-- Chapter 1 shares')+part('function Campaign.weaponActive()', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
 local page=leaderSetupPage(xml)
 table.insert(xml,page)
 table.insert(xml,Scoreboard.panel())
@@ -145,6 +146,16 @@ do
  assert(checkToggle('preview1'))
  assert(info.position[1]==toggle.position[1] and info.position[2]==toggle.position[2])
  assert(info.position[3]<toggle.position[3])
+ -- Campaign book pp. 12, 16, 20, 26, 30, 35. The heading and the physical
+ -- reward are deliberately different, including the Chapter 6 point awards.
+ local achievements={
+  {{'Repair the Plane','Repaired Plane'},{'Customer of the Year','Soda Pop'},{'Climb to the Summit','Owl Idol'}},
+  {{'Search Everywhere','Radio Transceiver'},{'Beastrider','Saddle'},{'Chart the Path','Map to the Temple'}},
+  {{'Find Your Courage','Improvised Weapon'},{'Pack of Guardians','Wicker Cart'},{'Artifact Expertise','Spectacles'}},
+  {{'Explore the Temple','Dinghy'},{'Lairs in the Deep',"Guardian's Blessing"},{'Swift Rescue','Mantle of Dusk'}},
+  {{'Big Spender',"Jeweler's Loupe"},{'Ambush the Convoy','Flare Gun'},{'Fated Confrontation','Scepter of Kar-Kal'}},
+  {{'Pave the Way','Motorcycle'},{'Break the Spell','Gong of Awakening'},{'Control the Guardians','Sacred Branch'}}
+ }
  for n=1,6 do
   for _,mode in ipairs({'Normal','Student','Arnakologist'}) do
    for _,coop in ipairs({false,true}) do
@@ -182,9 +193,18 @@ do
      for i=1,6 do
       local row='guideBlueRow'..i
       local a,b=attrs[row..'Label'].text,attrs[row..'Body'].text
+      assert((attrs[row..'Label'].active~=false)==attrs[row].active,row)
+      assert((attrs[row..'Body'].active~=false)==attrs[row].active,row)
       if attrs[row].active then
        count=count+1
        assert(a~='' and b~='' and i==count and #b<=195,b)
+       -- One briefing per mode, including difficulty and previous-loss reminders.
+       if not coop then
+        local body=b:lower()
+        for _,phrase in ipairs({"each player","per player","both players","either player","both convoys","your combined","one convoy"}) do
+         assert(not body:find(phrase,1,true),b)
+        end
+       end
       else assert(a=='' and b=='') end
      end
      assert(count>=4 and attrs.guideBlueFrame.height==94+56*count)
@@ -202,17 +222,31 @@ do
       end
      end
      if tab==3 then
-      assert(count==6 and attrs.guideBlueRow4Label.text=='Automatic tracking')
-      assert(attrs.guideBlueRow4Body.text:find('Click an achievement'))
-      assert(attrs.guideBlueRow5Body.text:find('without playing it'))
-      assert(attrs.guideBlueRow6Body.text:find('Calculate Scores'))
+      for i,pair in ipairs(achievements[n]) do
+       local row='guideBlueRow'..i
+       assert(attrs[row..'Label'].text:match('^[^\\n]+')==pair[1],pair[1])
+       assert(attrs[row..'Body'].text:find(pair[2],1,true),pair[2])
+       assert(attrs['check_'..n..'_'..(i+1)].tooltip=='Chapter '..n..' '..pair[1])
+      end
+      assert(count==5 and not attrs.guideBlueRow6.active)
+      assert(attrs.guideBlueRow4Label.text=='Reward cards')
+      local rule=attrs.guideBlueRow4Body.text
+      if n~=5 then
+       assert(rule:find('without playing it'))
+       assert((rule:find('either',1,true)~=nil)==coop,rule)
+      end
+      assert(attrs.guideBlueRow5Label.text=='Final scoring' and attrs.guideBlueRow5Body.text:find('Calculate Scores'))
       if n==1 then
        assert(attrs.guideBlueRow2Body.text:find(coop and '14 coins' or '7 coins'))
        assert(attrs.guideBlueRow2Body.text:find('Special Delivery'))
-       assert(attrs.guideBlueRow5Body.text:find('Soda Pop'))
+       assert(attrs.guideBlueRow4Body.text:find('Soda Pop'))
+      elseif n==5 then
+       assert(attrs.guideBlueRow1Body.text:find('Manually adjust as needed%.%s*$'))
+       assert(rule=='Rewards are automated, manual adjustments are fine',rule)
+       assert(attrs.guideBlueRow2Body.text:find(coop and 'either convoy back from 5' or 'the convoy back from 3',1,true))
+      elseif n==6 then
+       assert(attrs.guideBlueRow5Body.text:find('achievement points'))
       end
-      if n==1 or n==5 then assert(attrs.guideBlueRow4Body.text:find('click - to undo',1,true)) end
-      if n==6 then assert(attrs.guideBlueRow6Body.text:find('achievement points')) end
      end
      if coop then assert(attrs.guideGreenRow1Body.text==goal) end
     end
@@ -234,6 +268,27 @@ do
    end
   end
  end
+ -- Reproduce the shorter Chapter 5 page even if a blank text update
+ -- leaves the previous string on screen.
+ options={campaign=true,chapter=5,chapterMode='Normal'}
+ seatedPlayerColors={'Blue','Red'}
+ Campaign.startGuide(true)
+ local write=UI.setAttribute
+ UI.setAttribute=function(id,k,v)
+  if k~='text' or v~='' then write(id,k,v) end
+ end
+ for _,tab in ipairs({3,1,3,2}) do
+  showChapterRules(Player.Blue,tostring(tab))
+  local scoring=tab==3
+  assert(attrs.guideBlueFrame.height==94+56*(scoring and 5 or 4))
+  if scoring then
+   assert(attrs.guideBlueRow5Label.text=='Final scoring' and attrs.guideBlueRow5Body.text:find('Calculate Scores'))
+  end
+  assert((attrs.guideBlueRow5Label.active~=false)==scoring,'Final scoring label outside guide')
+  assert((attrs.guideBlueRow5Body.active~=false)==scoring,'Final scoring text outside guide')
+ end
+ UI.setAttribute=write
+ closeChapterRules(Player.Blue)
  -- A Hotseat handoff before setup can leave the reported color out of
  -- sync with the visible panel. Both colors must operate the same window.
  options={campaign=true,chapter=1,chapterMode='Student'}
@@ -513,7 +568,7 @@ do
   if n==4 then
     -- Moving pieces to the temple after a defeat must not change a recount.
     Campaign.journal=nil
-    options.tideLossRound,options.tideRound,round=2,2,2
+    options.chapterLossRound,options.tideRound,round=2,2,2
     local prior=#messages
     standings[1].templeOrder=1
     assert(Campaign.lastRound()==2 and not Campaign.goalMet(standings,2))
@@ -553,11 +608,11 @@ do
     Campaign.recordFinalScore(standings,cards)
     assert(Campaign.journal.sheet[n].score=='-10' and #messages==prior and not attrs.historyPanel.active)
     -- No panels when the last tide is pending, on a final loss, or on reload with a code.
-    options.tideLossRound,options.tideRound,round=nil,4,5
+    options.chapterLossRound,options.tideRound,round=nil,4,5
     Campaign.journal=nil
     Campaign.finish()
     assert(not attrs.historyPanel.active)
-    options.tideLossRound,options.tideRound=5,5
+    options.chapterLossRound,options.tideRound=5,5
     Campaign.recordFinalScore(standings,cards)
     assert(attrs.journalButton.active and not attrs.historyPanel.active and not attrs.storyMap.active)
     options.lastCampaignCode='saved'
@@ -575,6 +630,16 @@ do
     campaignCodeDone()
     options.lastCampaignCode=nil
     print('Passed on-demand journal, map and code after early and final Chapter 4 losses')
+  elseif n==5 then
+    -- Even if both players got there first, reaching the temple ends play.
+    Campaign.journal=nil
+    options.chapterLossRound,round=3,3
+    standings[1].templeOrder,standings[3].templeOrder=1,2
+    local prior=#messages
+    assert(Campaign.lastRound()==3)
+    Campaign.recordFinalScore(standings,cards)
+    assert(Campaign.journal.sheet[n].score=='-10' and not Campaign.journal.won)
+    assert(#messages==prior and not attrs.historyPanel.active and not attrs.storyMap.active)
   end
  end
  options={campaign=true,chapter=2,unlocked={}}
@@ -629,6 +694,7 @@ do
    adjust(coop and 'Green' or 'Blue','More')
    adjust('Blue','More')
    assert(options[key]==limit and options.achievements[reward] and #chat==prior+1)
+   assert(chat[#chat]:find(n==1 and 'Customer of the Year' or 'Big Spender',1,true)==1)
    assert(chat[#chat]:find(n==1 and 'Soda Pop' or "Jeweler's Loupe",1,true))
    assert(chat[#chat]:find(coop and "either player's deck" or 'your deck',1,true))
    assert(chat[#chat]:find('without playing it',1,true) and chat[#chat]:find('Click - to undo',1,true))
@@ -658,7 +724,8 @@ do
    assert(attrs[prefix..'Less'].interactable==(n==5))
    adjust(coop and 'Green' or 'Blue','Less')
    if n==5 then
-    -- Even an automatic Loupe completion is reversible, including from the other seat.
+    assert(chat[#chat]:find("Big Spender earned! Put Jeweler's Loupe on top of ",1,true)==1)
+    -- Even an automatic Big Spender completion is reversible, including from the other seat.
     assert(options[key]==limit-1 and options.achievements[reward]==nil)
     assert(attrs[prefix..'More'].interactable)
     assert(attrs[prefix..'Label'].text:find((limit-1)..' / '..limit,1,true))
@@ -740,13 +807,334 @@ do
  MAIN_BOARD_DATA.base.lvl1={{pos=Vector(-17,2,-11)},{pos=Vector(-10,2,-9)}}
  local markers={piece('Fear',-17,-11),piece('Fear',-17,-11),piece('Fear',-10,-9)}
  SearchLib.inArea=function()return markers end
- groups.campaign={piece('Supply convoy',10,-11)}
- groups.research={piece('Blue Magnifying Glass',10,-11)}
- Campaign.checkAchievements()
- assert(options.achievements['2210'] and not options.achievements['2111'])
- table.insert(markers,piece('Fear',10,-11))
+ -- Fated Confrontation. Use the real deck placement and award exactly once.
+ do
+  local find,zone,decode,down=SearchLib.atPosition,PlayermatApi.getZonePosition,JSON,facedown
+  local awards,rotation,height,lookups=0,nil,nil,0
+  local scepter=piece('Scepter of Kar-Kal',25,-5)
+  scepter.getGMNotes=function()return {id='2210',type='Artifact'} end
+  scepter.setRotation=function(r)rotation=r end
+  scepter.setPosition=function(p)height=p.y end
+  local available={scepter}
+  local deck={getBounds=function()return {center={y=2},size={y=1}} end,
+   putObject=function(card)
+    assert(card==scepter and rotation=='down' and height>2.5)
+    awards=awards+1
+   end}
+  facedown='down'
+  JSON={decode=function(data)return data end}
+  PlayermatApi.getZonePosition=function(player,name)
+   assert(player=='Blue' and name=='Deck')
+   return {setAt=function(p,k,value)p[k]=value return p end}
+  end
+  SearchLib.atPosition=function(pos,filter)
+   if filter=='isCardOrDeck' then return {deck} end
+   assert(filter=='isCard' and pos.x==25 and pos.z==-5)
+   lookups=lookups+1
+   return available
+  end
+  local convoy=piece('Supply convoy',10,-11+1.45)
+  -- Leave the middle clear for the rival. The player's glass can sit
+  -- near the right edge on the lower reward strip of the hidden tile.
+  local glass=piece('Blue Magnifying Glass',10+2.7,-11-3.1)
+  local function arrange(coop)
+   begin(5,coop)
+   groups.campaign={convoy}
+   groups.research={glass,piece('Red Magnifying Glass',10,-11)}
+  end
+  arrange(false)
+  local prior=#chat
+  -- Neither the rival's red glass nor a convoy on the next site qualifies.
+  groups.research[1]=piece('Blue Magnifying Glass',10,-11-6.2)
+  Campaign.checkAchievements()
+  groups.research[1]=glass
+  groups.campaign[1]=piece('Supply convoy',3.72,-2.03+1.45)
+  Campaign.checkAchievements()
+  assert(not options.achievements and #chat==prior and lookups==0)
+  groups.campaign[1]=convoy
+  glass.held_by_color='Blue'
+  Campaign.checkAchievements()
+  glass.held_by_color=nil
+  convoy.isSmoothMoving=function()return true end
+  Campaign.checkAchievements()
+  convoy.isSmoothMoving=function()return false end
+  assert(not options.achievements and #chat==prior and lookups==0)
+  Campaign.checkAchievements()
+  Campaign.checkAchievements()
+  Campaign.startGuide(false)
+  Campaign.checkAchievements()
+  assert(options.achievements['2210'] and not options.achievements['2111'])
+  assert(awards==1 and lookups==1 and #chat==prior+1)
+  assert(chat[#chat]=='Fated Confrontation earned! Scepter of Kar-Kal is on top of your deck.')
+  arrange(false)
+  Campaign.setAchievement(3,false)
+  Campaign.checkAchievements()
+  assert(options.achievements['2210']==false and lookups==1)
+  arrange(false)
+  Campaign.checkAchievements(true)
+  assert(options.achievements['2210'] and lookups==1)
+  -- Already taken, wrong card, held card or moving reward. Preserve the mark.
+  local other=piece('Other card',25,-5)
+  other.getGMNotes=function()return {id='2111'} end
+  for _,state in ipairs({'absent','other','held','moving'}) do
+   arrange(false)
+   available=state=='absent' and {} or {state=='other' and other or scepter}
+   scepter.held_by_color=state=='held' and 'Blue' or nil
+   scepter.isSmoothMoving=function()return state=='moving' end
+   prior=#chat
+   Campaign.checkAchievements()
+   Campaign.checkAchievements()
+   assert(options.achievements['2210'] and awards==1 and #chat==prior+1)
+   assert(chat[#chat]=='Fated Confrontation earned! Put Scepter of Kar-Kal on top of your deck.')
+  end
+  -- Require both humans and both convoys, allowing either player to gain it.
+  arrange(true)
+  prior=#chat
+  local before=lookups
+  groups.campaign[2]=piece('Supply convoy',12.1,-11+1.45)
+  Campaign.checkAchievements()
+  assert(not options.achievements)
+  groups.research[3]=piece('Green Magnifying Glass',10-2.7,-11+3.1)
+  groups.campaign[2]=piece('Supply convoy',5,-11)
+  Campaign.checkAchievements()
+  assert(not options.achievements)
+  groups.campaign[2]=piece('Supply convoy',12.1,-11+1.45)
+  Campaign.checkAchievements()
+  Campaign.checkAchievements()
+  assert(options.achievements['2210'] and awards==1 and lookups==before and #chat==prior+1)
+  assert(chat[#chat]=="Fated Confrontation earned! Put Scepter of Kar-Kal on top of either player's deck.")
+  SearchLib.atPosition,PlayermatApi.getZonePosition,JSON,facedown=find,zone,decode,down
+  begin(5,false)
+ end
+ -- Ambush the Convoy uses distinct sites and shares one choice across both screens.
+ do
+  local find,zone,decode,down=SearchLib.atPosition,PlayermatApi.getZonePosition,JSON,facedown
+  local flare=piece('Flare Gun',-26,1)
+  local loupe=piece("Jeweler's Loupe",-26,21)
+  local awards,available,rotation,height,recipient,top=0,{flare}
+  flare.getGMNotes=function()return {id='2111',type='Item'} end
+  flare.setRotation=function(r)rotation=r end
+  flare.setPosition=function(p)height=p.y end
+  loupe.getGMNotes=function()return {id='2120',type='Item'} end
+  loupe.setRotation,loupe.setPosition=flare.setRotation,flare.setPosition
+  JSON={decode=function(data)return data end}
+  facedown='down'
+  PlayermatApi.getZonePosition=function(color,name)
+   assert(name=='Deck' and color~='Red')
+   return {owner=color,setAt=function(p,k,value)p[k]=value return p end}
+  end
+  SearchLib.atPosition=function(pos,filter)
+   if filter=='isCard' then
+    if pos.x==-26 and pos.z==21 then return {loupe} end
+    assert(pos.x==-26 and pos.z==1)
+    return available
+   end
+   assert(filter=='isCardOrDeck')
+   return {{getBounds=function()return {center={y=2},size={y=1}} end,
+    putObject=function(card)
+     assert((card==flare or card==loupe) and rotation=='down' and height>2.5)
+     awards,recipient,top=awards+1,pos.owner,card
+    end}}
+  end
+  local function click(who,id)
+   local fn,arg=attrs[id].onClick:match('^(%a+)%((%d+)%)$')
+   _G[fn](Player[who],arg,id)
+  end
+  Campaign.checkAchievements()
+  assert(not options.achievements and awards==0) -- two markers on the same site
+  table.insert(markers,piece('Fear',10,-11))
+  Campaign.checkAchievements()
+  Campaign.checkAchievements()
+  assert(options.achievements['2111'] and awards==1 and recipient=='Blue' and not attrs.flareGunChoice.active)
+  assert(chat[#chat]=='Ambush the Convoy earned! Flare Gun is on top of your deck.')
+  begin(5,false)
+  Campaign.checkAchievements(true)
+  assert(options.achievements['2111'] and awards==1)
+  begin(5,false)
+  Campaign.setAchievement(2,false)
+  Campaign.checkAchievements()
+  assert(options.achievements['2111']==false and awards==1)
+  begin(5,false)
+  flare.held_by_color='Blue'
+  Campaign.checkAchievements()
+  flare.held_by_color=nil
+  assert(awards==1 and chat[#chat]:find('Ambush the Convoy earned! Put Flare Gun',1,true)==1)
+
+  begin(5,true)
+  MAIN_BOARD_DATA.base.lvl2={{pos=Vector(-17,2,5)},{pos=Vector(-10,2,5)}}
+  table.insert(markers,piece('Fear',-17,5))
+  Campaign.checkAchievements()
+  assert(not options.achievements and not attrs.flareGunChoice.active)
+  table.insert(markers,piece('Fear',-10,5))
+  for seat,color in ipairs({'Blue','Green'}) do
+   local prior=#chat
+   Campaign.checkAchievements()
+   Campaign.checkAchievements()
+   assert(options.achievements['2111'] and options.flareGunPending and #chat==prior+1)
+   assert(attrs.flareGunChoice.active and attrs.flareGunChoice.visibility=='Blue|Green')
+   assert(attrs.flareGunPlayer1.text=='Alex' and attrs.flareGunPlayer2.text=='Sam')
+   assert(chat[#chat]=='Ambush the Convoy earned! Choose who gets Flare Gun.')
+   attrs.flareGunChoice.active=false
+   Campaign.startGuide(false)
+   click('Red','flareGunPlayer1')
+   assert(attrs.flareGunChoice.active and awards==seat)
+   click(seat==1 and 'Green' or 'Blue','flareGunPlayer'..seat)
+   click(color,'flareGunPlayer'..(3-seat))
+   Campaign.startGuide(false)
+   Campaign.checkAchievements()
+   assert(awards==seat+1 and recipient==color and #chat==prior+2)
+   assert(chat[#chat]=="Flare Gun is on top of "..getPlayerName(color).."'s deck.")
+   assert(not options.flareGunPending and not attrs.flareGunChoice.active)
+   begin(5,true)
+  end
+  Campaign.checkAchievements()
+  Campaign.setAchievement(2,false)
+  click('Green','flareGunPlayer2')
+  assert(not attrs.flareGunChoice.active and awards==3 and not options.flareGunPending)
+  begin(5,true)
+  Campaign.checkAchievements()
+  click('Blue','flareGunClose')
+  assert(not attrs.flareGunChoice.active and awards==3 and options.achievements['2111'])
+  begin(5,true)
+  Campaign.checkAchievements()
+  available={} -- the card was taken by hand while the choice was open
+  click('Blue','flareGunPlayer2')
+  assert(not attrs.flareGunChoice.active and awards==3 and not options.flareGunPending)
+  assert(chat[#chat]=="Put Flare Gun on top of either player's deck.")
+  -- Hotseat can report the same name twice, and either seat can start.
+  begin(5,true)
+  available={flare}
+  Hotseat.campaignTurns,Player.Green.steam_name=true,'Alex'
+  seatedPlayerColors={'Green','Blue','Red'}
+  Campaign.startGuide(false)
+  Campaign.checkAchievements()
+  assert(attrs.flareGunPlayer1.text=='Alex (Green)' and attrs.flareGunPlayer2.text=='Alex (Blue)')
+  click('Blue','flareGunPlayer1')
+  assert(recipient=='Green' and awards==4 and not attrs.flareGunChoice.active)
+  Hotseat.campaignTurns,Player.Green.steam_name=false,'Sam'
+
+  -- Drive actual market purchases through the guide, the placement callback,
+  -- the one-second delay and the same recipient buttons as Flare Gun.
+  do
+"""+part('function Campaign.recordItemPurchase(', '-- i goes from 1 to 6')+"""
+   local originalGet,originalTime,actor,loaded=getObjectFromGUID,Wait.time,Hotseat.actor,doneLoading
+   local placed,timer,timeout,kind
+   local market=piece('Journal',0,0)
+   market.getGMNotes=function()return {type=kind,cost=3} end
+   market.getGUID=function()return 'market' end
+   doneLoading,tableY=true,1
+   Hotseat.actor=function(c)return c end
+   function drawCardFromPosition()return market end
+   function getObjectFromGUID()
+    return {getQuantity=function()return 3 end,takeObject=function()end,getPosition=function()return {0,2,0} end}
+   end
+   function trashObject()end
+   Wait.time=function(fn,seconds)
+    if seconds==1 then assert(not timer) timer=fn
+    elseif seconds==4 then timeout=fn
+    else fn() end
+   end
+   DeckLib={placeOrMergeIntoDeck=function(card,p,r,below,shuffle,interrupt,onPlaced)
+    assert(card==market and not timer)
+    if kind=='Item' then assert(p.owner=='Blue' and below) else assert(not below) end
+    placed=onPlaced
+   end}
+   local savedMarkers=markers
+   markers={}
+   PLAYER_VARS.Blue.resourceBags={c='coins',s='compasses'}
+   local function complete(coop,cardType,take)
+    begin(5,coop)
+    options.marketCount,options.playerBoards=coop and 11 or 5,{}
+    placed,timer,timeout,kind=nil,nil,nil,cardType
+    local prior=#chat
+    buyFromMarket('Blue',{},not take,6)
+    Campaign.checkAchievements()
+    assert(options.marketCount==(coop and 12 or 6) and options.achievements['2120'])
+    assert(not timer and not attrs.loupeChoice.active)
+    if take then
+     assert(not placed and not options.loupeDelivery and #chat==prior+1)
+     assert(chat[#chat]:find("Big Spender earned! Put Jeweler's Loupe on top of ",1,true))
+    else
+     assert(#chat==prior and placed and options.loupeDelivery)
+     placed()
+     assert(timer and #chat==prior and not attrs.loupeChoice.active)
+    end
+   end
+   complete(false,'Item')
+   assert(awards==4)
+   timer()
+   timer()
+   timeout()
+   Campaign.checkAchievements()
+   assert(awards==5 and recipient=='Blue' and top==loupe and not options.loupeDelivery)
+   assert(chat[#chat]=="Big Spender earned! Jeweler's Loupe is on top of your deck.")
+   complete(false,'Artifact')
+   -- Reload between purchase and delivery, after the original timer is lost.
+   timer=nil
+   Campaign.startGuide(false)
+   timer()
+   assert(awards==6 and recipient=='Blue' and top==loupe)
+   complete(false,'Item')
+   adjustPurchaseCount(Player.Blue,nil,'guideBlueRow1Less')
+   timer()
+   assert(awards==6 and not options.loupeDelivery and options.marketCount==5)
+   complete(false,'Item')
+   loupe.held_by_color='Blue'
+   timer()
+   loupe.held_by_color=nil
+   assert(awards==6 and chat[#chat]=="Big Spender earned! Put Jeweler's Loupe on top of your deck.")
+   for _,coop in ipairs({false,true}) do complete(coop,'Item',true) end
+
+   complete(true,'Item')
+   timer()
+   assert(awards==6 and chat[#chat]=="Big Spender earned! Choose who gets Jeweler's Loupe.")
+   assert(options.loupePending and attrs.loupeChoice.active and attrs.loupeChoice.visibility=='Blue|Green')
+   assert(attrs.loupeTitle.text=="Who gets Jeweler's Loupe?" and attrs.loupePlayer2.text=='Sam')
+   Campaign.earnedNow(2,Campaign.flareGunPosition())
+   attrs.loupeChoice.active=false
+   Campaign.startGuide(false)
+   assert(attrs.flareGunChoice.active and attrs.loupeChoice.active)
+   assert(attrs.flareGunChoice.offsetXY~=attrs.loupeChoice.offsetXY)
+   click('Red','loupePlayer1')
+   click('Blue','loupePlayer2')
+   click('Green','loupePlayer1')
+   assert(awards==7 and recipient=='Green' and top==loupe and not options.loupePending)
+   assert(chat[#chat]=="Jeweler's Loupe is on top of Sam's deck.")
+   assert(attrs.flareGunChoice.active and not attrs.loupeChoice.active)
+   click('Green','flareGunPlayer1')
+   assert(awards==8 and recipient=='Blue' and top==flare)
+   complete(true,'Artifact')
+   timer()
+   click('Green','loupePlayer1')
+   assert(awards==9 and recipient=='Blue' and top==loupe)
+   complete(true,'Item')
+   timer()
+   Campaign.setAchievement(1,false)
+   click('Green','loupePlayer2')
+   assert(awards==9 and not attrs.loupeChoice.active and not options.loupePending)
+   -- An item that never settles gets a single manual fallback. Late callbacks
+   -- must not move the Loupe or present a second choice.
+   begin(5,false)
+   options.marketCount,options.playerBoards=5,{}
+   timer,timeout,kind=nil,nil,'Item'
+   buyFromMarket('Blue',{},true,6)
+   local prior=#chat
+   timeout()
+   placed()
+   timer()
+   assert(awards==9 and #chat==prior+1 and not options.loupeDelivery)
+   assert(chat[#chat]=="Big Spender earned! Put Jeweler's Loupe on top of your deck.")
+   markers=savedMarkers
+   getObjectFromGUID,Wait.time,Hotseat.actor,doneLoading=originalGet,originalTime,actor,loaded
+   print('Big Spender delayed Buy, Take, co-op choices, concurrent rewards, corrections and reload passed')
+  end
+  SearchLib.atPosition,PlayermatApi.getZonePosition,JSON,facedown=find,zone,decode,down
+ end
+ begin(5,false)
  Campaign.checkAchievements()
  assert(options.achievements['2111'])
+ assert(chat[#chat]:find('Ambush the Convoy earned! Put Flare Gun',1,true)==1)
+ print('Ambush the Convoy solo placement, co-op deck choice, reload, manual overrides and duplicate clicks passed')
  begin(6,false)
  groups.campaign={piece('Doctor Havran',10,-5)}
  groups.research={piece('Blue Journal',17,-5)}
@@ -1441,7 +1829,7 @@ end
 local reward
 function deliverRewards(_,_,r) grants=grants+1 reward=r end
 facedown=Vector(0,180,180)
-"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.planeAt','function getSitePawns')+part('function BoardSpaces.campsFlooded()', 'function BoardSpaces.refresh()')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
+"""+titles+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.planeAt','function getSitePawns')+part('function BoardSpaces.campsFlooded()', 'function BoardSpaces.refresh()')+part('function getBoardFuncName','function addSiteButton')+part('  -- camp site buttons','  -- lvl 1 site buttons')+"""
 for _,count in ipairs({4,7}) do
  local owner,removed,awards=nil,false,0
  local markers={}
@@ -1544,7 +1932,7 @@ local soda={isDestroyed=function()return false end,addTag=function(t)tag=t end,r
 local function reward(i,x,z)assert(i==4) return soda end
 function getObjectsWithTag(t) return t==tag and {soda} or {} end
 function broadcastToAll(msg)
- if msg:find('Customer of the Year',1,true) or msg:find("Jeweler's Loupe",1,true) then logs[#logs+1]=msg end
+ if msg:find('Customer of the Year',1,true) or msg:find('Big Spender',1,true) then logs[#logs+1]=msg end
 end
 broadcastToColor=noop
 function getPlayerName(c) return c end
@@ -1598,7 +1986,7 @@ DeckLib={placeOrMergeIntoDeck=function(card,...)
  assert(card==item)
  lib.placeOrMergeIntoDeck({card},...)
 end}
-"""+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function getMetaData(card)','-- i goes from 1 to 6')+part('function isSeated(playerColor)','function listToText')+"""
+"""+titles+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function Campaign.loupePosition()', 'function Campaign.flareGunPosition()')+part('function getMetaData(card)','-- i goes from 1 to 6')+part('function isSeated(playerColor)','function listToText')+"""
 local function buy(c,cost,kind,paid,id)
  md={type=kind or 'Item',cost=cost,id=id}
  settled,merged=false,false
@@ -1656,10 +2044,15 @@ for _,coop in ipairs({false,true}) do
  local target,displayed,earned=coop and 12 or 6,0,0
  logs={}
  Campaign.showProgress=function(i) assert(i==1) displayed=options.marketCount end
- Campaign.earnedNow=function(i)
-  assert(i==1 and options.marketCount==target)
+ local onPlaced=false
+ Campaign.earnedNow=function(i,pos)
+  assert(i==1 and options.marketCount==target and pos[1]==-26 and pos[3]==21)
   earned=earned+1
   Campaign.trackAchievement('2120')
+  return function()
+   assert(not moving and merged and not onPlaced)
+   onPlaced=true
+  end
  end
  buy('Red',3)
  buy('Blue',2)
@@ -1670,7 +2063,7 @@ for _,coop in ipairs({false,true}) do
   if coins<4 then assert(displayed==0 and #logs==0 and not options.marketCount) end
  end
  assert(quantity==0 and options.marketCount==1 and displayed==1 and #logs==1)
- assert(logs[1]:find("Jeweler's Loupe",1,true) and logs[1]:find('1/'..target,1,true))
+ assert(logs[1]:find('Big Spender: 1/'..target..' cards.',1,true))
  for i=2,target-1 do
   buy('Blue',3,'Artifact',false)
   assert(displayed==i and #logs==i and logs[i]:find('takes Test',1,true))
@@ -1678,13 +2071,13 @@ for _,coop in ipairs({false,true}) do
  assert(not options.achievements['2120'] and earned==0)
  quantity=10
  buy(coop and 'Green' or 'Blue',4)
- assert(options.achievements['2120'] and displayed==target and earned==1)
+ assert(options.achievements['2120'] and displayed==target and earned==1 and onPlaced)
  assert(logs[target]:find(target..'/'..target,1,true))
  buy('Blue',3)
  assert(options.marketCount==target and #logs==target and earned==1)
 end
 print('Chapter 1 Soda Pop payments, shared progress, buyer and delayed top placement passed')
-print("Chapter 5 Army Belt purchase, immediate Jeweler's Loupe progress, free Take and shared targets passed")
+print("Chapter 5 Army Belt purchase, immediate Big Spender progress, free Take and shared targets passed")
 """)
 
 # Count loose cards, stacks, and automatic exiles from the same physical pile.
@@ -1696,11 +2089,15 @@ local pile,logs,dest={},0,nil
 SearchLib={atPosition=function(p) assert(p.x==8 and p.z==38) return pile end}
 DeckLib={placeOrMergeIntoDeck=function(o,p) dest=p end}
 PlayermatApi={getZonePosition=function()return Vector(51,2,10) end}
-function printToAll() logs=logs+1 end
+function printToAll(message)
+ assert(message:find('Find Your Courage',1,true)==1)
+ if message:find('earned!',1,true) then assert(message:find('Improvised Weapon',1,true)) end
+ logs=logs+1
+end
 function getCardBoardLocation() return 'reserve' end
 function Campaign.showProgress()end
 JSON={decode=function(s) return {id=s:sub(2),type=s=='{0000' and 'Fear' or 'Starter'} end}
-"""+part('function getVpValue(', 'function findPurpleSiteActionCard(')+part('function getMetaData(card)', '-- Chapter 1 shares')+part('function Campaign.trackAchievement', '-- Chapter 2 begins')+part('local function weaponCards(', 'function returnToBottom(')+"""
+"""+titles+part('function getVpValue(', 'function findPurpleSiteActionCard(')+part('function getMetaData(card)', '-- Chapter 1 shares')+part('function Campaign.trackAchievement', '-- Chapter 2 begins')+part('local function weaponCards(', 'function returnToBottom(')+"""
 local function card(id,x)
  return {type='Card',getGMNotes=function()return '{'..id end,getName=function()return '' end,
          getPosition=function()return Vector(x or 0,2,10)end,isSmoothMoving=function()return false end}
@@ -1827,7 +2224,7 @@ function getObjectFromGUID(id)
 end
 function calculateScores(preview)
  if preview then previews=previews+1 return end
- if options.tideLossRound then
+ if options.chapterLossRound then
   assert(roundReady and not setupInProgress and Campaign.lastRound()==round)
   losses=losses+1
   return
@@ -1916,7 +2313,7 @@ local function lose(who)
  local before,w=losses,returned
  if round==5 then b.label='confirm' calculateScoresButton(zone,'Blue')
  else nextRoundButton(nil,'Blue') end
- assert(options.tideLossRound==round and losses==before+1 and returned==w+1)
+ assert(options.chapterLossRound==round and losses==before+1 and returned==w+1)
  local joined=table.concat(logs)
  assert(joined:find('Chapter 4 lost (-10)',1,true) and joined:find('caught '..who,1,true) and tiles==6)
  assert(not joined:find('The tide rose',1,true))
