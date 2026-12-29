@@ -1898,7 +1898,7 @@ end
 function beginCampaignTurn(c)assert(c=='Blue') started=true end
 local tent={isDestroyed=function()return false end,setAngularVelocity=noop}
 function getTent(c) if c=='Blue' then return tent end end
-""" + part('local pendingTentResets', 'local function roundComplete()') + part(
+""" + part('local function rivalPawns()', 'function setupStartingResources()') + part('local pendingTentResets', 'local function roundComplete()') + part(
  'local NOT_IN_DECK_TAGS', 'function nextRoundButton(') + part(
  'local function nextCampaignSeat(', 'function Hotseat.restoreTurnOrder(') + part(
  'local function finishRivalTurn()', 'function rivalHandleSpiderTempleAction()') + """
@@ -2159,12 +2159,14 @@ local function attemptMove(_,pos)
   pieces.pawn={pawn}
   return pawn
 end
-local Hotseat={actor=same}
+local Hotseat={actor=same,lastDraw=noop}
 local function isSeated()return true end
 local pawnY=2.3
 local function broadcastToColor()end
 local function broadcastToAll()end
-local function deliverRewards()return false end
+local faceup,facedown='up','down'
+local RESOURCE_LABELS={j='jewel'}
+local getPlayerName,gainResource,listToText=same,noop,table.concat
 local SearchLib={atPosition=function()return {} end}
 function SearchLib.inArea(spot,_,size,filter)
   assert(filter=='isPawn' and spot.y==pawnY)
@@ -2177,20 +2179,40 @@ function SearchLib.inArea(spot,_,size,filter)
   return pawns
 end
 local DECK_ZONE_GUIDS={sites1='one',sites2='two',guardians='guardian'}
-local empty
-local function placeCardFromZone(zone)
-  if empty then return nil end
-  if zone=='guardian' then guardians=guardians+1 else placed=placed+1 end
-  return {setLock=noop}
+local empty,loose,rewards,siteDraw,guardianDraw
+local function getObjectFromGUID(zone)
+  if empty then return {getObjects=function()return {}end} end
+  local card={type='Card',getGMNotes=function()return rewards end}
+  function card.setLock(value)card.locked=value end
+  local function draw(p,r,smooth)
+    card.pos,card.rot,card.smooth=p,r,smooth
+    if zone=='guardian' then
+      assert(siteDraw.locked and siteDraw.smooth==false and siteDraw.rot==faceup)
+      assert(p.y>siteDraw.pos.y+0.3 and p.x==siteDraw.pos.x)
+      assert(math.abs(p.z-siteDraw.pos.z-SITE_OFFSETS.guardian.z)<0.001)
+      guardians,guardianDraw=guardians+1,card
+    else
+      placed,siteDraw=placed+1,card
+    end
+    return card
+  end
+  function card.setRotation(r)card.rot=r end
+  function card.setPosition(p)draw(p,card.rot,false)end
+  function card.setPositionSmooth(p)draw(p,card.rot,true)end
+  local deck={type='Deck',takeObject=function(args)
+    return draw(args.position,args.rotation,args.smooth)
+  end}
+  return {getObjects=function()return {loose and card or deck}end}
 end
 vec.__index={setAt=function(v,k,n) v[k]=n return v end,copy=function(v)return Vector(v.x,v.y,v.z)end}
 """ + part('MAIN_BOARD_DATA ', 'solo                        = {') + part(
     'function getBoardData(', '-- Only cards placed by campaign setup') + part(
     'function BoardSpaces.availablePawn(', 'function attemptMove(') + part(
-    'function getSitePawns(', 'function placeCardFromZone(') + part(
-    'function getBoardFuncName()', 'function convertGlobalPosToBoard(') + """
+    'TEXT_REWARDS = {', 'local function getRivalButtonZone(') + part(
+    'function getSitePawns(', 'function convertGlobalPosToBoard(') + """
 for state=1,4 do
   pieces,options={},{board=state}
+  loose,rewards=false,'j'
   moves,placed,guardians=0,0,0
   setupInProgress=true
   createBoardButtons(board)
@@ -2283,7 +2305,20 @@ for state=1,4 do
   assert(not hidden(1) and hidden(12) and hidden(16) and hidden(18) and hidden(19) and hidden(36))
   assert(not hidden(39) and not hidden(40) and buttons[47].label=='Take / Buy')
   click(39)
-  assert(placed==3 and guardians==1 and hidden(39) and hidden(40))
+  assert(placed==3 and guardians==1 and hidden(39) and hidden(40) and siteDraw.smooth)
+  -- Level II: gold assistant is a pending choice. A jewel alone resolves automatically.
+  for i=3,4 do
+    loose=(state%2==0)
+    rewards=i==4 and 'jz' or 'j'
+    pieces.pawn={piece(data.lvl2[i].pos+SITE_OFFSETS.spotLvl2)}
+    BoardSpaces.refresh()
+    local both=37+3*(i-1)
+    assert(not hidden(both))
+    click(both)
+    click(both)
+    assert(placed==i+1 and guardians==i-1 and hidden(both))
+    assert(not guardianDraw.locked and guardianDraw.rot==(i==4 and facedown or faceup))
+  end
 end
 -- Stale clicks, normal refresh, and recreating the UI all respect the flooded camps.
 do

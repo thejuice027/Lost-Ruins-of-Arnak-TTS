@@ -40,15 +40,25 @@ Start each chapter from the original table. Choose **Setup Campaign** with one o
 
 To resume a campaign, paste the code from chat into the field under the player names on **Chapter 1** and click **Load Code**. You can also load it from **Custom Chapter Settings** in Chapters 2 through 6. Review the chapter, difficulty, seats, leaders, and rewards. Click **Done** to close the settings, then **Continue** to start.
 
+In Chapters Two and Four, place each rescued assistant in an assistant slot on a player board. The game remembers Flat cap, Striped shirt, Goggles and Safari hat even if an assistant is later replaced. Review the checked boxes before confirming your campaign code.
+
 If you use a paper campaign sheet, enter earlier rewards and rescued assistants in **Custom Chapter Settings**. Separate plot numbers with commas. Older plot cards go into the market decks. Cards earned in the last chapter start under the chosen player's deck.
 
-Final scoring fills in your chapter score and announces the result. Review the score, goal and achievements before confirming. A loss counts as accepted if you continue. To try again, reload the chapter instead. In solo, check that the Chapter One goal is marked if you won. This adds **Notes on Guardians** to the item deck from Chapter Two onward (campaign book, p. 13). Only co-op lists the card as a cliff reward. The sheet records plot numbers under the chapter that earned them. Click **Confirm** once you finish, then copy the code from chat before leaving the table.
+Final scoring fills in your chapter score and announces the result. Review the score, goal and achievements before confirming. A loss counts as accepted if you continue. To try again, reload the chapter instead. In solo, check that the Chapter One goal is marked if you won. This adds **Notes on Guardians** to the item deck from Chapter Two onward (campaign book, p. 13). Only co-op lists the card as a cliff reward. The sheet records plot numbers under the chapter that earned them. In Chapters 1 through 5, click **Confirm** and copy the code from chat before leaving the table. After Chapter 6, select **Campaign Overview** on the scoreboard to review all six results, achievements and the campaign total. No continuation code is needed.
 
 Chapter One uses four Fear tokens in solo or seven in co-op as repair markers. While repairs remain, click either **+** at Camp Compass. Choose **1 coin + 2 compasses** or **1 free item** using the buttons that appear on the board just below the camp. The original tile offers 2 compasses without the coin. For a free item, left-click **Take / Buy** above the item you want. Either choice removes one marker. **Cancel** leaves the marker and archaeologist in place. On the final repair you also get **Repaired Plane** on top of your draw deck. The temporary site is removed and both spaces go back to giving 2 compasses.
 
 For **Customer of the Year** in Chapter One, right-click **Take / Buy** to pay for items. Chat tracks the coins spent this session until you reach 7 in solo or 14 together in co-op. The buyer who reaches or passes the target gets **Soda Pop** on top of their draw deck. For an item bought by hand with the Baroness's **Special Delivery**, use **+** on the Achievements tab once per coin spent. If a manual adjustment reaches the target, follow the instructions in chat to claim the reward.
 
-In Chapter Two, digging at a site with a supply card puts it on top of your deck. In Chapter Four, each player chooses a starting assistant from the available piles. The five camp blockers serve as wave markers. Chapter Six uses encounters only for completed story paths. Leave the paths blank if you completed none.
+For **Climb to the Summit** in Chapter One, put the 6- or 11-point temple tile you researched in your player area. Each player needs one in co-op. The game marks the achievement and puts **Owl Idol** on top of your deck in solo. In co-op, choose whose deck gets it.
+
+In Chapter Two, digging at a site with a supply card puts it on top of your deck. **Search Everywhere** awards **Radio Transceiver** one second after the last encounter leaves the stack. **Beastrider** awards **Saddle** for 3 guardians in solo or 6 in co-op. **Chart the Path** awards **Map to the Temple** for 2 idols in solo (including slotted idols) or 3 unslotted idols in co-op. Rewards go on top of your deck automatically in solo. In co-op, either player can choose the recipient.
+
+In Chapter Three, **Find Your Courage** awards **Improvised Weapon** after 6 Fear in solo or 12 in co-op. After one second, the game separates the cards even if they merged into a deck. Regular Fear returns to the Fear deck. **Hidden Fear** counts and goes to exile. **Pack of Guardians** awards **Wicker Cart** for 4 unused guardian boons in solo or 8 in co-op. **Artifact Expertise** awards **Spectacles** for 5 artifacts in play at once in solo or 10 in co-op.
+
+In Chapter Four, each player chooses a starting assistant from the available piles. The five camp blockers serve as wave markers. **Explore the Temple** awards **Dinghy** one second after the last encounter leaves the stack. **Lairs in the Deep** awards **Guardian's Blessing** for 4 guardians in solo or 8 in co-op, including spent boons. **Swift Rescue** awards **Mantle of Dusk** when Kutil reaches the temple by the end of Round IV. Both Kutil figures must arrive in co-op.
+
+All Chapter Three and Four achievement cards go on top of your deck automatically in solo. In co-op, either player can choose which deck receives each reward.
 
 Use **+** or drop your archaeologist on the site's worker space to take its encounter into your hand. Resolve the card according to the chapter rules. In Chapter Three, move the last guardian off the tunnel to collect the encounter.
 
@@ -65,5 +75,19 @@ The route goes right across the bottom row, through the hidden Waterfall site, l
 Right-click **Take / Buy** to buy a card and automatically move one convoy in that column back one space. The fifth card covers the hidden site. A convoy cannot retreat from its starting site. If both convoys qualify on different sites, a public chat message asks the buyer to move one of them back by hand. If they share a site, one moves automatically.
 
 If a convoy can retreat in a card's column, everyone sees a reminder when you left-click **Take**, pick up the card, or deal it directly to a hand. This covers the Baroness's Special Delivery. Only pickup reminders have a 10-second cooldown. Move one convoy back one space by hand if you buy or gain the card. Guardian boon pushbacks also stay manual. The next Dig uses each figure's current site.
+
+### Chapter Six
+
+**Knowledge of the Terrain** reads the completed paths from your campaign code. If you use a paper sheet, mark your progress under **Custom Chapter Settings** → **Story paths** before you click **Continue**. Each completed path puts its encounter on the matching level I site. Partial and blank paths leave a face-down idol there instead.
+
+At the start of Rounds II and III, the game deals a face-up guardian from Havran's stack to each discovered level I or II site without one. It then removes that round's Fear tile from the card row. The Round III reminder stays in place through Round II.
+
+**The Ceremony of the White Tree** keeps Havran's magnifying glass on the first temple space. Research and Overcome move his figure and guardian stack down a row. Once he reaches the lower chamber, those actions place Fear according to the arrow. Place your idols in separate slots. Placing an idol on Fear adds two Fear cards to your play area only once per slot, even in co-op. If Havran places Fear under an existing idol, that slot costs nothing.
+
+The fourth Fear tile triggers the lower confrontation. Both chambers require one idol in solo or two in co-op. If you survive, Havran takes an artifact for each guardian he has above your team's total. He moves to the upper chamber and loses green Research. New sites get no guardians.
+
+Overcome the face-up guardians beside the track in any order. Move each defeated guardian to your area to reveal another. Wait until all are gone before researching past the lower chamber. The game puts red Research last in Round V and checks the upper chamber on Havran's final action. If you stop him, finish the round.
+
+### Campaign turns
 
 Use **End Turn** in the active player's play area. In co-op Hotseat, you can also use the on-screen **End Turn** button. Either button switches the hand to the next active player. The rival goes last in round one, and the starting marker rotates among all participants, including the rival. To pass for the round, flip your tent before ending your turn. **Setup Round** appears once all human players have passed and the rival has finished. Use the campaign book for accepted-loss penalties, encounter choices, chapter events, special rival effects, achievements, and final campaign scoring.
