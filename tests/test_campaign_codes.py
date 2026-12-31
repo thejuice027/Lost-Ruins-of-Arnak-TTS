@@ -37,8 +37,10 @@ function broadcastToAll(m) table.insert(messages,m) end
 function printToAll(m) table.insert(chat,m) end
 function startLuaCoroutine(g,n) assert(_G[n]()==1) end
 Wait={frames=function(fn) fn() end,condition=function(fn,ready) assert(ready()) fn() end}
-local xml={}
+local xml,art={},{}
 UI={
+ getCustomAssets=function()return art end,
+ setCustomAssets=function(list)art=list end,
  setAttribute=function(id,k,v) assert(attrs[id],id) attrs[id][k]=v end,
  getAttribute=function(id,k) return attrs[id][k] end,
  getXmlTable=function()return xml end,
@@ -56,9 +58,13 @@ function register(list)
   if node.children then register(node.children) end
  end
 end
-"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('local assistantSlots =', 'function BoardSpaces.addAssistantSlots(')+part('local function watchEncounterReward(', 'function onLoad(saveState)')+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function getMetaData(card)','-- Chapter 1 shares')+part('local function weaponCards(', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(_, value, _)','function menuStartSolo()')+"""
-local page=leaderSetupPage(xml)
+"""+part('local manualLeaderNames','local BASIC_LEADERS')+part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID ')+part('local assistantSlots =', 'function BoardSpaces.addAssistantSlots(')+part('local function watchEncounterReward(', 'function onLoad(saveState)')+part('function Campaign.putOnDeck','-- Chapter 2 begins')+part('function getMetaData(card)','-- Chapter 1 shares')+part('local function weaponCards(', 'function Campaign.weaponDropped(')+part('local SETUP_LABEL_COLOR','function createGlobalXml')+part('function clickSetupIdol','-- MARK: SETUP')+part('local function ownsManualSeat','function prepareLeaderSelectionCoroutine')+part('function menuStart(player, value, _)','function menuStartSolo()')+"""
+-- Exercise the picker, editor, and all six chapters in the same fixture.
+local page=leaderSetupPage()
+Campaign.history(xml)
+Campaign.guideControls(xml)
 table.insert(xml,page)
+table.insert(xml,SetupParts.loadingBackdrop('previewBackdrop'))
 table.insert(xml,Scoreboard.panel())
 register(xml)
 do
@@ -192,7 +198,19 @@ do
      Campaign.startGuide(true)
      assert(attrs.guideBlueRow4Body.text==hint)
     end
-    if n==1 then assert(attrs.guideBlueRow2Body.text:find(coop and '2 boots' or '1 boot')) end
+    if n==1 then
+     local cost=coop and 'every 2 sites discovered and 2 boot icons. You can split the cost.' or 'each site discovered and 1 boot icon.'
+     assert(attrs.guideBlueRow2Body.text:find('for '..cost,1,true))
+     assert(attrs.guideBlueRow3Label.text=='Fog controls' and attrs.guideBlueRow3Body.text:find('row 6'))
+     assert(attrs.guideBlueRow5Label.text=='At the cliff')
+     if mode~='Normal' then assert(attrs.guideBlueRow6Label.text==mode) end
+    end
+    if n==1 or n==2 then
+     local row=n==1 and 3 or (mode=='Normal' and 5 or 6)
+     local hint=attrs['guideBlueRow'..row..'Body'].text
+     assert(hint:find('Left-click',1,true) and hint:find('Right-click',1,true) and hint:find('discard bag'),hint)
+     if n==2 then assert(hint:find('rescue')) end
+    end
     for tab=1,4 do
      local attr=attrs['guideBlueTab'..tab]
      assert(attr.text and attr.onClick=='showChapterRules('..tab..')')
@@ -363,12 +381,15 @@ end
 showManualChoices()
 assert(selectedLeader('Blue')=='Random' and selectedLeader('Green')=='Random')
 assert(pickers.manualChoiceBlue.children[12].value=='Random')
-assert(attrs.continueMenu.width==1600 and attrs.continueMenu.height==684)
+assert(attrs.continueMenu.width==820 and attrs.continueMenu.height==450)
+assert(attrs.continueMenuPaper.height==444 and attrs.continueMenuBorder.height==450)
+assert(attrs.randomHint.active and not attrs.manualBlueStarters.interactable)
+assert(attrs.manualBlueBoard.text=='Base board' and attrs.manualBlueAid.text=='Turn guide')
 Campaign.layout()
 assert(attrs.historyButton.active and attrs.plotSeatFrame.active)
-assert(attrs.continueMenuTitle.text=='Choose Chapter' and attrs.historyButton.text=='Custom Chapter Settings')
-assert(attrs.chapterChoiceFrame.offsetXY=='20 -104' and attrs.chapterModeFrame.offsetXY=='416 -104')
-assert(attrs.manualRowGreen.offsetXY=='0 -252' and attrs.manualRowBlue.offsetXY=='0 -200' and attrs.historyButton.offsetXY=='-20 94')
+assert(attrs.continueMenuTitle.text=='Campaign Setup' and attrs.historyButton.text=='Custom Chapter Settings')
+assert(attrs.chapterChoiceFrame.offsetXY=='20 -96' and attrs.chapterModeFrame.offsetXY=='416 -96')
+assert(attrs.manualRowGreen.offsetXY=='0 -236' and attrs.manualRowBlue.offsetXY=='0 -178' and attrs.historyButton.offsetXY=='-20 82')
 assert(attrs.loadCode.active and not attrs.loadCode.interactable and not attrs.generateCode.active)
 for _,n in ipairs({1,3,4,5,6,2}) do
  campaignSetting(nil,'Chapter '..n,'chapterChoice')
@@ -432,7 +453,14 @@ end
 for _,entry in ipairs(Campaign.earned) do checkBox('earned'..entry[1]) end
 for _,id in ipairs({'earnedTitle','plotLabel','pastLabel','newLabel','pastPlotsFrame','newPlotsFrame',
  'plotSeatFrame','recipientLabel','rescueLabel','rescue1','rescue2','rescue3','rescue4','codeTitle',
- 'campaignCodeFrame','codeHint','openStoryMap','closeCode','loadCode'}) do checkBox(id) end
+ 'campaignCodeFrame','codeHint','storyProgress','openStoryMap','closeCode','loadCode'}) do checkBox(id) end
+assert(attrs.openStoryMap.text=='Story Paths' and attrs.storyProgress.text=='0 of 8 story paths complete')
+-- The review moves Story Paths into the Load Code slot. Check it against every
+-- visible field, including the last row of rewards in a two-player finale.
+Campaign.setupHistoryFooter(true)
+for _,id in ipairs({'codeTitle','campaignCodeFrame','codeHint','loadCode','openStoryMap','storyProgress'}) do boxes[id]=nil end
+checkBox('storyProgress')
+checkBox('openStoryMap')
 Campaign.historyLayout(2)
 assert(attrs.closeCode.onClick=='campaignCodeDone' and attrs.loadCode.onClick=='loadCampaignCode')
 showCampaignHistory()
@@ -452,8 +480,33 @@ for _,id in ipairs({'pastPlots','newPlots'}) do
  campaignSetting(nil,'',id)
  assert(hint.active)
 end
+-- Keep Back usable if the full-resolution campaign sheet is still loading.
+do
+ local setAssets,wait=UI.setCustomAssets,Wait.condition
+ local finish
+ UI.setCustomAssets=function(list) setAssets(list) UI.loading=true end
+ Wait.condition=function(fn,ready)
+   if ready() then fn() else finish=fn end
+ end
+ toggleStoryMap()
+ assert(UI.loading and finish and attrs.storyMap.active and not attrs.storySheetArt.active)
+ toggleStoryMap()
+ assert(not attrs.storyMap.active and attrs.historyContent.active)
+ UI.setCustomAssets,Wait.condition,UI.loading=setAssets,wait,false
+ finish()
+ assert(not attrs.storyMap.active and attrs.storySheetArt.active and not attrs.sheetCover.active)
+end
 toggleStoryMap()
 assert(attrs.storyMap.active and not attrs.continueMenu.active and not attrs.historyContent.active and attrs.storyMap.rectAlignment=='MiddleCenter')
+-- Progress follows the map without changing the button caption.
+do
+ local route={'m1','m2','mp','m4','mh','m6'}
+ for _,key in ipairs(route) do markStoryPath(nil,nil,'pathMark_'..key) end
+ assert(attrs.storyProgress.text=='1 of 8 story paths complete' and attrs.openStoryMap.text=='Story Paths')
+ Time.time=Time.time+0.5
+ for i=#route,1,-1 do markStoryPath(nil,nil,'pathMark_'..route[i]) end
+ assert(attrs.storyProgress.text=='0 of 8 story paths complete')
+end
 -- Manual scores other than -10 check the goal. Only removing the goal forces -10.
 do
  local count=#chat
@@ -526,7 +579,8 @@ do
  getLocalIdolSlotPositions=noPieces
  RESEARCH_TRACK_DATA={[5]={rows={{z=4},{z=1},{z=-3},{z=-7},{z=-11},{z=-18}}},[6]={site1pos={10,2,-11}}}
  local function piece(name,x,z,tag)
-  return {type='Card',getName=function()return name end,getPosition=function()return Vector(x,2,z)end,
+  return {type='Card',setLock=function() end,isDestroyed=function()return false end,
+    getName=function()return name end,getPosition=function()return Vector(x,2,z)end,
     isSmoothMoving=function() return false end,hasTag=function(t)return tag==t end}
  end
  groups.campaign={piece('Professor Kutil',9,6),piece('Professor Kutil',12,6)}
@@ -875,7 +929,7 @@ do
    card=piece(id,x,z)
    card.getGMNotes=function()return {id=id} end
    card.setRotation=function(r)assert(r==facedown) end
-   card.setPosition=function(p)assert(p.y>2.5) end
+   card.setPositionSmooth=function(p,collide)assert(collide==false and p.y>2.5) end
    SearchLib.atPosition=function(p,filter)
     if filter=='isCard' then
      assert(p.x==x and p.z==z)
@@ -884,7 +938,7 @@ do
     assert(filter=='isCardOrDeck')
     if p.x==8 and p.z==38 then return {} end
     assert(p.owner=='Blue' or p.owner=='Green')
-    return {{getBounds=function()return {center={y=2},size={y=1}} end,
+    return {{isDestroyed=function()return false end,getBounds=function()return {center={y=2},size={y=1}} end,
      putObject=function(c)
       assert(c==card and not locked and not tagged)
       awards,recipient=awards+1,p.owner
@@ -1072,7 +1126,7 @@ do
       obj.getGMNotes=function()return {id=hidden and '1024' or '0000',type=hidden and 'Starter' or 'Fear'}end
       obj.isDestroyed=function()return false end
       obj.setRotation=function(rot)assert(rot==(hidden and 'side' or 'up')) end
-      obj.setPosition=function()remove(obj) end
+      obj.setPositionSmooth=function(_,collide)assert(collide==false) remove(obj) end
       return obj
      end
      local function stack(list)
@@ -1088,7 +1142,7 @@ do
       end
       deck.isDestroyed=function()return false end
       deck.setRotation=function(rot)assert(rot=='up')end
-      deck.setPosition=function()remove(deck)end
+      deck.setPositionSmooth=function(_,collide)assert(collide==false) remove(deck)end
       deck.takeObject=function(args)
        local obj=table.remove(list,args.index+1)
        if #list==1 then remove(deck) table.insert(items,list[1]) end
@@ -1243,9 +1297,9 @@ do
   local scepter=piece('Scepter of Kar-Kal',25,-5)
   scepter.getGMNotes=function()return {id='2210',type='Artifact'} end
   scepter.setRotation=function(r)rotation=r end
-  scepter.setPosition=function(p)height=p.y end
+  scepter.setPositionSmooth=function(p,collide)assert(collide==false) height=p.y end
   local available={scepter}
-  local deck={getBounds=function()return {center={y=2},size={y=1}} end,
+  local deck={isDestroyed=function()return false end,getBounds=function()return {center={y=2},size={y=1}} end,
    putObject=function(card)
     assert(card==scepter and rotation=='down' and height>2.5)
     awards=awards+1
@@ -1343,9 +1397,9 @@ do
   local awards,available,rotation,height,recipient,top=0,{flare}
   flare.getGMNotes=function()return {id='2111',type='Item'} end
   flare.setRotation=function(r)rotation=r end
-  flare.setPosition=function(p)height=p.y end
+  flare.setPositionSmooth=function(p,collide)assert(collide==false) height=p.y end
   loupe.getGMNotes=function()return {id='2120',type='Item'} end
-  loupe.setRotation,loupe.setPosition=flare.setRotation,flare.setPosition
+  loupe.setRotation,loupe.setPositionSmooth=flare.setRotation,flare.setPositionSmooth
   JSON={decode=function(data)return data end}
   facedown='down'
   PlayermatApi.getZonePosition=function(color,name)
@@ -1359,7 +1413,7 @@ do
     return available
    end
    assert(filter=='isCardOrDeck')
-   return {{getBounds=function()return {center={y=2},size={y=1}} end,
+   return {{isDestroyed=function()return false end,getBounds=function()return {center={y=2},size={y=1}} end,
     putObject=function(card)
      assert((card==flare or card==loupe) and rotation=='down' and height>2.5)
      awards,recipient,top=awards+1,pos.owner,card
@@ -1649,25 +1703,63 @@ doneLoading=true
 Campaign.clearCode()
 Campaign.layout()
 assert(attrs.chapterCodeFrame.active and not attrs.historyButton.active and not attrs.historyPanel.active)
+assert(attrs.chapterCodeFrame.offsetXY=='-20 82' and attrs.chapterCodeFrame.width==578)
 assert(attrs.manualContinueBlue.text=='Continue')
+local function checkLoadingCode(click,button,backdrop)
+ local frames,nextFrame=Wait.frames
+ Wait.frames=function(fn) assert(not nextFrame) nextFrame=fn end
+ click()
+ click()
+ assert(nextFrame and button.text=='Loading...' and backdrop.active)
+ assert(attrs.openStoryMap.text=='Story Paths' and attrs.manualContinueGreen.text~='Loading...')
+ Wait.frames=frames
+ local history,restore=SetupParts.withHistory
+ SetupParts.withHistory=function(done) restore=done end
+ nextFrame()
+ SetupParts.withHistory=history
+ if restore then
+  assert(button.text=='Loading...' and backdrop.active and setupInProgress)
+  assert(button==attrs.loadCode and attrs.historyPanel.active or button==attrs.manualContinueBlue and attrs.continueMenu.active)
+  restore()
+ end
+ assert(button.text~='Loading...' and not backdrop.active and not SetupParts.pendingPreview)
+end
 local before=#messages
 editCampaignCode(nil,code..'Q','chapterCode')
 assert(#messages==before and attrs.manualContinueBlue.text=='Load Code' and attrs.manualContinueGreen.text=='Load Code')
-menuStart(nil,'4')
+checkLoadingCode(function() menuStart(Player.Blue,'4') end,attrs.manualContinueBlue,attrs.previewBackdrop)
+assert(attrs.manualContinueBlue.text=='Load Code')
 assert(not attrs.historyPanel.active and #messages==before+1 and messages[#messages]:match('Invalid code'))
 assert(options.chapter==1 and Player.Blue.steam_name=='Sam' and Campaign.code==code..'Q')
 editCampaignCode(nil,' ','chapterCode')
 assert(attrs.manualContinueGreen.text=='Continue')
 editCampaignCode(nil,code,'chapterCode')
-menuStart(nil,'4')
+checkLoadingCode(function() menuStart(Player.Blue,'4') end,attrs.manualContinueBlue,attrs.previewBackdrop)
 assert(attrs.historyPanel.active and attrs.campaignCode.text=='' and attrs.chapterCode.text=='' and Campaign.code=='')
 assert(attrs.manualContinueBlue.text=='Continue' and attrs.manualContinueGreen.text=='Continue')
-assert(not attrs.chapterCodeFrame.active and attrs.historyButton.active and attrs.loadCode.active)
+assert(not attrs.chapterCodeFrame.active and attrs.historyButton.active)
+local function checkReview(review)
+ for _,id in ipairs({'codeTitle','campaignCodeFrame','codeHint','loadCode'}) do
+  assert(attrs[id].active==not review,id)
+ end
+ assert(attrs.openStoryMap.active and attrs.openStoryMap.text=='Story Paths' and attrs.storyProgress.active)
+ assert((attrs.openStoryMap.offsetXY==attrs.loadCode.offsetXY)==review)
+end
+checkReview(true)
+toggleStoryMap()
+assert(attrs.storyMap.active)
+toggleStoryMap()
+assert(attrs.historyContent.active)
+checkReview(true)
 assert(not attrs.pastPlotsHint.active and not attrs.newPlotsHint.active)
 assert(attrs.pastPlots.text=='13, 21' and attrs.newPlots.text=='36, 18' and checkToggle('rescue3'))
 assert(checkToggle('earned2118') and checkToggle('earned2112') and not attrs.loadCode.interactable)
 campaignCodeDone()
 assert(not attrs.historyPanel.active and not setupInProgress)
+showCampaignHistory()
+checkReview(false)
+assert(not attrs.loadCode.interactable and attrs.campaignCode.text=='' and checkToggle('rescue3'))
+campaignCodeDone()
 print('Menu order, inline Load Code, error handling and editable review passed')
 assert(options.chapter==3 and options.chapterMode=='Student' and Player.Blue.steam_name=='Alex' and Player.Green.steam_name=='Sam')
 assert(boards.Blue.getStateId()==11 and boards.Green.getStateId()==11)
@@ -1675,6 +1767,11 @@ assert(selectedLeader('Blue')=='Prospector' and selectedLeader('Green')=='Falcon
 assert(manualLeaders.Blue==9 and manualLeaders.Green==2)
 assert(Campaign.readHistory(3) and options.unlocked['2112'] and options.unlocked['2213'] and options.unlocked['2102'] and options.plotCards[1]=='2121' and options.plotCards[2]=='2211')
 assert(options.plotSeat=='Green' and options.rescued[1]=='b22096')
+-- The order of these portraits also determines the rescue bits in existing codes.
+for i,portrait in ipairs({{'51ad0d','Cartographer'}, {'edfd74','Tough Guy'}, {'b22096','Rich Captain'}, {'8e4638','Safari Lady'}}) do
+ assert(Campaign.rescued[i][1]==portrait[1] and attrs['rescue'..i..'Label'].text==portrait[2])
+end
+assert(checkToggle('rescue3'))
 assert(messages[#messages]:find('Loaded Chapter 3',1,true))
 assert(tonumber(attrs.chapterChoice.value)==2 and tonumber(attrs.chapterMode.value)==1)
 print('Co-op seat swap, leader restore and setup readback passed')
@@ -1709,11 +1806,18 @@ for count=1,2 do
      menuStart(nil,'4')
     else
      showCampaignHistory()
+     checkReview(false)
      editCampaignCode(nil,saved,'campaignCode')
      assert(attrs.loadCode.interactable and attrs.manualContinueBlue.text=='Continue')
      loadCampaignCode()
     end
     assert(attrs.historyPanel.active==(n>1) and options.chapter==n and options.chapterMode==mode)
+    if n>1 then
+     checkReview(true)
+     local count=0
+     for _ in pairs(Campaign.completedPaths(payload.storyMarks)) do count=count+1 end
+     assert(attrs.storyProgress.text==count..' of 8 story paths complete')
+    end
     assert(attrs.manualContinueBlue.text=='Continue')
     campaignCodeDone()
     assert(not attrs.historyPanel.active and options.chapter==n and options.chapterMode==mode)
@@ -1732,8 +1836,11 @@ do
  local prior=#chat
  Player.Green.seated=false
  showCampaignHistory()
+ editCampaignCode(nil,'bad!','campaignCode')
+ checkLoadingCode(loadCampaignCode,attrs.loadCode,attrs.historyBackdrop)
+ assert(attrs.historyPanel.active and attrs.historyContent.active and Campaign.code=='bad!' and attrs.loadCode.interactable)
  editCampaignCode(nil,'48_3WsjCo9lGOwl8l','campaignCode')
- loadCampaignCode()
+ checkLoadingCode(loadCampaignCode,attrs.loadCode,attrs.historyBackdrop)
  campaignCodeDone()
  assert(options.chapter==4 and Campaign.readHistory(4))
  assert(options.sheet[3].score=='-8' and options.sheet[3].checks==2)
@@ -1784,11 +1891,11 @@ options.campaign=false
 showManualChoices()
 for _,choice in ipairs(pickers.manualChoiceBlue.children) do assert(choice.value~='Random') end
 assert(attrs.continueMenuTitle.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
-assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -107' and attrs.manualRowGreen.offsetXY=='0 -159')
+assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -97' and attrs.manualRowGreen.offsetXY=='0 -155')
 options.campaign=true
 Player.Green.seated=false
 showManualChoices()
-assert(attrs.chapterChoiceFrame.offsetXY=='20 -104' and attrs.chapterModeFrame.offsetXY=='416 -104')
+assert(attrs.chapterChoiceFrame.offsetXY=='20 -96' and attrs.chapterModeFrame.offsetXY=='416 -96')
 showCampaignHistory()
 editCampaignCode(nil,'24_8TI047BU','campaignCode')
 loadCampaignCode()
@@ -2293,10 +2400,12 @@ for _,count in ipairs({4,7}) do
  local site={hasTag=function(t)return t=='site1'end,getGMNotes=function()return count==4 and 'cssv' or 'ssi' end,
   destruct=function()assert(not removed) removed=true end}
  local plane={hasTag=function()return false end,getName=function()return 'Repaired Plane'end,
-  setLock=function(lock)assert(not lock)end,setRotation=function(r)assert(r==facedown)end,
-  setPosition=function(p)assert(p.y>1.6) awards=awards+1 end}
+  setLock=noop,setRotation=function(r)assert(r==facedown)end,
+  isDestroyed=function()return false end,isSmoothMoving=function()return false end,
+  setPositionSmooth=function(p,collide)assert(collide==false and p.y>1.6) awards=awards+1 end}
+ Wait={condition=function(done,ready) assert(ready()) done() end}
  local decked=false
- local deck={getBounds=function()return {center={y=2},size={y=1}} end,
+ local deck={isDestroyed=function()return false end,getBounds=function()return {center={y=2},size={y=1}} end,
   putObject=function(c)assert(c==plane) decked=true end}
  PlayermatApi={getZonePosition=function(c,z)assert(z=='Deck') owner=c return Vector(10,1.6,0)end}
  SearchLib={atPosition=function(_,filter)
@@ -2381,7 +2490,8 @@ local logs,quantity,md,tag,owner,stack,awards
 local finishMove,deliver,settled,moving,merged
 local soda={isDestroyed=function()return false end,addTag=function(t)tag=t end,removeTag=function(t)assert(t==tag) tag=nil end,
  setRotation=function(r)assert(r==facedown)end,
- setPosition=function(pos)awards=awards+1 end}
+ setLock=noop,isSmoothMoving=function()return moving end,
+ setPositionSmooth=function(pos,collide)assert(collide==false) moving=true awards=awards+1 end}
 local function reward(i,x,z)assert(i==4) return soda end
 function getObjectsWithTag(t) return t==tag and {soda} or {} end
 function broadcastToAll(msg)
@@ -2451,7 +2561,14 @@ local function buy(c,cost,kind,paid,id)
   finishMove=nil
   assert(awards==prior)
   settled=true
-  if deliver then deliver() deliver=nil end
+  if deliver then
+   deliver()
+   deliver=nil
+   assert(moving and finishMove and stack~='topped' and Campaign.incoming[c]==1)
+   finishMove()
+   assert(Campaign.incoming[c]==0)
+   finishMove=nil
+  end
  end
 end
 for _,coop in ipairs({false,true}) do
@@ -2582,13 +2699,66 @@ for _,humans in ipairs({1,2}) do
  before=logs
  Campaign.checkWeapon()
  exile(card('0000'),'Blue')
- assert(dest=='reserve' and logs==before)
+ assert(dest.x==51 and logs==before)
+ exile(card('0000',51),'Blue')
+ assert(dest=='reserve')
  options.chapter=2
  options.weaponComplete=nil
  exile(card('0000'),'Blue')
+ assert(dest.x==51)
+ exile(card('0000',51),'Blue')
  assert(dest=='reserve')
 end
 print('Chapter 3 manual Fear stacks, auto exile, Hidden Fear, rituals and thresholds passed')
+
+-- Exercise the Exile menu for all four standard seats and a shared hotseat.
+local function allowed()return true end
+local function audit()end
+local function subject()return 'card' end
+local active
+local Hotseat={actor=function(c)return active or c end}
+"""+part('function addExileMenu(object)', '-- TTS shares object menus')+"""
+local function chooseExile(c,o)
+ local select
+ o.addContextMenuItem=function(label,fn)assert(label=='Exile') select=fn end
+ o.getTags=function()return {}end
+ addExileMenu(o)
+ assert(select)
+ select(c)
+end
+local seats={Blue=51,Red=-51,Green=52,Yellow=-52}
+local angle
+PlayermatApi.getZonePosition=function(c,k)
+ assert(k=='Ritual' and seats[c])
+ return Vector(seats[c],1.6,10)
+end
+DeckLib.placeOrMergeIntoDeck=function(o,p,r)dest,angle=p,r end
+OTHER_EXILED_SPOT={pos='other'}
+for seat,x in pairs(seats) do
+ options={solo=false,campaign=false,playerBoards={[seat]=6}}
+ for _,id in ipairs({'0000','1024'}) do
+  chooseExile(seat,card(id))
+  assert(dest.x==x and dest.z==10 and angle.y==270 and angle.z==0)
+  chooseExile(seat,card(id,x))
+  assert(dest==(id=='0000' and 'reserve' or 'other'))
+ end
+ chooseExile(seat,card('1013'))
+ assert(dest=='other')
+ exile(card('0000'))
+ assert(dest=='reserve')
+end
+options={solo=true,campaign=false,playerBoards={Blue=6,Green=1,Red=6}}
+chooseExile('Green',card('0000'))
+assert(dest=='reserve')
+chooseExile('Red',card('0000'))
+assert(dest=='reserve')
+active='Blue'
+chooseExile('Green',card('0000'))
+assert(dest.x==51)
+local removed=false
+exile({type='Tile',destruct=function()removed=true end},'Blue')
+assert(removed)
+print('Passed Mystic Fear exile through the menu, all seats, hotseat, ritual spending and automatic cleanup')
 """)
 
 # End-of-round and scoring entry points with the real Snake Temple coordinates.
@@ -2638,7 +2808,7 @@ getRivalDrawStack,checkTentResets,findRivalButton=no,noop,noop
 Hotseat={syncTurnOrder=noop}
 BUTTON_BLOCK_GUID='controls'
 local tile={setLock=function(v) assert(v) end,setRotation=function(r) assert(r==facedown) end,
- setPosition=function(p) assert(p.x==13 and p.z==waves[round]) moves[#moves+1]=p.z end}
+ setPositionSmooth=function(p,collide,fast) assert(collide==false and fast and p.x==13 and p.z==waves[round]) moves[#moves+1]=p.z end}
 function getCardBoardLocation(kind)assert(kind=='Fear')return 'supply' end
 local function piece()
  return {isSmoothMoving=no,isDestroyed=no,setPositionSmooth=function(p)
@@ -2753,8 +2923,8 @@ resolveFearFromGuardians=function() error('continued after tide stop') end
 refillRowCoroutine=function() error('changed the market after tide stop') end
 Player={Blue={getHandObjects=function()return {} end},Green={getHandObjects=function()return {} end},
  Red={getHandObjects=function()return {} end}}
-tile={setLock=noop,setRotation=noop,setPosition=function(p)
- assert(p.z==waves[round])
+tile={setLock=noop,setRotation=noop,setPositionSmooth=function(p,collide,fast)
+ assert(collide==false and fast and p.z==waves[round])
  moves[round]=p.z
 end}
 local function reset(r,blue,green,figures)
@@ -2831,7 +3001,7 @@ end
 local function loose(x)
  local obj={type='Card',is_face_down=true,isSmoothMoving=still,getPosition=function()return Vector(x,2,-5)end}
  obj.setRotation=function(rot)obj.rotation=rot obj.is_face_down=false end
- obj.setPosition=function(p)place(p,obj.rotation) remaining=remaining-1 end
+ obj.setPositionSmooth=function(p,collide,fast)assert(collide==false and fast) place(p,obj.rotation) remaining=remaining-1 end
  return obj
 end
 function getObjectsWithTag(t)return piles[t] or {} end
@@ -2858,7 +3028,7 @@ function spawnObjectData(args)
  stack={type='Deck',is_face_down=true,isSmoothMoving=still,getQuantity=function()return remaining end}
  stack.addTag=function(tag)piles[tag]={stack}end
  stack.takeObject=function(args)
-  assert(remaining>=2 and not args.smooth)
+  assert(remaining>=2 and args.smoothViaHelper)
   place(args.position,args.rotation)
   remaining=remaining-1
   if remaining==1 then
@@ -2881,6 +3051,9 @@ SITE_OFFSETS={guardian=Vector(0,0.05,0.7)}
 RESEARCH_TRACK_DATA={[5]={templePositions={Vector(9,2,6)}}}
 solo={acquiredStuffPositions={templeTileGold={-50,2,9}}}
 Campaign={rewards={[6]={}},storyDecks=noop,sites=function()return true end}
+BoardSpaces={drawSmooth=function(deck,p,rot)
+ return deck.takeObject({position=p,rotation=rot,smoothViaHelper=true})
+end}
 campaignTile,campaignCard=noop,noop
 SearchLib={
  atPosition=function(p,f)assert(f=='isSite')return tiles[p.x] or {}end,

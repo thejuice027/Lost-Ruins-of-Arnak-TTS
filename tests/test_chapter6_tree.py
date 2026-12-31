@@ -139,7 +139,11 @@ local function piece(id,tag,p)
   local o={type='Card',pos=p,getGUID=function()return id end,hasTag=function(t)return t==tag end,
     isDestroyed=still,isSmoothMoving=still,getName=function()return id end}
   o.getPosition=function()return o.pos end
-  o.setPosition=function(v)o.pos=v end
+  o.setPosition=function(v)assert(tag~='campaign' and tag~='guardian') o.pos=v end
+  o.setPositionSmooth=function(v,collide,fast)
+    assert(collide==false and fast and (tag=='campaign' or tag=='guardian'))
+    o.pos=v
+  end
   o.setRotation=function(rot)o.is_face_down=rot==facedown end
   objects[id]=o
   return o
@@ -218,6 +222,9 @@ local function actionDeck()
   end
   return deck
 end
+function BoardSpaces.drawSmooth(deck,p,rot)
+  return deck.takeObject({position=p,rotation=rot,smoothViaHelper=true})
+end
 local function start(coop,count)
   options={campaign=true,chapter=6,researchTrack=5,whiteTree={row=1},objectives=0}
   soloStatus={}
@@ -228,9 +235,18 @@ local function start(coop,count)
   zone=piece('guardianZone','zone',Vector(16,2,12))
   stack=piece('stack','guardian',zone.pos)
   stack.type='Deck'
+  local frames=0
+  stack.isSmoothMoving=function()return frames>0 end
+  local slide=stack.setPositionSmooth
+  stack.setPositionSmooth=function(...)
+    slide(...)
+    frames=3
+  end
+  wait=function()frames=math.max(0,frames-1) end
+  zone.setPosition=function(p)assert(frames==0) zone.pos=p end
   stack.getQuantity=function()return remaining end
   stack.takeObject=function(args)
-    assert(remaining>1 and args.rotation==faceup and args.smooth==false)
+    assert(remaining>1 and args.rotation==faceup and args.smoothViaHelper)
     remaining=remaining-1
     draws=draws+1
     local card=piece('guard'..draws,'guardian',args.position)

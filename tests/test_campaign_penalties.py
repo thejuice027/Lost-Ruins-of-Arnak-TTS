@@ -24,6 +24,7 @@ RESEARCH_TRACK_DATA=(function()
 """ + (src / 'ResearchTrackData.ttslua').read_text(encoding='utf8') + """
 end)()
 """ + part('  local function checked(bits,row)', '  function Campaign.pathMap()') +
+    part('function Campaign.slideToPile(', 'function Campaign.putCardOnTop(') +
     part('function Campaign.chapter()', 'function setupCampaignMisc()') +
     part('function scoreUncoveredIdolSlots(', 'function toggleScoreboardButton(') +
     part('function Campaign.putOnDeck(', '-- Chapter 2 begins') +
@@ -51,6 +52,129 @@ options={campaign=true,chapter=2,researchTrack=2,sheet={}}
 assert(Campaign.chapter() and fog==0)
 options.sheet[1]=loss
 assert(Campaign.chapter() and fog==1)
+
+do
+ local lookup=getObjectFromGUID
+ local moves,buttons,moving,locked=0,{},false,false
+ local pos=Vector(13.5,1.9,-18.7)
+ local trackY,discarded,missing,warning,finish=1.51
+ local function alive()return false end
+ local track={isDestroyed=alive,getBounds=function()
+  return {center=Vector(14.05,trackY,-5.28),size=Vector(12,.1,40)}
+ end}
+ function getObjectByTag(tag)assert(tag=='ResearchTrack') return track end
+ local tile={getGUID=function()return '3d25c6' end,isDestroyed=alive,
+  getButtons=function()return buttons end,createButton=function(b) buttons[#buttons+1]=b end,
+  clearButtons=function()buttons={} end,getScale=function()return Vector(.92,1,.92) end,
+  getVisualBoundsNormalized=function()return {size=Vector(11,.05,3),offset=Vector(0,.002,0)} end,
+  getPosition=function()return pos end,setPosition=function(p)pos=p end,
+  isSmoothMoving=function()return moving end,setLock=function(v)locked=v end,
+  setPositionSmooth=function(p,collide,fast)
+   assert(locked and not moving and collide==false and fast==(p.x>21))
+   moves,pos,moving=moves+1,p,true
+   return true
+  end}
+ function getObjectFromGUID(id)assert(id=='3d25c6') if not discarded then return tile end end
+ function getObjectsWithAllTags(tags)
+  local seat=tags[2]
+  assert(tags[1]=='Trash' and (seat=='Blue' or seat=='Green'))
+  if missing then return {} end
+  return {{isDestroyed=alive,getPosition=function()return Vector(34.6,1.637,seat=='Blue' and 33 or -8) end,
+   putObject=function(o)
+    assert(o==tile and not locked and not moving and #buttons==0 and not discarded)
+    discarded=seat
+   end}}
+ end
+ function broadcastToColor(msg,c) assert(msg:find('discard bag')) warning=c end
+ function isSeated(c)return c=='Blue' or c=='Green' or c=='Red' end
+ Hotseat={actor=function(c)return c end}
+ Wait={condition=function(done,ready)
+  if ready() then done() else
+   assert(not finish)
+   finish=function() assert(ready()) finish=nil done() end
+  end
+ end}
+ round,doneLoading=1,true
+ for _,opt in ipairs({{campaign=true,chapter=4},{campaign=true,chapter=2,sheet={}},{chapter=1}}) do
+  options=opt
+  Campaign.installFog()
+  assert(#buttons==0 and not locked)
+ end
+ local function checkLayer()
+  local top=trackY+.05
+  local face=pos.y+.025+.002
+  local button=pos.y+buttons[1].position[2]
+  assert(locked and face>top and face<button and button<top+.01)
+ end
+ options={campaign=true,chapter=1,researchTrack=1}
+ track.loading_custom=true
+ Campaign.installFog()
+ assert(#buttons==0)
+ track.loading_custom=false
+ finish()
+ Campaign.installFog()
+ assert(#buttons==1 and buttons[1].label=='' and buttons[1].color[4]==0 and options.fogRow==2)
+ checkLayer()
+ local click=_G[buttons[1].click_function]
+ click(tile,'Blue',true)
+ click(tile,'Red',false)
+ click(tile,'Grey',false)
+ assert(moves==0)
+ local function move(back,row,z)
+  local count=moves
+  click(tile,'Blue',back)
+  click(tile,'Blue',back)
+  assert(moves==count+1 and options.fogRow==row and pos.z==z)
+  moving=false
+  checkLayer()
+ end
+ move(false,3,-14.25)
+ move(false,4,-9.83)
+ move(true,3,-14.25)
+ -- Reload a saved destination even if the physical move hadn't finished.
+ buttons,pos={},Vector(13.5,2,-13)
+ Campaign.installFog()
+ assert(pos.z==-14.25 and #buttons==1)
+ checkLayer()
+ move(false,4,-9.83)
+ move(false,5,-5.71)
+ move(false,6,-1.65)
+ missing=true
+ click(tile,'Blue',false)
+ assert(warning=='Blue' and options.fogRow==6 and moves==6 and #buttons==1)
+ missing=false
+ click(tile,'Blue',false)
+ assert(moving and not discarded and #buttons==0 and options.fogRow==7 and pos.z==33)
+ moving=false
+ finish()
+ click(tile,'Blue',true)
+ Campaign.installFog()
+ assert(discarded=='Blue' and moves==7 and #buttons==0 and not options.fogDiscardColor)
+ -- A legacy save with the tile parked off the board has no clicking seat.
+ discarded,buttons,pos=nil,{},Vector(28,1.7,0)
+ Campaign.installFog()
+ assert(not discarded and not locked and #buttons==0)
+ options={campaign=true,chapter=2,researchTrack=2,sheet={[1]=loss}}
+ trackY,pos=1.58,Vector(13.16,2,-19.26)
+ Campaign.installFog()
+ checkLayer()
+ move(false,3,-15.03)
+ move(true,2,-19.26)
+ move(false,3,-15.03)
+ Hotseat.actor=function(c)return 'Green' end
+ click(tile,'Blue',false)
+ assert(options.fogRow==4 and pos.z==-8 and moving and not discarded)
+ -- Save mid-slide and reload under a different seat.
+ moving,finish=false,nil
+ Hotseat.actor=function(c)return c end
+ Campaign.installFog()
+ assert(moving and pos.z==-8)
+ moving=false
+ finish()
+ assert(discarded=='Green' and not options.fogDiscardColor)
+ getObjectFromGUID=lookup
+end
+print('Passed fog clicks, track height, reload, correction, player discard, penalty and tide isolation')
 
 local actions,advances,finished=0,0,0
 local deck={is_face_down=true}

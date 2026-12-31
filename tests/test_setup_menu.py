@@ -2,11 +2,20 @@
 import json
 from pathlib import Path
 from lupa.lua52 import LuaRuntime
-s = (Path(__file__).resolve().parents[1] / 'src/Global.ttslua').read_text(encoding='utf8')
+root = Path(__file__).resolve().parents[1]
+# The save's initial registry loads before createGlobalXml can filter stale entries.
+initial = json.loads((root / 'modsettings/CustomUIAssets.json').read_text(encoding='utf8'))
+startup_art = {asset['Name']: asset['URL'] for asset in initial}
+assert set(startup_art) == {'arnak-solo-splash', 'arnakExile', 'arnakSetupIdol', 'arnakFonts'}
+assert len(initial) == len(set(startup_art.values())) == 4
+assert next(asset for asset in initial if asset['Name'] == 'arnakFonts')['Type'] == 1
+assert startup_art['arnakFonts'].startswith('https://')
+s = (root / 'src/Global.ttslua').read_text(encoding='utf8')
 def part(a,b):
     i = s.index(a)
     return s[i:s.index(b,i)]
 lua=LuaRuntime()
+lua.globals().startupArt = lua.table_from(startup_art)
 setup = ''.join([
     part('STARTER_DECK_DATA ', 'RESOURCE_LABELS '),
     part('DECK_ZONE_GUIDS ', 'BUTTON_BLOCK_GUID '),
@@ -14,8 +23,8 @@ setup = ''.join([
     part('local function readCardExpansions()', 'function optionOverride()'),
     part('local function regularLeaderPool()', '-- Deck setup uses'),
     part('local function addBasicLeaderStates(', '-- Campaign codes. Keep the order'),
-    part('function SetupParts.prepareManualBoards()', 'function menuStart(_,'),
-    part('function menuStart(_,','function drawPlayAreas()'),
+    part('function SetupParts.prepareManualBoards()', 'function menuStart(player,'),
+    part('function menuStart(player,','function drawPlayAreas()'),
     part('function setupDecks()', 'local hotseatCoverSteamId'),
     part('function setupMiscThings()', '  -- distribute blocking') + 'end\n',
     part('local function placeSetupIdol(', 'function setupBoard()'),
@@ -35,6 +44,7 @@ local function run(f) f() end
 local function noop() end
 Wait={frames=run,condition=run,time=run}
 Hotseat={refresh=noop}
+Campaign.installFog=noop
 drawPlayAreas,setupButtons,createBoardButtons,addAssistantCycleMenu=noop,noop,noop,noop
 getObjects=function()return{}end
 local a,clicks,xml
@@ -155,7 +165,7 @@ local function checkTranslucent(fill,color,x,y)
   end
 end
 local function checkSplash(panel)
-  if not panel.attributes.active then assert(#panel.children==0) return end
+  if not panel.attributes.active and #panel.children==0 then return end
   local parts=panel.children
   checkWindowCorners(parts[1],'#000000FF',20)
   checkWindowCorners(parts[2],'#F3B94EFF',17)
@@ -167,6 +177,7 @@ local function checkSplash(panel)
   assert(box.attributes.color=='clear' and fill.attributes.color=='clear')
   assert(box.attributes.width==w and box.attributes.height==h)
   assert(label.id=='SplashCredits' and label.width==438 and label.height==170 and label.fontSize==17)
+  assert(label.fontStyle=='Bold')
   local x,y=box.attributes.offsetXY:match('^(%S+) (%S+)$')
   local dx,dy=(label.offsetXY or '0 0'):match('^(%S+) (%S+)$')
   assert(tonumber(x)+tonumber(dx)==200 and tonumber(y)+tonumber(dy)==-259)
@@ -196,7 +207,6 @@ end
 local framed={optionsMenu=true,continueMenu=true,historyPaper=true,soloMenu=true,scoreboard=true}
 for _,color in ipairs(COLOR_LIST) do
   framed['leaderDraft'..color]=true
-  framed['leaderDraft'..color..'Aid']=true
   framed['guide'..color..'Frame']=true
 end
 local function register(nodes,parent)
@@ -240,21 +250,28 @@ local function register(nodes,parent)
     register(node.children,at.id)
   end
 end
-local images,assetBatches,xmlReads={},0,0
+local images,assetBatches,xmlReads,xmlWrites={},0,0,0
+local function replaceAssets(assets)
+  assetBatches=assetBatches+1
+  images={}
+  for _,asset in ipairs(assets) do
+    assert(not images[asset.name],asset.name)
+    images[asset.name]=asset.url
+  end
+end
 UI={getCustomAssets=function()
     local assets={}
     for name,url in pairs(images) do assets[#assets+1]={name=name,url=url} end
     return assets
   end,
+  setCustomAssets=replaceAssets,
   getXmlTable=function() xmlReads=xmlReads+1 return xml end,
   setXmlTable=function(roots,assets)
-    if assets then
-      assetBatches=assetBatches+1
-      images={}
-      for _,asset in ipairs(assets) do
-        assert(not images[asset.name],asset.name)
-        images[asset.name]=asset.url
-      end
+    xmlWrites=xmlWrites+1
+    assert(not assets, 'Bind images before constructing the menu')
+    if #roots>1 then
+      assert(images.arnakSetupIdol==startupArt.arnakSetupIdol and images.arnakExile==startupArt.arnakExile)
+      if roots[1].attributes.id=='scoreboard' then assert(images['icon-temple_tiles'] and images['icon-sum']) end
     end
     xml=roots a,clicks,backActions={},{},{} register(roots)
   end,
@@ -264,12 +281,10 @@ UI={getCustomAssets=function()
   end,
   getAttribute=function(id,k) return assert(a[id],id)[k] end}
 """ + setup + """
-local previewBoards
-local sheetReads=0
+local previewBoards,previewGuid,previewName
+local previewReads,sheetReads,missing=0,0,{}
 local function loadMenu(mode)
-  local late=mode=='late'
-  sheetReads=0
-  SetupParts.leaderArt,SetupParts.starterFaces=nil,nil
+  previewReads,sheetReads=0,0
   local guid,name,api,bags=getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS
   local function art(prefix,n) return {CustomImage={ImageURL=prefix..n}} end
   local ref=art('page',1)
@@ -287,16 +302,14 @@ local function loadMenu(mode)
   end
   for _,ids in pairs(STARTER_DECK_DATA) do for _,id in ipairs(ids) do addStarter(id) end end
   for _,leader in pairs(BASIC_LEADERS) do for _,id in ipairs(leader.items) do addStarter(id) end end
-  if mode=='cached' then
-    for i=1,math.floor(#cards/2) do
-      local j=#cards+1-i
-      cards[i],cards[j]=cards[j],cards[i]
-    end
+  getObjectByName=function(name)
+    previewReads=previewReads+1
+    return {getData=function() return art(name,'') end}
   end
-  getObjectByName=function(name) return {getData=function() return art(name,'') end} end
   getObjectFromGUID=function(guid)
     assert(round==0,'No preview lookups when resuming a game')
-    if guid=='4bfea4' and late then late=false return nil end
+    previewReads=previewReads+1
+    if missing[guid] or mode=='late' then return nil end
     if guid=='4bfea4' then sheetReads=sheetReads+1 return {getData=function()return {ContainedObjects=cards} end} end
     assert(guid=='refs')
     return {getData=function()return {ContainedObjects={ref}} end}
@@ -309,20 +322,29 @@ local function loadMenu(mode)
     board.getStateId=function()return state end
     board.setState=function(n)state=n return board end
     board.getData=function()
+      previewReads=previewReads+1
       local d=art('mat',state)
       d.States={}
       for n=1,8 do if n~=state then d.States[n]=art('mat',n) end end
-      d.States[9]=art('base',color)
+      d.States[(color=='Red' or color=='Yellow') and 11 or 9]=art('base',color)
       return d
     end
     boards[color]=board
   end
   PlayermatApi={getPlayermats=function(c)return c and boards[c] or boards end}
-  previewBoards=boards
-  local prior=assetBatches
+  previewBoards,previewGuid,previewName=boards,getObjectFromGUID,getObjectByName
+  local prior,writes=assetBatches,xmlWrites
+  local twoStages=round==0 and not TEST_VARS.hideSplash
   if mode~='cached' then images={unrelated='keep'} end
+  if mode=='stale' then
+    images['arnak-setup-splash']='retired'
+    images.arnakLeaderAid1,images.arnakBaseAid2='page1','Reference - Effects'
+    images.arnakLeaderMatBlue8,images.arnakBaseMatBlue,images.arnakStarterSheet81='mat8','baseBlue','sheet81'
+  end
   local wait,pending=Wait.condition
-  if mode=='slow' then
+  local fromSave=mode=='slow' or mode=='early'
+  if fromSave then
+    for key,url in pairs(startupArt) do images[key]=url end
     doneLoading=false
     UI.loading=true
     Wait.condition=function(fn,ready)
@@ -331,44 +353,80 @@ local function loadMenu(mode)
     end
   end
 """ + part('  createGlobalXml(function()', '  -- This one formatter') + """
-  if mode=='slow' then
-    assert(not doneLoading and pending and images.arnakLeaderAid16 and images.arnakStarterSheet81)
+  if mode=='slow' or mode=='early' then
+    assert(not doneLoading and pending and previewReads==0)
+    assert(#xml==1 and a.SplashScreen.active and not a.optionsMenu and not a.scoreboard)
+    assert(a.SplashCredits.font=='arnakFonts/Expedition Effect' and a.SplashCredits.resizeTextForBestFit)
+    assert(a.SplashCredits.fontStyle=='Bold')
+    assert(not Turns.enable and assetBatches==prior)
+    for key,url in pairs(startupArt) do assert(images[key]==url,key) end
+    for key in pairs(images) do
+      assert(key=='unrelated' or startupArt[key],key)
+    end
+    if mode=='early' then
+      closeSplashScreen()
+      closeSplashScreen()
+      assert(not a.optionsMenu)
+    end
     UI.loading=false
     Wait.condition=wait
     pending()
     assert(doneLoading)
   end
   getObjectFromGUID,getObjectByName,PlayermatApi,BAG_GUIDS=guid,name,api,bags
-  assert(assetBatches==prior+(mode=='cached' and 0 or 1))
-  assert(images.arnakSetupIdol and images.unrelated=='keep')
-  if round==0 then
-    assert(sheetReads==1 and images.arnakStarterSheet273 and images.arnakStarterSheet81)
-    for i=1,16 do assert(images['arnakLeaderAid'..i]=='page'..i) end
-    for _,color in ipairs(COLOR_LIST) do
-      assert(images['arnakBaseMat'..color]=='base'..color)
-      for i=1,8 do assert(images[SetupParts.leaderArt['arnakLeaderMat'..color..i]]=='mat'..i) end
-    end
-    assert(images.arnakBaseAid1 and images.arnakBaseAid2)
+  assert(xmlWrites==writes+(twoStages and 2 or 1))
+  assert(assetBatches==prior+((mode=='cached' or fromSave) and 0 or 1))
+  assert(not images['arnak-setup-splash'] and not images.arnakStorySheet and not images.arnakHandoff1 and not images.arnakHandoff2)
+  if round>0 then
+    assert(images['icon-temple_tiles'] and images['icon-sum'])
+    if not options.campaign then assert(images.arnakJewel) end
+    assert(a.scoreboard and a.openingHotseatCover and not a.optionsMenu and not a.continueMenu)
   else
-    assert(sheetReads==0 and not SetupParts.leaderArt and not SetupParts.starterFaces)
-    assert(not images.arnakLeaderAid1 and not images.arnakStarterSheet273)
+    assert(not images['icon-sum'] and not images.arnakJewel)
+    if images.arnakFonts then
+      assert(a.optionsMenuTitle.font=='arnakFonts/Expedition Title' and a.optionsMenuTitle.fontStyle=='Normal')
+      assert(a.continueMenuTitle.font==a.optionsMenuTitle.font and a.soloMenuTitle.font==a.optionsMenuTitle.font)
+      assert(a.board1Label.font=='arnakFonts/Expedition Effect' and a.manualBlueBoard.font==a.board1Label.font)
+      assert(a.chapterMode.font==a.board1Label.font and a.chapterLabel.font==a.optionsMenuTitle.font)
+      assert(not a.manualNameBlue.font and not a.chapterCode.font and not a.leaderDraftBluePrompt.font)
+    else
+      assert(not a.optionsMenuTitle.font and a.optionsMenuTitle.fontStyle=='Bold' and not a.board1Label.font)
+      if a.SplashCredits then assert(not a.SplashCredits.font) end
+    end
+    assert(not a.historyPanel and not a.scoreboard and not a.guideBlue and not a.motorcycleChoice)
+  end
+  if mode=='early' then assert(not a.SplashScreen.active and a.optionsMenu.active) end
+  assert(images.arnakSetupIdol and images.unrelated=='keep')
+  assert(previewReads==0 and sheetReads==0,'Startup must not scan preview objects')
+  for _,url in pairs(images) do
+    assert(not (url:match('^page') or url:match('^sheet') or url:match('^mat') or
+      url:match('^base') or url:match('^Reference')),url)
   end
 end
 loadMenu('slow')
+-- Attach the optional editor once to inspect the custom settings controls below.
+SetupParts.withHistory(function() assert(a.historyPanel and not a.historyPanel.active) end)
+assert(a.historyPaperTitle.font==a.optionsMenuTitle.font and a.rescueLabel.font==a.optionsMenuTitle.font)
+assert(a.openStoryMap.font==a.board1Label.font and not a.plotSeat.font and not a.sheetPlayer1.font)
 assert(not next(leaderDraftOffers) and not next(leaderDraftPicks))
 assert(a.SplashScreen.active and not a.optionsMenu.active and not Turns.enable)
-assert(a.continueMenu.width==1600 and a.continueMenu.height==684)
-assert(a.leaderBoard.width==780 and a.leaderBoard.height==202)
-assert(a.leaderAid1.width==364 and a.leaderAid2.height==510)
+assert(a.optionsMenu.width==820 and a.optionsMenu.height==480)
+assert(a.continueMenu.width==820 and a.continueMenu.height==390)
+assert(not a.leaderBoardImage and not a.leaderAid1Image and not a.leaderAid2Image)
 assert(a.leaderZoom.width==1600 and not a.leaderZoom.active)
+assert(not a.previewLoading and a.previewBackdrop.color=='#00000080')
 assert(a.optionsMenu.color==a.continueMenu.color and a.optionsMenuTitle.fontSize==a.continueMenuTitle.fontSize)
-for _,page in ipairs({'optionsMenu','continueMenu','historyPaper'}) do
+for _,page in ipairs({'optionsMenu','continueMenu','historyPaper','soloMenu','leaderDraftBlue'}) do
   local title=a[page..'Title']
-  assert(title.rectAlignment=='UpperCenter' and title.offsetXY==(page=='continueMenu' and '-390 -10' or '0 -10') and title.alignment=='MiddleCenter',page)
+  assert(title.rectAlignment=='UpperCenter' and title.offsetXY=='0 -10' and title.alignment=='MiddleCenter',page)
 end
 assert((a.historyPaper.width-a.historyPaperTitle.width)/2 >= a.scenarioNumber.width+62)
 assert(a.manualContinueBlue.width==384 and a.manualContinueBlue.color=='#623820')
-assert(a.chapterCodeFrame.width==780 and a.chapterCodeFrame.height==40)
+assert(a.optionsMenuTitle.color==SETUP_LABEL_COLOR and a.continueMenuTitle.color==SETUP_LABEL_COLOR)
+assert(a.chapterChoiceFrame.color=='#FFFAEF' and a.chapterChoice.arrowColor=='#623820')
+assert(a.manualBlueBoard.color=='#E2BD85' and a.manualBlueAid.color=='#E2BD85')
+assert(a.leaders4.offsetXY=='444 -88' and a.leaders1.offsetXY=='444 -181')
+assert(a.chapterCodeFrame.width==578 and a.chapterCodeFrame.height==40)
 assert(clicks.closeSplashScreen and clicks['menuStart(1)'] and clicks['menuStart(2)'] and not clicks.resetSetupOptions and not clicks.baseGameOnly)
 menuOptions()
 assert(not a.optionsMenu.active)
@@ -437,12 +495,8 @@ do
   local close=a.closeGameSetup
   assert(images.arnakExile:find('5894B3F35E7C067A9BE359F87512C2F9953B2B64'))
   assert(close.onClick=='hideGameSetup' and a.closeSplash.onClick=='closeSplashScreen')
-  assert(a.scoreboardClose.onClick=='closeScoreboard' and a.scoreboardCloseFrame.rectAlignment=='UpperRight')
-  assert(a['scoreLabel-research'].text=='Research' and a.scoreboard.rectAlignment=='MiddleCenter')
-  assert(a.scorePaths.text=='Campaign Paths' and a.scoreCode.text=='Campaign Code')
-  assert(a.scoreRecalculate.onClick=='recalculateFromScores' and not a.scoreRecalculate.active)
   local closeButtons={'closeGameSetup','closeSplash','soloMenuClose','continueMenuClose',
-    'storyMapClose','historyPaperClose','scoreboardClose'}
+    'historyPaperClose'}
   for _,color in ipairs(COLOR_LIST) do
     table.insert(closeButtons,'leaderDraft'..color..'Close')
     assert(not a['leaderDraft'..color..'AidClose'])
@@ -491,9 +545,10 @@ do
   end
   reopen('soloMenu','soloMenuClose')
   reopen('continueMenu','continueMenuClose')
-  assert(not a.leaderZoomClose and clicks['zoomLeaderPreview(close)'])
+  assert(not a.leaderZoomClose and clicks.closeLeaderPreview)
   reopen('historyPanel','historyPaperClose','historyContent')
-  reopen('historyPanel','storyMapClose','storyMap')
+  assert(not a.storyMapClose and not a.storyMapCloseFrame)
+  assert(a.storyMapBack.text=='Back' and a.storyMapBack.onClick=='toggleStoryMap')
   leaderDraftOrder,leaderDraftIndex={'Red','Blue'},2
   reopen('leaderDraftBlue','leaderDraftBlueClose')
   assert(leaderDraftIndex==2)
@@ -515,6 +570,31 @@ click('time1')
 assert(not checkToggle('time1') and checkToggle('staff3'))
 assert(not a.twistedPaths and not a.promos_components and not a.twistedPaths_bonus)
 assert(not a.campaignSites and a.campaignSites_components and not a.campaignSitesHit)
+do
+  local leaders,sites='expeditionLeaders_components','campaignSites_components'
+  assert(a[leaders].offsetXY=='732 -249' and a[sites].offsetXY=='732 -276')
+  assert(a.missingExpedition.offsetXY=='647 -303' and a.missingExpedition_components.offsetXY=='732 -303')
+  local function expect(l,s)
+    assert(checkToggle(leaders)==l and checkToggle(sites)==s)
+    checkIdol(leaders)
+    checkIdol(sites)
+    assert(checkToggle('missingExpedition_components') and checkToggle('missingExpedition'))
+  end
+  click('expeditionLeaders')
+  expect(true,true)
+  click(leaders)
+  expect(false,false)
+  click(leaders)
+  expect(true,false)
+  click(leaders)
+  click(sites)
+  expect(true,true)
+  assert(not checkToggle('expeditionLeaders'))
+  click(sites)
+  expect(true,false)
+  click(sites)
+  click('expeditionLeaders')
+end
 assert(EXPANSION_DECKS.campaignSites.sites1=='408800' and EXPANSION_DECKS.campaignSites.sites2=='10d945')
 assert(not EXPANSION_DECKS.missingExpedition.sites1 and not EXPANSION_DECKS.missingExpedition.sites2)
 for _,id in ipairs(switches) do
@@ -643,10 +723,11 @@ selectOption('campaignSites_components',true)
 verifyPiles()
 assert(#regularLeaderPool()==8)
 options.campaign=false
--- Exercise all card/component mixes, including independent encounter sites.
+-- Exercise every sequence of card/component requests, including linked sites.
 for mask=0,2^#switches-1 do
   for i,id in ipairs(switches) do selectOption(id,math.floor(mask/2^(i-1))%2==1) checkIdol(id) end
   verifyPiles()
+  assert(not options.components.campaignSites or options.components.expeditionLeaders)
   for i=1,4 do
     assert(options.expansions[switches[i]]==checkToggle(switches[i]))
     local key=switches[i+4]:match('^(.-)_components$')
@@ -815,6 +896,129 @@ for count=2,4 do
   end
 end
 print('Passed pile filters, campaign overrides, leader pools, idol counts and 200 randomized solo and multiplayer base games')
+-- A fresh campaign opens straight from setup, without reading or rebuilding the UI.
+do
+  local previous,old=Player,options
+  Player={Blue={seated=true,steam_name='Blue'},Green={},Yellow={},Red={}}
+  options={campaign=true,chapter=1,chapterMode='Normal',expansions={}}
+  for _,coop in ipairs({false,true}) do
+    Player.Green.seated=coop
+    loadMenu('early')
+    local reads,writes,batches=xmlReads,xmlWrites,assetBatches
+    local count,set=0,UI.setAttribute
+    UI.setAttribute=function(...) count=count+1 set(...) end
+    showManualChoices()
+    UI.setAttribute=set
+    assert(a.continueMenu.active and a.manualChoiceBlue.value==11 and a.randomHint.active)
+    assert(not a.historyPanel and not a.scoreboard and not a.guideBlue and not a.motorcycleChoice)
+    assert(xmlReads==reads and xmlWrites==writes and assetBatches==batches and count<60)
+    assert(a.board1Idol.image=='arnakSetupIdol' and a.board1IdolInset.image==a.board1Idol.image)
+    assert(a.promosIdol.image==a.board1Idol.image and images.arnakSetupIdol==startupArt.arnakSetupIdol)
+    if not coop then
+      campaignSetting(nil,'Chapter 3','chapterChoice')
+      assert(not a.historyPanel and a.historyButton.active)
+      assert(Campaign.readHistory(3) and not next(options.rescued) and not next(options.unlocked))
+      pickManualLeader({color='Blue'},'Explorer','manualChoiceBlue')
+      local function settings(firstVisit)
+        local clickSettings=_G[a.historyButton.onClick]
+        local frames,pending=Wait.frames
+        Wait.frames=function(fn) assert(not pending) pending=fn end
+        local function step()
+          local callback=pending
+          pending=nil
+          callback()
+        end
+        local function loading()
+          assert(a.historyButton.text=='Loading...' and a.previewBackdrop.active and not a.previewLoading)
+          assert(a.manualBlueBoard.text=='Board' and a.manualBlueAid.text=='Leader aid')
+          assert(a.manualBlueStarters.text=='Starter cards' and a.manualContinueBlue.text=='Continue')
+          assert(a.continueMenu.active and not (a.historyPanel and a.historyPanel.active))
+        end
+        clickSettings()
+        clickSettings()
+        loading()
+        if firstVisit then assert(not a.historyPanel and xmlWrites==writes) end
+        step()
+        if firstVisit then
+          loading()
+          clickSettings()
+          step()
+        end
+        Wait.frames=frames
+        assert(not pending and a.historyButton.text=='Custom Chapter Settings' and not a.previewBackdrop.active)
+        assert(tonumber(a.manualChoiceBlue.value)==4 and a.chapterChoice.value=='2')
+        assert(a.historyPanel.active and not a.continueMenu.active and a.rescue1.active)
+        assert(xmlWrites==writes+1)
+        -- Leave settings visible during the sheet download, then reuse the image on the next visit.
+        local open=_G[a.openStoryMap.onClick]
+        local oldName=getPlayerName
+        getPlayerName=function(color) return color end
+        Wait.frames=function(fn) assert(not pending) pending=fn end
+        local function pathsLoading()
+          assert(a.openStoryMap.text=='Loading...' and a.historyBackdrop.active)
+          assert(a.historyContent.active and not a.storyMap.active and not a.previewBackdrop.active)
+          assert(a.loadCode.text=='Load Code' and a.closeCode.text=='Done')
+        end
+        if firstVisit then
+          local condition,broadcast,timeout=Wait.condition,broadcastToAll
+          UI.loading=true
+          broadcastToAll=noop
+          Wait.condition=function(_,ready,_,fail) assert(not ready()) timeout=fail end
+          open()
+          step()
+          pathsLoading()
+          timeout()
+          assert(a.openStoryMap.text=='Story Paths' and not a.historyBackdrop.active)
+          assert(a.historyContent.active and not a.storyMap.active and not SetupParts.pendingPreview)
+          UI.loading,Wait.condition,broadcastToAll=false,condition,broadcast
+        end
+        open()
+        pathsLoading()
+        open()
+        step()
+        if firstVisit then
+          pathsLoading()
+          assert(images.arnakStorySheet and not a.storySheetArt.active)
+          step()
+        end
+        getPlayerName,Wait.frames=oldName,frames
+        assert(not pending and a.storyMap.active and a.storySheetArt.active and not a.sheetCover.active)
+        assert(not a.historyBackdrop.active and a.openStoryMap.text=='Story Paths')
+        _G[a.storyMapBack.onClick]()
+        assert(a.historyContent.active and not a.storyMap.active)
+        campaignCodeDone()
+      end
+      settings(true)
+      settings(false)
+    end
+    uiOff()
+  end
+  Player,options=previous,old
+end
+loadMenu('early')
+-- A click after submitting the full UI but before TTS installs it must
+-- still close the splash exactly once, preserving the selected page.
+do
+  local write,condition=UI.setXmlTable,Wait.condition
+  local finish
+  UI.setXmlTable=function(nodes,assets)
+    write(nodes,assets)
+    if #nodes>1 then UI.loading=true end
+  end
+  Wait.condition=function(fn,ready)
+    if ready() then fn() else finish=fn end
+  end
+  local ready=0
+  createGlobalXml(function() ready=ready+1 end)
+  assert(UI.loading and finish and ready==0)
+  closeSplashScreen()
+  assert(not a.optionsMenu.active)
+  UI.loading=false
+  UI.setXmlTable,Wait.condition=write,condition
+  finish()
+  assert(ready==1 and a.optionsMenu.active and not a.SplashScreen.active)
+end
+loadMenu('stale')
 loadMenu('cached')
 closeSplashScreen()
 selectOption('board3',true)
@@ -837,6 +1041,7 @@ closeSplashScreen()
 getOptionsFromUI()
 assert(not options.board and not options.researchTrack and options.leaders=='random' and not options.timeTracking and options.expansions.promos)
 assert(checkToggle('staff3') and a.research2Hit.interactable)
+SetupParts.withHistory(function() assert(a.historyPanel) end)
 manualSeats={Blue=true}
 Campaign.styleHistory(false)
 Campaign.setHistoryVisible(false)
@@ -846,14 +1051,42 @@ assert(not a.continueMenu.active and a.historyPanel.active and a.historyPanel.of
 a.storyMap.active=true
 Campaign.setHistoryVisible(true)
 assert(not a.historyContent.active and a.storyMap.offsetXY=='0 0')
+assert(images.arnakStorySheet and not a.sheetCover.active and a.storySheetArt.active)
+assert(a.storySheetArt.image=='arnakStorySheet' and not images.arnakHandoff1)
+local beforeMap=assetBatches
+Campaign.setHistoryVisible(true,true)
+assert(assetBatches==beforeMap)
 campaignCodeDone()
 assert(a.continueMenu.active and not a.historyPanel.active and not a.storyMap.active)
 manualSeats=nil
 round=1
 soloSetupPending=true
 loadMenu()
-assert(not a.SplashScreen.active and not a.optionsMenu.active and a.soloMenu.active)
+assert(not a.SplashScreen and not a.optionsMenu and a.soloMenu.active)
+  assert(a.scoreboardClose.onClick=='closeScoreboard' and a.scoreboardCloseFrame.rectAlignment=='UpperRight')
+  assert(a['scoreLabel-research'].text=='Research' and a.scoreboard.rectAlignment=='MiddleCenter')
+  assert(a.scorePaths.text=='Campaign Paths' and a.scoreCode.text=='Campaign Code')
+  assert(a.scoreRecalculate.onClick=='recalculateFromScores' and not a.scoreRecalculate.active)
 assert(not a.soloBack.active and a.soloStart.offsetXY=='0 16')
+-- Hotseat can change players while a first-use image is downloading.
+do
+  local pending={}
+  local condition,assets=Wait.condition,UI.setCustomAssets
+  UI.setCustomAssets=function(list) assets(list) UI.loading=true end
+  Wait.condition=function(f,ready)
+    if ready() then f() else table.insert(pending,f) end
+  end
+  SetupParts.showArtwork('openingHotseatArt','arnakHandoff1')
+  assert(not a.openingHotseatArt.active and images.arnakHandoff1 and not images.arnakHandoff2)
+  SetupParts.showArtwork('openingHotseatArt','arnakHandoff2')
+  assert(#pending==2)
+  Wait.condition,UI.setCustomAssets,UI.loading=condition,assets,false
+  pending[1]()
+  assert(not a.openingHotseatArt.active)
+  pending[2]()
+  assert(a.openingHotseatArt.active and a.openingHotseatArt.image=='arnakHandoff2')
+  assert(images.arnakHandoff1 and images.arnakHandoff2 and not images.arnakStorySheet)
+end
 soloSetupPending=false
 round=0
 TEST_VARS.hideSplash=true
@@ -985,9 +1218,103 @@ local function testDraft()
   Player.Red={color='Red',steam_name='Second',steam_id='2'}
   Turns.getTurnOrder=getSeatedPlayers
   Turns.turn_color='Blue'
+  local boards=previewBoards
+  PlayermatApi.getPlayermats=function(c)return c and boards[c] or boards end
+  local guid,name=getObjectFromGUID,getObjectByName
+  getObjectFromGUID,getObjectByName,BAG_GUIDS.leaderRef=previewGuid,previewName,'refs'
+  local function closed()
+    assert(not a.leaderZoom.active and not a.starterPreview.active and not a.previewBackdrop.active)
+  end
+  local function unchanged(fn)
+    local scans,batches=previewReads,assetBatches
+    fn()
+    assert(scans==previewReads and batches==assetBatches,'Automatic preview request')
+    closed()
+  end
+  local function button(which,kind)
+    local row=tonumber(which) and ('leaderDraft'..leaderDraftOrder[leaderDraftIndex]..which) or ('manual'..which)
+    local handler=kind=='Starters' and 'viewStarterCards' or 'viewLeader'..kind
+    local id=row..kind
+    assert(a[id].onClick==handler..'('..which..')',id)
+    return _G[handler],id
+  end
+  -- Each button requests its own URLs only. Registration replaces the entire
+  -- custom asset list, so also verify previous previews and unrelated art survive.
+  local function request(player,which,kind,urls)
+    local wanted={}
+    for _,url in ipairs(urls) do wanted[url]=true end
+    local before,reads,writes,batches=images,xmlReads,xmlWrites,assetBatches
+    for _,url in pairs(before) do wanted[url]=nil end
+    local expected=next(wanted) and 1 or 0
+    local handler,id=button(which,kind)
+    local label,frames,scans=a[id].text,Wait.frames,previewReads
+    local firstFrame
+    Wait.frames=function(fn) assert(not firstFrame) firstFrame=fn end
+    handler(player,which)
+    Wait.frames=frames
+    assert(firstFrame and scans==previewReads and batches==assetBatches)
+    assert(a[id].text=='Loading...' and a.previewBackdrop.active,id)
+    for key,attrs in pairs(a) do
+      assert(key==id or attrs.text~='Loading...',key)
+    end
+    firstFrame()
+    assert(a[id].text==label,id)
+    assert(assetBatches==batches+expected,'Unexpected asset refresh for '..kind)
+    assert(reads==xmlReads and writes==xmlWrites,'Previews must not rebuild the UI')
+    for key,url in pairs(before) do assert(images[key]==url,key) end
+    for key,url in pairs(images) do
+      if not before[key] then
+        assert(wanted[url],'Unexpected/duplicate preview URL '..url)
+        wanted[url]=nil
+      end
+    end
+    assert(not next(wanted))
+    assert(a.previewBackdrop.active and a.previewBackdrop.raycastTarget)
+    local back=kind=='Starters' and a.starterPreviewBack or a.leaderZoomBack
+    assert(back.onClick=='closeLeaderPreview')
+    assert(back.text==(options.campaign and 'Back to Campaign Setup' or 'Back to Leaders'))
+    assert(a[tonumber(which) and 'leaderDraft'..leaderDraftOrder[leaderDraftIndex] or 'continueMenu'].active)
+  end
+  local function close()
+    assert(clicks.closeLeaderPreview)
+    closeLeaderPreview()
+    closed()
+    assert(a[leaderDraftIndex and 'leaderDraft'..leaderDraftOrder[leaderDraftIndex] or 'continueMenu'].active)
+  end
+  local function checkBoard(player,which,color,state)
+    local url=state>=1 and state<=8 and 'mat'..state or 'base'..color
+    request(player,which,'Board',{url})
+    assert(a.leaderZoom.active and not a.starterPreview.active)
+    local img=a.leaderBoardLarge
+    assert(img.active and img.preserveAspect and images[img.image]==url)
+    assert(not a.leaderAid1Large.active and not a.leaderAid2Large.active)
+    assert(a.leaderZoomSurface.height==a.leaderZoom.height and a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
+    -- The matte has extra transparent padding on the side facing away from the table.
+    local printed=(state<1 or state>8) and 766 or (state<=5 and 979 or 1270)
+    local blank=(1270-printed)*img.width/1270
+    local sign=(color=='Red' or color=='Yellow') and -1 or 1
+    assert(math.abs(tonumber(img.offsetXY:match('^%S+'))-sign*blank/2)<=1)
+    assert(math.abs(img.width-1270*img.height/328)<=3)
+    assert(img.width-blank<=a.leaderZoom.width and img.height<a.leaderZoom.height)
+    close()
+  end
+  local function checkAid(player,which,state)
+    local urls=state>=1 and state<=8 and {'page'..(2*state-1),'page'..(2*state)} or
+      {'Reference - Turn','Reference - Effects'}
+    request(player,which,'Aid',urls)
+    assert(a.leaderZoom.active and not a.starterPreview.active and not a.leaderBoardLarge.active)
+    assert(a.leaderZoomSurface.height==a.leaderZoom.height and a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
+    for i,url in ipairs(urls) do
+      local img=a['leaderAid'..i..'Large']
+      assert(img.active and img.preserveAspect and images[img.image]==url)
+    end
+    close()
+  end
   local function checkStarters(player,which,ids)
-    viewStarterCards(player,which)
-    assert(a.starterPreview.active and clicks['viewStarterCards(close)'])
+    local urls={'sheet276'}
+    for _,id in ipairs(ids) do if id=='1019' then urls[2]='sheet81' end end
+    request(player,which,'Starters',urls)
+    assert(a.starterPreview.active and not a.leaderZoom.active)
     assert(not a.starterPreviewClose and #ids==4)
     for i,id in ipairs(ids) do
       local slot=a['starterSlot'..i]
@@ -1002,29 +1329,26 @@ local function testDraft()
         assert(image.offsetXY==(-376*(cell%10)-3)..' '..(526*math.floor(cell/10)+3))
       end
     end
-    viewStarterCards(player,'close')
-    assert(not a.starterPreview.active)
+    close()
   end
-  local boards=previewBoards
-  PlayermatApi.getPlayermats=function(c)return c and boards[c] or boards end
-  local startupBatches=assetBatches
   local function prepare(resuming)
     assert(launched=='prepareLeaderDraftCoroutine')
-    local co=coroutine.create(prepareLeaderDraftCoroutine)
-    local ok,v=coroutine.resume(co)
-    assert(ok and v==1 and coroutine.status(co)=='dead',v)
-    assert(assetBatches==startupBatches and a.leaderDraftBlue1Mat.active and a.leaderDraftBlue2View.active)
-    assert(images[SetupParts.leaderArt['arnakLeaderMatBlue'..leaderDraftOffers.Blue[1]]])
+    unchanged(function()
+      local co=coroutine.create(prepareLeaderDraftCoroutine)
+      local ok,v=coroutine.resume(co)
+      assert(ok and v==1 and coroutine.status(co)=='dead',v)
+    end)
+    assert(not a.leaderDraftBlue1Mat and not a.leaderDraftBlue2Mat)
     assert(a.leaderDraftBlue.active and not a.soloMenu.active and not a.optionsMenu.active)
     assert(a.leaderDraftBlueTitle.text=='Draw 2, Pick 1' and a.leaderDraftBluePrompt.text=='Juice, choose your leader.')
-    assert(a.leaderDraftBlue.width==a.optionsMenu.width and a.leaderDraftBlue.height==a.optionsMenu.height)
-    assert(not a.leaderDraftBlueAid.active and boards.Blue.interactable)
+    assert(a.leaderDraftBlue.width==820 and a.leaderDraftBlue.height==334)
+    assert(not a.leaderDraftBlueAid and boards.Blue.interactable)
     if resuming then
       assert(a.leaderDraftBlue1Idol.color=='#FFFFFF' and a.leaderDraftBlue2Idol.color=='#00000040')
     else
       assert(a.leaderDraftBlue1Idol.color==a.leaderDraftBlue2Idol.color)
     end
-    assert(clicks.advanceLeaderDraft and clicks['viewDraftAid(0)'])
+    assert(clicks.advanceLeaderDraft)
   end
   local function choose(color)
     local prefix='leaderDraft'..color
@@ -1032,21 +1356,14 @@ local function testDraft()
     for i,n in ipairs(leaderDraftOffers[color]) do
       local row=prefix..i
       assert(a[row..'Name'].text==manualLeaderNames[n])
-      assert(images[a[row..'Mat'].image]=='mat'..n)
       assert(a[row..'Pick'].onClick=='pickDraftLeader('..i..')')
-      assert(a[row..'View'].active and a[row..'View'].onClick=='viewDraftAid('..i..')')
       local old=boards[color].getStateId()
       local pick=leaderDraftPicks[color]
-      assert(a[row..'Starters'].onClick=='viewStarterCards('..i..')')
+      checkBoard(player,tostring(i),color,n)
       checkStarters(player,tostring(i),STARTER_DECK_DATA[manualLeaderNames[n]])
-      assert(a[prefix].active and leaderDraftPicks[color]==pick)
-      viewDraftAid(player,tostring(i))
-      assert(a[prefix..'Aid'].active)
-      for j=1,2 do assert(images[a[prefix..'Sheet'..j].image]=='page'..(2*n-2+j)) end
-      viewDraftAid(player,'0')
-      assert(not a[prefix..'Aid'].active and a[prefix].active)
+      checkAid(player,tostring(i),n)
       assert(leaderDraftPicks[color]==pick and boards[color].getStateId()==old)
-      pickDraftLeader(player,tostring(i))
+      unchanged(function() pickDraftLeader(player,tostring(i)) end)
       assert(boards[color].getStateId()==old and leaderDraftPicks[color]==n and a[row..'Idol'].color=='#FFFFFF')
       assert(a[prefix..(3-i)..'Idol'].color=='#00000040')
     end
@@ -1055,9 +1372,46 @@ local function testDraft()
   end
   prepare()
   local pair=leaderDraftOffers.Blue
+  assert(previewReads==0)
+  -- A missing deck must fail locally, leave the draft usable and permit retry.
+  do
+    local prior,batches,message=broadcastToAll,assetBatches
+    broadcastToAll=function(msg) message=msg end
+    missing['4bfea4']=true
+    viewStarterCards(Player.Blue,'1')
+    closed()
+    assert(message and assetBatches==batches and a.leaderDraftBlue.active)
+    assert(a.leaderDraftBlue1Starters.text=='Starter cards')
+    missing['4bfea4']=nil
+    broadcastToAll=prior
+  end
   checkStarters(Player.Blue,'1',STARTER_DECK_DATA[manualLeaderNames[pair[1]]])
-  assert(assetBatches==startupBatches and sheetReads==1)
-  pickDraftLeader(Player.Blue,'1')
+  checkStarters(Player.Blue,'1',STARTER_DECK_DATA[manualLeaderNames[pair[1]]])
+  assert(sheetReads==1,'Read the starter deck only once')
+  -- A late download must not reopen a preview that was dismissed.
+  do
+    local pending={}
+    local frames,condition=Wait.frames,Wait.condition
+    UI.setCustomAssets=function(assets) replaceAssets(assets) UI.loading=true end
+    Wait.frames=function(fn)
+      if UI.loading then pending[#pending+1]=fn else fn() end
+    end
+    Wait.condition=function(fn,ready)
+      if ready() then fn() else pending[#pending+1]=fn end
+    end
+    viewLeaderBoard(Player.Blue,'1')
+    assert(a.previewBackdrop.active and not a.leaderZoom.active and not a.starterPreview.active and #pending>0)
+    assert(a.leaderDraftBlue1Board.text=='Loading...')
+    closeLeaderPreview()
+    assert(a.leaderDraftBlue1Board.text=='Board')
+    UI.loading,UI.setCustomAssets=false,replaceAssets
+    Wait.frames,Wait.condition=frames,condition
+    for _,fn in ipairs(pending) do fn() end
+    closed()
+    assert(a.leaderDraftBlue.active and not leaderDraftPicks.Blue)
+  end
+  checkBoard(Player.Blue,'1','Blue',pair[1])
+  unchanged(function() pickDraftLeader(Player.Blue,'1') end)
   back('leaderDraftBlue',Player.Blue)
   assert(a.soloMenu.active and not a.optionsMenu.active and not a.leaderDraftBlue.active)
   assert(boards.Blue.interactable and a.soloStart.text=='Continue')
@@ -1108,9 +1462,13 @@ local function testDraft()
   assert(boards.Blue.interactable and boards.Red.interactable and not Turns.enable)
   menuStart(nil,'2')
   prepare()
-  viewDraftAid(Player.Red,'1')
-  pickDraftLeader(Player.Red,'1')
-  assert(not a.leaderDraftBlueAid.active and not leaderDraftPicks.Blue)
+  unchanged(function()
+    viewLeaderBoard(Player.Red,'1')
+    viewLeaderAid(Player.Red,'1')
+    viewStarterCards(Player.Red,'1')
+    pickDraftLeader(Player.Red,'1')
+  end)
+  assert(not leaderDraftPicks.Blue)
   choose('Blue')
   assert(a.leaderDraftRed.active and not a.leaderDraftRed.visibility)
   local blue,red=leaderDraftOffers.Blue,leaderDraftOffers.Red
@@ -1136,17 +1494,12 @@ local function testDraft()
   Player.Green,Player.Yellow={seated=false},{seated=false}
   local function manual()
     assert(launched=='prepareLeaderSelectionCoroutine')
-    local co=coroutine.create(prepareLeaderSelectionCoroutine)
-    local ok,v=coroutine.resume(co)
-    assert(ok and v==1 and coroutine.status(co)=='dead',v)
-    assert(assetBatches==startupBatches and a.leaderBoard.active)
-    assert(a.continueMenu.active and not a.soloMenu.active and not a.leaderZoom.active)
-  end
-  local function checkArt(id,url)
-    assert(a[id].active and images[a[id..'Image'].image]==url,id)
-    assert(a[id..'Image'].preserveAspect and a[id..'Large'].preserveAspect)
-    assert(a[id..'Image'].image==a[id..'Large'].image)
-    assert(a[id..'Open'].onClick=='zoomLeaderPreview('..id..')')
+    unchanged(function()
+      local co=coroutine.create(prepareLeaderSelectionCoroutine)
+      local ok,v=coroutine.resume(co)
+      assert(ok and v==1 and coroutine.status(co)=='dead',v)
+    end)
+    assert(a.continueMenu.active and not a.soloMenu.active and a.manualRowBlue.active)
   end
   selectOption('leaders2',true)
   Player.getPlayers=function()return {Player.Blue} end
@@ -1158,122 +1511,150 @@ local function testDraft()
   menuStart(nil,'4')
   assert(launches==before and a.continueMenu.active)
   Time.time=Time.time+0.5
-  assert(not a.manualViewBlue.active)
-  assert(a.leaderStarters.onClick=='viewStarterCards(manual)')
-  -- Compare the printed edges, not the bounds of the transparent image.
-  do
-    local function xy(id)
-      local x,y=a[id].offsetXY:match('^(%S+) (%S+)$')
-      return tonumber(x),tonumber(y)
-    end
-    local originalSeats,originalLeaders,chapter=manualSeats,manualLeaders,options.chapter
-    options.chapter=1
-    for _,campaign in ipairs({false,true}) do
-      options.campaign=campaign
-      manualSeats,manualLeaders={},{}
-      for count,seat in ipairs(COLOR_LIST) do
-        manualSeats[seat]=true
-        Campaign.layout()
-        local _,row=xy('manualRow'..seat)
-        if not campaign then assert(a.playerLabel.offsetXY=='24 -75') end
-        for _,state in ipairs({0,1,5,6,8,9,11}) do
-          manualLeaders[seat]=state
-          local c=seat
-          local printed=(state==1 or state==5) and 979 or ((state==6 or state==8) and 1270 or 766)
-          local key=(state>0 and state<=8) and 'arnakLeaderMat'..c..state or 'arnakBaseMat'..c
-          local prev=SetupParts.leaderArt[key]
-          SetupParts.leaderArt[key]='preview'
-          viewManualLeader(nil,c)
-          SetupParts.leaderArt[key]=prev
-          local x,y=xy('leaderBoard')
-          local w,h=a.leaderBoard.width,a.leaderBoard.height
-          assert(a.leaderBoardCaption.active==not campaign and a.leaderStarters.active==(state~=0))
-          assert(math.abs(x+w/2-410)<=1 and w<=780 and -y+h<=608)
-          assert(-y>=(campaign and 404 or -row+40+38+18))
-          assert(a.leaderBoardOpen.width=='100%' and a.leaderBoardOpen.height=='100%')
-          if not campaign and count<=2 then assert(w==780) end
-          for _,id in ipairs({'leaderBoardImage','leaderBoardLarge'}) do
-            local dx=xy(id)
-            local img=a[id]
-            local blank=(1270-printed)*img.width/1270
-            local sign=(seat=='Red' or seat=='Yellow') and -1 or 1
-            assert(math.abs(dx-sign*blank/2)<=1)
-            assert(math.abs(img.width-1270*img.height/328)<=3)
-            if id=='leaderBoardImage' then assert(math.abs(img.width-blank-w)<=1) end
-          end
-        end
-      end
-    end
-    manualSeats,manualLeaders,options.campaign,options.chapter=originalSeats,originalLeaders,false,chapter
-    Campaign.layout()
-    viewManualLeader(nil,'Blue')
-    print('Passed leader board centering for all seats, player counts and campaign layouts')
-  end
   local reads=xmlReads
+  -- The board can be right while the native dropdown still shows Base.
+  do
+    unchanged(function() pickManualLeader(Player.Blue,'Base','manualChoiceBlue') end)
+    local base=a.manualChoiceBlue.value
+    unchanged(function() pickManualLeader(Player.Blue,'Baroness','manualChoiceBlue') end)
+    assert(tonumber(base)==10)
+    local setAssets,batches=UI.setCustomAssets,assetBatches
+    for key,url in pairs(images) do if url=='mat3' then images[key]=nil end end
+    UI.setCustomAssets=function(assets)
+      setAssets(assets)
+      a.manualChoiceBlue.value=base -- simulate TTS restoring the old dropdown during an art refresh
+      pickManualLeader(Player.Blue,'Base','manualChoiceBlue')
+    end
+    checkBoard(Player.Blue,'Blue','Blue',3)
+    UI.setCustomAssets=setAssets
+    assert(assetBatches==batches+1)
+    assert(manualLeaders.Blue==3 and tonumber(a.manualChoiceBlue.value)==2,'Board preview lost Baroness')
+    checkBoard(Player.Blue,'Blue','Blue',3)
+    assert(assetBatches==batches+1 and tonumber(a.manualChoiceBlue.value)==2,'Cached preview lost Baroness')
+  end
   for n,name in ipairs(manualLeaderNames) do
-    pickManualLeader(Player.Blue,name,'manualChoiceBlue')
+    unchanged(function() pickManualLeader(Player.Blue,name,'manualChoiceBlue') end)
     assert(boards.Blue.getStateId()==1 and manualLeaders.Blue==n)
+    assert(tonumber(a.manualChoiceBlue.value)==n-1,'Dropdown did not follow '..name)
     local ids=STARTER_DECK_DATA[name] or ({
       Prospector={'0010','0011','0130','0136'},Traveler={'0009','0012','0111','0108'},Base=STARTER_DECK_DATA.Blue})[name]
-    assert(a.leaderStarters.active)
-    checkStarters(Player.Blue,'manual',ids)
-    assert(a.continueMenu.active and manualLeaders.Blue==n and boards.Blue.getStateId()==1)
-    checkArt('leaderBoard',n<=8 and 'mat'..n or 'baseBlue')
-    checkArt('leaderAid1',n<=8 and 'page'..(2*n-1) or 'Reference - Turn')
-    checkArt('leaderAid2',n<=8 and 'page'..(2*n) or 'Reference - Effects')
+    checkStarters(Player.Blue,'Blue',ids)
+    checkBoard(Player.Blue,'Blue','Blue',n)
+    checkAid(Player.Blue,'Blue',n)
+    assert(manualLeaders.Blue==n and boards.Blue.getStateId()==1)
+    assert(tonumber(a.manualChoiceBlue.value)==n-1,'Preview lost '..name)
   end
   assert(xmlReads==reads,'Solo leader picks should not read the whole UI')
-  assert(assetBatches==startupBatches and sheetReads==1 and images.arnakStarterSheet81 and images.arnakStarterSheet273)
-  assert(not images.arnakStarterSheet276 and SetupParts.starterFaces['0108'].name=='arnakStarterSheet273')
-  local mats=0
-  for key in pairs(images) do if key:match('^arnakLeaderMat') then mats=mats+1 end end
-  assert(mats==8,'Identical mat images must be registered once')
-  assert(images.arnakLeaderAid16 and images.arnakBaseAid2 and images.arnakSetupIdol)
-  print('Passed startup preview batch, cached assets, delayed bag and instant solo previews')
-  pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue')
-  zoomLeaderPreview(Player.Blue,'leaderAid1')
-  assert(a.leaderZoom.height==1040)
-  assert(a.leaderZoomSurface.height==a.leaderZoom.height)
-assert(a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
-  assert(a.leaderZoom.active and a.leaderAid1Large.active and a.leaderAid2Large.active and not a.leaderBoardLarge.active)
-  zoomLeaderPreview(Player.Blue,'close')
-  assert(not a.leaderZoom.active and a.continueMenu.active)
-  zoomLeaderPreview(Player.Blue,'leaderBoard')
-  assert(a.leaderZoom.height==742)
-  assert(a.leaderZoomSurface.height==a.leaderZoom.height)
-assert(a.leaderZoomSurfaceBody.height==a.leaderZoom.height-36)
-  assert(a.leaderBoardLarge.active and not a.leaderAid1Large.active and not a.leaderAid2Large.active)
-  zoomLeaderPreview(Player.Blue,'close')
+  do
+    local components=options.components
+    options.components={expeditionLeaders=false}
+    SetupParts.updateManualDropdowns()
+    pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue')
+    checkBoard(Player.Blue,'Blue','Blue',8)
+    assert(tonumber(a.manualChoiceBlue.value)==1,'Filtered solo list lost Mechanic')
+    options.components=components
+    SetupParts.updateManualDropdowns()
+  end
+  assert(sheetReads==1 and images.arnakSetupIdol and images.unrelated=='keep')
+  unchanged(function() pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue') end)
   back('continueMenu')
   menuStartSolo()
   manual()
-  checkArt('leaderBoard','mat8')
-  assert(a.leaderPreviewTitle.text=='Mechanic' and manualLeaders.Blue==8)
+  assert(manualLeaders.Blue==8)
+  checkBoard(Player.Blue,'Blue','Blue',8)
   Time.time=Time.time+0.5
   menuStart(nil,'4')
   assert(launched=='setupGame' and SetupParts.applyManualLeaders(seats) and boards.Blue.getStateId()==8)
   setupInProgress=false
   menuOptions()
+  menuStart(nil,'1')
+  manual()
+  assert(options.campaign and manualLeaders.Blue==0 and a.continueMenuTitle.text=='Campaign Setup')
+  assert(a.randomHint.active and not a.manualBlueStarters.interactable and a.manualBlueAid.text=='Turn guide')
+  unchanged(function() viewStarterCards(Player.Blue,'Blue') end)
+  assert(a.manualBlueStarters.text=='Starter cards')
+  -- A timeout before any artwork is read must restore the current leader-specific label.
+  do
+    local condition,broadcast=Wait.condition,broadcastToAll
+    local timeout
+    UI.loading=true
+    Wait.condition=function(_,ready,_,fail) assert(not ready()) timeout=fail end
+    broadcastToAll=noop
+    viewLeaderAid(Player.Blue,'Blue')
+    SetupParts.previewButtons()
+    assert(a.manualBlueAid.text=='Loading...' and a.manualBlueBoard.text=='Base board')
+    timeout()
+    assert(a.manualBlueAid.text=='Turn guide')
+    closed()
+    UI.loading,Wait.condition,broadcastToAll=false,condition,broadcast
+  end
+  checkBoard(Player.Blue,'Blue','Blue',0)
+  checkAid(Player.Blue,'Blue',0)
+  local code='PartlyTyped'
+  a.chapterCode.text=code
+  unchanged(function() pickManualLeader(Player.Blue,'Explorer','manualChoiceBlue') end)
+  assert(not a.randomHint.active and a.manualBlueStarters.interactable and a.manualBlueAid.text=='Leader aid')
+  assert(a.manualBlueStarters.color==a.manualBlueBoard.color and a.manualBlueStarters.textColor==SETUP_LABEL_COLOR)
+  checkBoard(Player.Blue,'Blue','Blue',5)
+  checkAid(Player.Blue,'Blue',5)
+  checkStarters(Player.Blue,'Blue',STARTER_DECK_DATA.Explorer)
+  assert(tonumber(a.manualChoiceBlue.value)==4 and manualLeaders.Blue==5)
+  assert(a.chapterCode.text==code and manualLeaders.Blue==5 and boards.Blue.getStateId()==8)
+  a.chapterCode.text=''
+  -- Exercise compact layouts with every seat count and both mat orientations.
+  -- Existing saves store the base mat in either state 9 or state 11.
+  do
+    local originalSeats,originalLeaders=manualSeats,manualLeaders
+    for _,campaign in ipairs({false,true}) do
+      options.campaign=campaign
+      manualSeats,manualLeaders={},{}
+      local lastHeight=0
+      for count,seat in ipairs(COLOR_LIST) do
+        manualSeats[seat]=true
+        manualLeaders[seat]=1
+        unchanged(Campaign.layout)
+        local height=a.continueMenu.height
+        assert(height>lastHeight and height<684 and a.continueMenu.width==820)
+        assert(a.continueMenuBorder.height==height and a.continueMenuPaper.height==height-6)
+        lastHeight=height
+        local prev=0
+        for i=1,count do
+          local row=a['manualRow'..COLOR_LIST[i]]
+          local y=-tonumber(row.offsetXY:match(' (%S+)$'))
+          assert(y>=prev and y+row.height<=height-58)
+          prev=y+row.height
+        end
+        for _,state in ipairs({1,5,6,8,9,11}) do
+          manualLeaders[seat]=state
+          checkBoard(Player.Blue,seat,seat,state)
+        end
+      end
+    end
+    manualSeats,manualLeaders,options.campaign=originalSeats,originalLeaders,true
+    Campaign.layout()
+  end
+  back('continueMenu')
+  assert(a.optionsMenu.active and not a.continueMenu.active)
   seats={'Blue','Red'}
   Player.Red.seated=true
   Player.getPlayers=function()return {Player.Blue,Player.Red} end
   menuStart(nil,'2')
   manual()
-  assert(a.manualViewBlue.active and a.manualViewRed.active)
-  pickManualLeader(Player.Red,'Explorer','manualChoiceRed')
-  assert(a.leaderPreviewTitle.text=='Explorer')
-  viewManualLeader(Player.Red,'Blue')
-  checkArt('leaderBoard','mat8')
-  pickManualLeader(Player.Red,'Professor','manualChoiceBlue')
+  assert(a.manualRowBlue.active and a.manualRowRed.active)
+  unchanged(function() pickManualLeader(Player.Red,'Explorer','manualChoiceRed') end)
+  checkBoard(Player.Red,'Blue','Blue',8)
+  unchanged(function() pickManualLeader(Player.Red,'Professor','manualChoiceBlue') end)
   assert(manualLeaders.Blue==8 and manualLeaders.Red==5)
-  viewManualLeader(Player.Blue,'Red')
-  checkArt('leaderBoard','mat5')
-  checkStarters(Player.Blue,'manual',STARTER_DECK_DATA.Explorer)
+  checkBoard(Player.Blue,'Red','Red',5)
+  checkStarters(Player.Blue,'Red',STARTER_DECK_DATA.Explorer)
+  -- Red has taken Explorer, so Blue's Mechanic is one slot earlier.
+  assert(tonumber(a.manualChoiceBlue.value)==6 and tonumber(a.manualChoiceRed.value)==4)
   assert(boards.Red.getStateId()==1)
   menuStart(nil,'4')
   assert(launched=='setupGame' and SetupParts.applyManualLeaders(seats) and boards.Red.getStateId()==5)
-  assert(assetBatches==startupBatches and sheetReads==1)
-  print('Passed manual leader art, zoom, shared previews, Back and deferred player board changes')
+  assert(sheetReads==1)
+  getObjectFromGUID,getObjectByName=guid,name
+  print('Passed on-demand, missing and delayed previews, caching, compact layouts and shared leader selection')
 end
 local function openPicker()
   assert(launched=='prepareLeaderSelectionCoroutine')
@@ -1333,8 +1714,60 @@ assert(launched=='prepareLeaderSelectionCoroutine' and options.campaign and not 
 openPicker()
 back('continueMenu')
 assert(a.optionsMenu.active and not a.soloMenu.active and not a.continueMenu.active)
+-- Only play needs the scoreboard, private handoff and current chapter dialogs.
+do
+  local art,condition=UI.setCustomAssets,Wait.condition
+  local batch,finish
+  UI.setCustomAssets=function(list) batch=list UI.loading=true end
+  Wait.condition=function(fn,ready)
+    if ready() then fn() else assert(not finish) finish=fn end
+  end
+  seatedPlayerColors={'Blue','Green','Red'}
+  function isSeated(c) return c~='Yellow' end
+  for chapter=1,6 do
+    options={chapter=chapter,campaign=true,chapterMode='Normal',expansions={}}
+    local ready=false
+    SetupParts.enterPlay(function() ready=true end)
+    if chapter==1 then
+      assert(batch and finish and not ready and not a.scoreboard)
+      art(batch)
+      UI.setCustomAssets,Wait.condition,UI.loading=art,condition,false
+      finish()
+    end
+    assert(ready and a.scoreboard and a.guideBlue and a.storyMap and a.openingHotseatCover)
+    assert(not a.optionsMenu and not a.continueMenu and not a.soloMenu and not a.starterPreview)
+    assert((a.motorcycleChoice~=nil)==(chapter==6) and (a.weaponChoice~=nil)==(chapter==3))
+    round=1
+    Campaign.startGuide(true)
+    assert(a.guideBlueFrame.active and a.guideGreenFrame.active)
+    openCampaignInfo(nil,'Blue')
+    Campaign.historyLayout(math.min(6,chapter+1))
+    assert(a.journalBorder.active and not a.historyPaper.active)
+
+    -- Resuming a chapter skips the splash and setup menus entirely.
+    images.arnakFonts='bundle'
+    SetupParts.menuFonts=nil
+    ready=false
+    createGlobalXml(function() ready=true end)
+    assert(ready and not a.openingHotseatTitle.font)
+    Campaign.startGuide(true)
+    assert(a.guideBlueTitle.font=='arnakFonts/Expedition Title' and a.guideBlueTitle.fontStyle=='Normal')
+    assert(a.guideGreenRow1Label.font==a.guideBlueTitle.font)
+    for tab=1,4 do
+      showChapterRules({color='Blue'},tab)
+      local button=a['guideBlueTab'..tab]
+      assert(button.text~='' and button.font=='arnakFonts/Expedition Effect')
+      assert(a.guideBlueRow1Body.font==button.font and a.guideBlueRow1Label.font==a.guideBlueTitle.font)
+    end
+    images.arnakFonts=nil
+    createGlobalXml(function() end)
+    assert(not a.guideBlueTitle.font and a.guideBlueTitle.fontStyle=='Bold' and not a.guideBlueTab1.font)
+    round=0
+  end
+end
+print('Passed delayed game icons and six campaign interfaces')
 print('Passed one-page Back navigation for rival strength, manual leaders, shared drafts and campaign setup')
-print('Passed splash, defaults, 512 expansion mixes, centering, saved game, skip splash and both setup actions')
+print('Passed splash, defaults, 512 expansion selections, centering, saved game, skip splash and both setup actions')
 """)
 
 # TTS announces its chosen color before onPlayerTurn can redirect it.
@@ -1370,6 +1803,9 @@ local UI={setAttribute=function(id,key,value)
   if id=='openingHotseatTitle' then table.insert(covers,value) end
 end}
 local Hotseat={refresh=function() table.insert(locks,turn) end}
+local SetupParts={showArtwork=function(id,name)
+  assert(id=='openingHotseatArt' and (name=='arnakHandoff1' or name=='arnakHandoff2'))
+end}
 local function editClockQueue(c,paused) if not paused then table.insert(clocks,c) end end
 local function startLuaCoroutine(_,name)
   if name=='nextRoundCoroutine' then starts=starts+1 return end
@@ -1844,6 +2280,18 @@ deck={deal=function(n,c)assert(n==1 and c=='Blue')draws=draws+1 return true end}
 click('1:1')
 assert(balance.s==6 and moves==1 and trashed==0 and draws==1 and fears==1 and jewels==1)
 assert(saw('draws 1 card') and saw('Fear card') and saw('1 jewel') and not saw('manually'))
+-- A reward must reach the top of this player's deck before its site draw.
+local pending
+Wait={condition=function(fn,ready)
+ assert(not ready())
+ pending=function()assert(ready()) fn() end
+end}
+Campaign.incoming={Blue=1,Green=1}
+deliverRewards('Blue',nil,'d')
+assert(draws==1 and pending)
+Campaign.incoming.Blue=0
+pending()
+assert(draws==2)
 messages,deck={},nil
 deliverRewards('Blue',nil,'d')
 assert(saw('No card drawn') and not saw('draws 1 card'))
@@ -1939,10 +2387,15 @@ do
  local function piece(x,y,z)
   local obj={pos=Vector(x,y,z)}
   obj.getPosition=function()return obj.pos end
-  obj.setPosition=function(p)obj.pos=p end
+  obj.setPositionSmooth=function(p,collide,fast)
+   assert(collide==false and fast)
+   obj.pos=p
+  end
   return obj
  end
  local board=piece(0,1.481,-34)
+ local checks=0
+ board.isSmoothMoving=function()checks=checks+1 return checks<=3 end
  local flips,returned=0,0
  board.getData=function()return {CustomImage={ImageSecondaryURL='water'}}end
  board.setLock=function(lock)assert(lock)end
@@ -1962,6 +2415,14 @@ do
  local stack,single=piece(9,1.7,-30.73),piece(14,1.7,-30.73)
  stack.type,single.type='Deck','Card'
  zones.one,zones.two,zones.three=piece(9,3,-30.73),piece(14,3,-30.73),piece(18,3,-30.73)
+ for _,id in ipairs(ASSISTANT_ZONES) do
+  local z=zones[id]
+  z.setPositionSmooth=nil
+  z.setPosition=function(p)
+   assert(checks>3 and stack.pos.z==single.pos.z and single.pos.z==p.z)
+   z.pos=p
+  end
+ end
  zones.one.getObjects,zones.two.getObjects,zones.three.getObjects=zone({stack}).getObjects,zone({single}).getObjects,empty
  local BoardSpaces={refresh=noop}
  faceup={}
@@ -1973,7 +2434,7 @@ do
   c.rot,c.turns=facedown,0
   c.hasTag=function(t)return t==tag end
   c.setLock=function(v)c.locked=v end
-  c.setRotation=function(rot)c.rot=rot c.turns=c.turns+1 end
+  c.setRotationSmooth=function(rot,collide,fast)assert(collide==false and fast) c.rot=rot c.turns=c.turns+1 end
   return c
  end
  local pairsAt,original={},SearchLib.atPosition
@@ -2101,6 +2562,48 @@ end
 print('Passed round 4 rival opening with successful, delayed and stuck tent resets')
 """)
 
+# Standard setup can replace the entire board. Simulate the new tile arriving
+# before its custom image and physics are ready, even after the button delay.
+LuaRuntime().execute("""
+local vec={}
+function Vector(x,y,z) return setmetatable({x=x,y=y,z=z},vec) end
+vec.__add=function(a,b) return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end
+""" + part('MAIN_BOARD_DATA ', 'solo                        = {') + part(
+    'function getBoardData(', 'local BoardSpaces =') + part(
+    'function checkDoneSpawning()', 'local function readCardExpansions()') + part(
+    'local function placeSetupIdol(', 'function setupMoonstaff()') + """
+faceup,facedown='up','down'
+Wait={frames=function(fn) fn() end}
+function printToAll() end
+BAG_GUIDS={}
+function getObjectFromGUID() return {getData=function()return {ContainedObjects={}} end} end
+for state=1,4 do
+  options={board=state,researchTrack=state<=2 and state or state+4}
+  boards={}
+  local board={getStateId=function()return state end,spawning=true,loading_custom=false}
+  local initial={getStateId=function()return 1 end,
+    setState=function(id) assert(id==state and id~=1) return board end}
+  function getObjectByTag() return state==1 and board or initial end
+  function createBoardButtons(obj) assert(obj==board) end
+  local up,down=0,0
+  decks={idols={type='Deck',getQuantity=function()return 30 end,getObjects=function()return {} end,
+    takeObject=function(args)
+      assert(not board.spawning and not board.loading_custom,'Idol dealt before the board loaded')
+      assert(args.position.y>1.58 and args.smooth==false)
+      if args.rotation==faceup then up=up+1 else down=down+1 end
+    end}}
+  local run=coroutine.wrap(setupBoard)
+  for i=1,3 do run() end
+  board.spawning,board.loading_custom=false,true
+  for i=1,25 do run() end
+  assert(up==0 and down==0)
+  board.loading_custom=false
+  run()
+  assert(up==12 and down==(state==4 and 8 or 4))
+end
+print('Passed slow standard board loads and idol counts on all four boards')
+""")
+
 # Exercise the board button callbacks and live piece scan on each board layout.
 LuaRuntime().execute("""
 local vec={}
@@ -2180,6 +2683,16 @@ function SearchLib.inArea(spot,_,size,filter)
 end
 local DECK_ZONE_GUIDS={sites1='one',sites2='two',guardians='guardian'}
 local empty,loose,rewards,siteDraw,guardianDraw
+local arrive
+local Wait={condition=function(done,ready)
+  assert(not ready() and not arrive)
+  arrive=function()
+    siteDraw.moving=false
+    assert(ready())
+    arrive=nil
+    done()
+  end
+end}
 local function getObjectFromGUID(zone)
   if empty then return {getObjects=function()return {}end} end
   local card={type='Card',getGMNotes=function()return rewards end}
@@ -2187,7 +2700,7 @@ local function getObjectFromGUID(zone)
   local function draw(p,r,smooth)
     card.pos,card.rot,card.smooth=p,r,smooth
     if zone=='guardian' then
-      assert(siteDraw.locked and siteDraw.smooth==false and siteDraw.rot==faceup)
+      assert(siteDraw.locked and siteDraw.smooth and not siteDraw.moving and siteDraw.rot==faceup)
       assert(p.y>siteDraw.pos.y+0.3 and p.x==siteDraw.pos.x)
       assert(math.abs(p.z-siteDraw.pos.z-SITE_OFFSETS.guardian.z)<0.001)
       guardians,guardianDraw=guardians+1,card
@@ -2197,11 +2710,20 @@ local function getObjectFromGUID(zone)
     return card
   end
   function card.setRotation(r)card.rot=r end
-  function card.setPosition(p)draw(p,card.rot,false)end
-  function card.setPositionSmooth(p)draw(p,card.rot,true)end
-  local deck={type='Deck',takeObject=function(args)
-    return draw(args.position,args.rotation,args.smooth)
-  end}
+  function card.isDestroyed()return false end
+  function card.isSmoothMoving()return card.moving end
+  function card.setPositionSmooth(p,collide)
+    assert(collide==false)
+    card.moving=true
+    draw(p,card.rot,true)
+  end
+  local deck={type='Deck',getBounds=function()return {center=Vector(0,2,0),size=Vector(4,1,5)} end,
+    takeObject=function(args)
+      assert(args.smooth==false and args.position.y>2.5 and args.position.x==0)
+      card.rot=args.rotation
+      args.callback_function(card)
+      return card
+    end}
   return {getObjects=function()return {loose and card or deck}end}
 end
 vec.__index={setAt=function(v,k,n) v[k]=n return v end,copy=function(v)return Vector(v.x,v.y,v.z)end}
@@ -2268,7 +2790,9 @@ for state=1,4 do
   empty=false
   click(13)
   click(12)
-  assert(placed==1 and guardians==1 and hidden(12) and hidden(13))
+  assert(placed==1 and guardians==0 and hidden(12) and hidden(13))
+  arrive()
+  assert(guardians==1)
   pieces.blocked={piece(data.lvl1[2].pos+SITE_OFFSETS.spotLvl1)}
   BoardSpaces.refresh()
   assert(hidden(14) and hidden(15) and hidden(16))
@@ -2316,6 +2840,8 @@ for state=1,4 do
     assert(not hidden(both))
     click(both)
     click(both)
+    assert(guardians==i-2)
+    arrive()
     assert(placed==i+1 and guardians==i-1 and hidden(both))
     assert(not guardianDraw.locked and guardianDraw.rot==(i==4 and facedown or faceup))
   end
@@ -3085,6 +3611,8 @@ for module in ('MechanicBoard','GoldenToothAttacher','Wheel'):
       addContextMenuItem=function(label,fn)menu[label]=fn end,
       removeAttachments=function()removed=removed+1 end,
       getRotation=function()return angle end,
+      isSmoothMoving=function()return false end,
+      getVar=function()return nil end,
       setRotationSmooth=function(y)angle=y end
     }
     getObjectsWithTag=function(tag)assert(tag=='Wheel') return {self} end
@@ -3093,7 +3621,7 @@ for module in ('MechanicBoard','GoldenToothAttacher','Wheel'):
     if rotateWheel then
       local tip=seen.rotateWheel
       assert(tip:find('Left-click to turn 90',1,true) and tip:find('clockwise.\\nRight-click to turn 90',1,true))
-      assert(tip:find('counterclockwise',1,true))
+      assert(tip:find('counterclockwise',1,true) and tip:find('Drop one gold widget',1,true))
       rotateWheel(self,'Blue',false)
       assert(angle==90)
       rotateWheel(self,'Blue',true)

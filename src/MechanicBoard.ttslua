@@ -8,7 +8,7 @@ function onLoad()
     label          = "↻",
     click_function = "rotateWheel",
     function_owner = self,
-    tooltip        = "Left-click to turn 90° clockwise.\nRight-click to turn 90° counterclockwise.",
+    tooltip        = "Left-click to turn 90° clockwise.\nRight-click to turn 90° counterclockwise.\nDrop one gold widget on an empty wheel slot.\nRight-click the rim > Unattach Teeth.",
     position       = { 2.67, 0.23, 0 },
     font_size      = 800,
     scale          = { 0.1, 0.1, 0.1 },
@@ -21,10 +21,10 @@ function rotateWheel(_, _, isRightClick)
   local dir = isRightClick and "ccw" or "cw"
   if WAIT then return end
   local wheel = getObjectByTag("Wheel")
-  if wheel ~= nil then
+  if wheel and not wheel.isSmoothMoving() and not wheel.getVar("fittingWidget") then
     WAIT = true
     Wait.time(function() WAIT = false end, 0.5)
-    wheel.setRotationSmooth(wheel.getRotation() + ROT_OFFSET[dir])
+    wheel.setRotationSmooth(wheel.getRotation() + ROT_OFFSET[dir], false, false)
   end
 end
 

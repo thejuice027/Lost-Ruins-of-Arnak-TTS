@@ -12,6 +12,7 @@ def part(start, end):
 
 
 lua = LuaRuntime()
+lua.execute("SetupParts={historyReady=true}")
 lua.execute("function Vector(x,y,z) return {x,y,z,x=x,y=y,z=z} end")
 lua.globals().RESEARCH_TRACK_DATA = lua.execute((src / "ResearchTrackData.ttslua").read_text(encoding="utf8"))
 lua.execute(
@@ -142,6 +143,31 @@ toggleScoreboardButton(nil,'Blue')
 assert(active.scoreboard and #messages==1 and fearCalls==1)
 assert(scoreRivalIdols({deck(zones.red,false)})==8)
 print('Passed 1,170 idol combinations inside and outside the penalty zone, including legacy saves')
+
+-- A lone exiled Fear must score the same as a ritual pile of two or more.
+do
+ local oldSeats,oldSearch,oldJson,oldApi=seatedPlayerColors,SearchLib.atPosition,JSON,PlayermatApi
+ seatedPlayerColors={'Blue'}
+ options.playerBoards.Blue=6
+ local pos,ritual={},{}
+ PlayermatApi={getZonePosition=function(c,k)assert(c=='Blue' and k=='Ritual') return pos end}
+ SearchLib.atPosition=function(p)if p==pos then return ritual else return {} end end
+ JSON={decode=function(s)
+  if s=='{1024' then return {id='1024',type='Starter',points=-2} end
+  return {id='0000',type='Fear',points=-1}
+ end}
+ local fear,hidden=card('', '{0000'),card('', '{1024')
+ zones.blue={fear,hidden}
+ for _,test in ipairs({{{},-3},{{fear},-2},{{hidden},-1}}) do
+  ritual=test[1]
+  calculateScores(true)
+  assert(scores.totalSlot1==test[2])
+ end
+ seatedPlayerColors,SearchLib.atPosition,JSON,PlayermatApi=oldSeats,oldSearch,oldJson,oldApi
+ options.playerBoards.Blue=nil
+ zones.blue={}
+end
+print('Passed Mystic scoring with individual exiled Fear and Hidden Fear')
 
 -- One centered idol in Chapter 2, two on standard level II and upper Owl level I.
 faceup,facedown,tileY='up','down',1.6

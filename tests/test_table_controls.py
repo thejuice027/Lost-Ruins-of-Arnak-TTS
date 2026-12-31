@@ -313,3 +313,158 @@ buyFromMarket('Blue',{},false)
 assert(stock.c==1 and stock.s==1 and last:find('takes'))
 print('Passed '..cases..' Tribute Altar payment cases and free Take')
 """)
+
+# Exercise the same Global drop callback, Wheel script and board arrow used in TTS.
+src = Path(__file__).resolve().parents[1] / 'src'
+global_code = (src / 'Global.ttslua').read_text(encoding='utf8')
+mechanic_setup = global_code.split('elseif playerBoardState == 8 then -- Setup for the mechanic')[1].split('-- add two fear cards')[0]
+assert 'MechanicGoldTokenAttacher' not in mechanic_setup and 'MechanicGoldTokens' in mechanic_setup
+assert 'MechanicWheel' in mechanic_setup and 'leaderPieceOwners[piece.guid]' in mechanic_setup
+LuaRuntime().execute("""
+local playerColor = 'Blue'
+local tips,locked = 0,false
+local Player = {Blue={seated=true,print=function(msg)
+  assert(msg:find('empty wheel slot') and msg:find('right-click the rim',1,true) and msg:find('Unattach Teeth'))
+  tips = tips + 1
+end}}
+local TOKEN_GUIDS = {MechanicWheel='wheel'}
+local boardLocation = 0
+local function Vector() return 0 end
+local tokenBag = {takeObject=function(args)
+  assert(args.guid=='wheel')
+  args.callback_function({setLock=function(v) locked=v end})
+end}
+""" + part('local mechanic = Player[playerColor]', '        end\n      end\n\n      -- add two fear cards') + """
+assert(locked and tips==1)
+""")
+drop_code = global_code[global_code.index('function onObjectDrop('):global_code.index('local lastTurnEnd =')]
+LuaRuntime().execute("""
+local mt={__add=function(a,b)return Vector(a.x+b.x,a.y+b.y,a.z+b.z) end}
+function Vector(x,y,z)return setmetatable({x=x,y=y,z=z},mt)end
+local function noop()end
+local function alive()return false end
+local menu,warning,children,finish,turning={},nil,{},nil,false
+local center,yaw=Vector(64.88,1.58,-22.09),316.32
+local function rotate(p,angle,scale)
+ local c,s=math.cos(math.rad(angle)),math.sin(math.rad(angle))
+ return Vector((p.x*c+p.z*s)*scale,p.y*scale,(p.z*c-p.x*s)*scale)
+end
+local wheel={
+ getPosition=function()return center end,
+ getRotation=function()return Vector(0,yaw,0) end,
+ setRotationSmooth=function(r,collide,fast) assert(collide==false and fast==false) yaw=r.y%360 end,
+ isSmoothMoving=function()return turning end,
+ getData=function()return {ChildObjects=children} end,
+ positionToWorld=function(localPos)return center+rotate(localPos,yaw,3.25)end,
+ getVar=function(k)return _G[k]end,
+ addContextMenuItem=function(label,fn)menu[label]=fn end,
+ removeAttachments=function()children={}end,
+ addAttachment=function(w)
+  assert(not w.locked and not w.moving and not w.dead)
+  local p=w.getPosition()
+  local r=rotate(Vector(p.x-center.x,p.y-center.y,p.z-center.z),-yaw,1/3.25)
+  children[#children+1]={Transform={posX=r.x,posY=r.y,posZ=r.z}}
+  w.attached=true
+ end,
+ call=function(fn,args)assert(fn=='dropWidget') dropWidget(args)end
+}
+local function widget(guid,x,z)
+ local w={type='Card',pos=center+Vector(x,5,z),rot=Vector(0,23,180),getGUID=function()return guid end}
+ w.getPosition=function()return w.pos end
+ w.setLock=function(b)w.locked=b end
+ w.setPositionSmooth=function(p,c,f)
+  assert(w.locked and c==false and f==true)
+  w.pos,w.moving=p,true
+ end
+ w.setRotationSmooth=function(r,c,f)assert(w.locked and c==false and f==true) w.rot=r end
+ w.isSmoothMoving=function()return w.moving end
+ w.isDestroyed=function()return w.dead==true end
+ return w
+end
+function broadcastToColor(m,c)assert(c=='Blue') warning=m end
+function getObjectsWithTag(tag)assert(tag=='Wheel') return {wheel}end
+local loose={}
+function getObjectFromGUID(id)if id=='d3657d' then return wheel end return loose[id]end
+Wait={time=function(fn)fn()end,condition=function(fn,ready)
+ if ready() then fn() else
+  assert(not finish)
+  finish=function()assert(ready()) finish=nil fn()end
+ end
+end}
+local savedData
+JSON={encode=function(t)savedData=t return 'saved' end,decode=function(s)assert(s=='saved')return savedData end}
+local self=wheel
+""" + (src/'Wheel.ttslua').read_text(encoding='utf8') + """
+local loadWheel=onLoad
+loadWheel('')
+""" + (src/'MechanicBoard.ttslua').read_text(encoding='utf8') + """
+local owners={a='Blue',b='Blue',c='Blue',d='Blue',paper='Green'}
+options={leaderPieceOwners=owners,playerBoards={Blue=8,Green=7}}
+TOKEN_GUIDS={MechanicWheel='d3657d'}
+Campaign={weaponDropped=noop}
+BoardSpaces={watchDrawDeck=noop}
+local active
+Hotseat={actor=function(c)return active or c end}
+local function hotseatColor()return active end
+local function areaOwner()return 'Blue' end
+local function playedCardName()end
+local function subject()return 'widget'end
+local audit,checkSpawn=noop,noop
+local cardPickups,tunnelPickups={},{}
+round,doneLoading=1,true
+""" + drop_code + """
+local function ignore(w,seat)
+ onObjectDrop(seat or 'Blue',w)
+ assert(not w.locked and not w.moving and not w.attached)
+end
+ignore(widget('card',0,3.9))
+ignore(widget('paper',0,3.9),'Green')
+ignore(widget('a',0,3.9),'Green')
+local stack=widget('a',0,3.9) stack.type='Deck' ignore(stack)
+ignore(widget('a',0,0))
+ignore(widget('a',2.8,2.8))
+ignore(widget('a',0,7.2))
+setupInProgress=true ignore(widget('a',0,3.9)) setupInProgress=false
+turning=true ignore(widget('a',0,3.9)) turning=false
+assert(warning:find('Wait'))
+local function place(w,x,z,angle,reload)
+ local count,oldYaw=#children,yaw
+ cardPickups[w.getGUID()]='Blue'
+ onObjectDrop(active and 'White' or 'Blue',w)
+ assert(not cardPickups[w.getGUID()] and w.locked and w.moving and #children==count)
+ rotateWheel(nil,'Blue',false)
+ assert(yaw==oldYaw)
+ assert(w.rot.x==0 and w.rot.z==0 and w.rot.y==angle)
+ assert(w.pos.x==center.x+x and w.pos.y==center.y+.18 and w.pos.z==center.z+z)
+ if reload then
+  local state=onSave()
+  assert(state~='')
+  loose[w.getGUID()]=w
+  finish,fittingWidget,w.moving=nil,nil,false
+  loadWheel(state)
+ end
+ w.moving=false
+ finish()
+ assert(w.attached and not w.locked and #children==count+1 and onSave()=='')
+end
+active='Blue'
+local a=widget('a',.7,4.4)
+place(a,0,3.9,180,true)
+active=nil
+rotateWheel(nil,'Blue',false)
+assert(math.abs(yaw-46.32)<.01)
+ignore(widget('b',3.9,0))
+assert(warning:find('slot is full'))
+place(widget('b',0,3.6),0,3.9,180)
+place(widget('c',-3.9,0),-3.9,0,90)
+place(widget('d',0,-4.2),0,-3.9,0)
+assert(#children==4)
+menu['Unattach Teeth']('Blue')
+assert(#children==0)
+a.attached,a.pos=false,center+Vector(4.4,2,.6)
+place(a,3.9,0,270)
+rotateWheel(nil,'Blue',true)
+ignore(widget('b',0,3.9))
+assert(#children==1)
+print('Passed direct gold widget drops, all four orientations, rotation, occupancy, hotseat, save and reattachment')
+""")
