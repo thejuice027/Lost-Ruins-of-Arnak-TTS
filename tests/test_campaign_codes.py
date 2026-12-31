@@ -2378,8 +2378,13 @@ local function closed()
  return #buttons==4 and not Campaign.planePrompt
 end
 local available=true
+local Physics={cast=function()return {} end}
 function getAvailableArcheologist()
- if available then return {setPositionSmooth=function() moves=moves+1 end} end
+ if available then return {
+  setVelocity=noop,setAngularVelocity=noop,setRotationSmooth=noop,
+  getBoundsNormalized=function()return {size={y=2.088},offset={y=0}} end,
+  setPositionSmooth=function(p) assert(p.y>2.57) moves=moves+1 end
+ } end
 end
 printToAll=noop
 function broadcastToAll(msg)
@@ -2738,7 +2743,7 @@ for seat,x in pairs(seats) do
  options={solo=false,campaign=false,playerBoards={[seat]=6}}
  for _,id in ipairs({'0000','1024'}) do
   chooseExile(seat,card(id))
-  assert(dest.x==x and dest.z==10 and angle.y==270 and angle.z==0)
+  assert(dest.x==x and dest.z==10 and angle.y==90 and angle.z==0)
   chooseExile(seat,card(id,x))
   assert(dest==(id=='0000' and 'reserve' or 'other'))
  end

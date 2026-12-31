@@ -122,6 +122,7 @@ print('Knowledge of the Terrain passed all 256 combinations plus an empty sheet 
 """)
 
 lua.execute(
+    part("function BoardSpaces.pawnLanding(", "-- The Captain's specialist space") +
     part("  local function settled(obj)", "  local function tidePosition(") +
     part("  local function chambersFilled(needed)", "  local function artifactsInPlay(") +
     part("  function Campaign.checkAchievements(final)", "\nend\n\nfunction Campaign.history(") + "\n" +
@@ -135,10 +136,13 @@ Campaign.checkRescues,Campaign.earnedNow,Campaign.progress=nop,nop,nop
 function Campaign.achievementId(i)return i end
 function columns()return 0 end
 local remaining,action,nextArrow,final,hidden
+Physics={cast=function()return {} end}
 local function piece(id,tag,p)
   local o={type='Card',pos=p,getGUID=function()return id end,hasTag=function(t)return t==tag end,
     isDestroyed=still,isSmoothMoving=still,getName=function()return id end}
   o.getPosition=function()return o.pos end
+  o.setVelocity,o.setAngularVelocity,o.setRotationSmooth=nop,nop,nop
+  o.getBoundsNormalized=function()return {size={y=2.088},offset={y=0}} end
   o.setPosition=function(v)assert(tag~='campaign' and tag~='guardian') o.pos=v end
   o.setPositionSmooth=function(v,collide,fast)
     assert(collide==false and fast and (tag=='campaign' or tag=='guardian'))
@@ -283,13 +287,13 @@ local function idol(row,i,id)
 end
 local function checkHavranPosition(row)
   local p=figure.pos
-  assert(trackRow(p)==row)
+  assert(trackRow(p)==row and p.y>2.603 and p.y<2.67)
   if row==4 then
-    assert(p.x==13.215 and p.y==2.603 and p.z==-6.354)
+    assert(p.x==13.215 and p.z==-6.354)
   elseif row==6 then
-    assert(p.x==13.183 and p.y==2.603 and p.z==-16.813)
+    assert(p.x==13.183 and p.z==-16.813)
   else
-    assert(p.x==13.15 and p.y==2 and p.z==track.rows[row].paths[2].pos[3])
+    assert(p.x==13.15 and p.z==track.rows[row].paths[2].pos[3])
   end
 end
 local function descend()

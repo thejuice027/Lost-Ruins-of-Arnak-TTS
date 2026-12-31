@@ -171,7 +171,12 @@ local function checkSplash(panel)
   checkWindowCorners(parts[2],'#F3B94EFF',17)
   checkSoftCurve(parts[3],'#F3B94EFF')
   assert(parts[3].children[1].attributes.image=='arnak-solo-splash')
-  local box=parts[5]
+  local box=parts[4]
+  local hit=parts[5].attributes
+  assert(parts[5].tag=='Button' and hit.id=='splashHit' and hit.onClick=='closeSplashScreen')
+  assert(hit.rectAlignment=='MiddleCenter' and hit.width=='100%' and hit.height=='100%')
+  assert(hit.color=='#FFFFFF00' and hit.colors=='#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00')
+  assert(parts[6].attributes.id=='closeSplashFrame' and parts[6].attributes.offsetXY=='415 335')
   local fill,label=box.children[1],box.children[2].attributes
   local w,h=fill.attributes.width,fill.attributes.height
   assert(box.attributes.color=='clear' and fill.attributes.color=='clear')
@@ -364,8 +369,8 @@ local function loadMenu(mode)
       assert(key=='unrelated' or startupArt[key],key)
     end
     if mode=='early' then
-      closeSplashScreen()
-      closeSplashScreen()
+      _G[a.splashHit.onClick]()
+      _G[a.closeSplash.onClick]()
       assert(not a.optionsMenu)
     end
     UI.loading=false
@@ -430,10 +435,10 @@ assert(a.chapterCodeFrame.width==578 and a.chapterCodeFrame.height==40)
 assert(clicks.closeSplashScreen and clicks['menuStart(1)'] and clicks['menuStart(2)'] and not clicks.resetSetupOptions and not clicks.baseGameOnly)
 menuOptions()
 assert(not a.optionsMenu.active)
-closeSplashScreen()
+_G[a.splashHit.onClick]()
 assert(not a.SplashScreen.active and a.optionsMenu.active and a.optionsMenu.rectAlignment=='MiddleCenter')
 uiOff()
-closeSplashScreen()
+_G[a.closeSplash.onClick]()
 assert(not a.optionsMenu.active)
 menuOptions()
 local switches={'expeditionLeaders','missingExpedition','surpriseShipment','promos',
@@ -1020,7 +1025,7 @@ do
 end
 loadMenu('stale')
 loadMenu('cached')
-closeSplashScreen()
+_G[a.closeSplash.onClick]()
 selectOption('board3',true)
 assert(not a.research1Hit.interactable and not a.research9Hit.interactable)
 assert(a.research9Idol.color=='#FFFFFF3D')
@@ -1124,6 +1129,11 @@ local function checkTrack(id,art,y)
     local label=a[id..'Tick'..tick]
     assert(tonumber(label.offsetXY:match('^%S+'))+label.width/2==228+tick*step)
     assert(label.fontStyle==(tick==selected and 'Bold' or 'Normal'))
+    local hit=a[label.id..'Hit']
+    local hx,hy=hit.offsetXY:match('^(%S+) (%S+)$')
+    assert(tonumber(hx)+hit.width/2==228+tick*step)
+    assert(-tonumber(hy)>=y+slider.height/2 and -tonumber(hy)<=y+32 and -tonumber(hy)+hit.height>y+32)
+    assert(hit.interactable~=false and hit.raycastTarget~=false)
   end
 end
 local function checkTracks()
@@ -1132,22 +1142,30 @@ local function checkTracks()
   checkTrack('objectiveSlider','arnakCoin',274)
 end
 checkTracks()
-local function adjust(id,value)
-  _G[a[id].onValueChanged](nil,tostring(value),id)
+local function adjust(id,value,clickNumber)
+  if clickNumber then
+    local hit=a[id..'Tick'..value..'Hit']
+    _G[hit.onClick](nil,'-1',hit.id)
+  else
+    _G[a[id].onValueChanged](nil,tostring(value),id)
+  end
   local red,purple=tonumber(a.redSlider.value),tonumber(a.purpleSlider.value)
   assert(red+purple<=5 and tonumber(a[id].value)==value)
   assert(a.greenText.text=='Green Actions: '..(5-red-purple))
   assert(a.rivalDifficulty.text=='Difficulty: '..(red+2*purple)..' / 10')
   checkTracks()
 end
-for i=0,5 do
-  for j=0,5 do
-    adjust('redSlider',i)
-    adjust('purpleSlider',j)
-    assert(tonumber(a.redSlider.value)==math.min(i,5-j))
-    adjust('redSlider',i)
-    assert(tonumber(a.purpleSlider.value)==math.min(j,5-i))
+for _,clickNumber in ipairs({false,true}) do
+  for i=0,5 do
+    for j=0,5 do
+      adjust('redSlider',i,clickNumber)
+      adjust('purpleSlider',j,clickNumber)
+      assert(tonumber(a.redSlider.value)==math.min(i,5-j))
+      adjust('redSlider',i,clickNumber)
+      assert(tonumber(a.purpleSlider.value)==math.min(j,5-i))
+    end
   end
+  for i=0,4 do adjust('objectiveSlider',i,clickNumber) end
 end
 adjust('redSlider',5)
 adjust('purpleSlider',1)
@@ -2206,8 +2224,15 @@ end
 local Campaign={claimEncounter=function(c)assert(c=='Blue') encounters=encounters+1 end}
 local doneLoading=true
 local function isSeated(c)return c=='Blue' end
+local Physics={cast=function()return {} end}
 local function getAvailableArcheologist()
- if not noPawn then return {setPositionSmooth=function()moves=moves+1 end} end
+ if not noPawn then return {
+   setAngularVelocity=noop,setVelocity=noop,setRotationSmooth=noop,
+   getBoundsNormalized=function()return {size={y=2.088},offset={y=0}} end,
+   setPositionSmooth=function(p,collide)
+     assert(p.y>2.57 and p.y<2.70 and collide==false)
+     moves=moves+1
+   end} end
 end
 local SearchLib={inArea=function()return objects end,atPosition=function(_,kind)
  if kind=='isPawnOrBlocked' then return blocked and {{hasTag=function()return true end}} or {} end
@@ -2948,8 +2973,12 @@ assert(plus.label=='+' and plus.width==520)
 call(mat,'Blue')
 assert(hints==0 and plus.width==520)
 worker=piece(Vector(31,2,19))
+Physics={cast=function()return {{hit_object=mat,normal={y=1},point={y=1.581}}} end}
+mat.hasTag=function(tag)return tag=='Playermat' end
+worker.setVelocity,worker.setAngularVelocity,worker.setRotationSmooth=noop,noop,noop
+worker.getBoundsNormalized=function()return {size={y=2.088},offset={y=0}} end
 worker.setPositionSmooth=function(p)
-  assert(p.x==spot.x and p.z==spot.z and p.y==pawnY)
+  assert(p.x==spot.x and p.z==spot.z and p.y>2.625 and p.y<2.68 and spot.y==1.6)
   worker.pos,worker.moving=p,true
 end
 pieces.pawn={worker}

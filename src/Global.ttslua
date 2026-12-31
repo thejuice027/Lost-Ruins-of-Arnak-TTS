@@ -21,12 +21,13 @@ COLOR_LIST                  = { "Blue", "Red", "Yellow", "Green" }
 
 RESEARCH_TOKENS             = { "magnifying", "journal", "lantern" }
 
+-- Pawn home coordinates describe the surface beneath the feet, not the model pivot.
 PLAYER_VARS                 = {
   Red = {
     allZoneGuid          = 'b32bc6',
     playAreaZoneGuid     = '472eb8',
     pawns                = { 'b2d015', '47658b', 'bfb9eb' },
-    pawnPositions        = { { -36.33, 2.30, 24.41 }, { -32.91, 2.30, 24.03 }, { -34.38, 2.30, 25.02 } },
+    pawnPositions        = { { -36.33, 1.531, 24.41 }, { -32.91, 1.531, 24.03 }, { -34.38, 1.531, 25.02 } },
     resourceBags         = {
       t = '7cf312',
       a = 'b5027a',
@@ -52,7 +53,7 @@ PLAYER_VARS                 = {
     allZoneGuid          = 'd9da53',
     playAreaZoneGuid     = '67c9fd',
     pawns                = { 'c8a97b', 'ddd08f', '822412' },
-    pawnPositions        = { { 36.29, 2.30, 24.02 }, { 32.87, 2.30, 24.41 }, { 34.82, 2.30, 25.02 } },
+    pawnPositions        = { { 36.29, 1.531, 24.02 }, { 32.87, 1.531, 24.41 }, { 34.82, 1.531, 25.02 } },
     resourceBags         = {
       t = 'd40949',
       a = '20ff93',
@@ -78,7 +79,7 @@ PLAYER_VARS                 = {
     allZoneGuid          = '05b782',
     playAreaZoneGuid     = 'df8647',
     pawns                = { '609cfd', 'ddc20b', 'b4abfd' },
-    pawnPositions        = { { 36.29, 2.30, -16.98 }, { 32.87, 2.30, -16.59 }, { 34.82, 2.30, -15.98 } },
+    pawnPositions        = { { 36.29, 1.531, -16.98 }, { 32.87, 1.531, -16.59 }, { 34.82, 1.531, -15.98 } },
     resourceBags         = {
       t = '9bf040',
       a = '64418c',
@@ -104,7 +105,7 @@ PLAYER_VARS                 = {
     allZoneGuid          = '19cc4f',
     playAreaZoneGuid     = '7a5b2c',
     pawns                = { 'e94bc0', 'dabf30', 'b5f37c' },
-    pawnPositions        = { { -36.33, 2.30, -16.59 }, { -32.91, 2.30, -16.98 }, { -34.38, 2.30, -15.98 } },
+    pawnPositions        = { { -36.33, 1.531, -16.59 }, { -32.91, 1.531, -16.98 }, { -34.38, 1.531, -15.98 } },
     resourceBags         = {
       t = 'cf6aea',
       a = 'd28bcd',
@@ -495,7 +496,7 @@ solo                        = {
     o = { -51.42, 1.65, 25.23 }
   },
   pawns = { '47658b', 'bfb9eb', 'b2d015', 'fb9f5d', '9f84c9', 'e5b510' },
-  pawnPositions = { { -36.50, 2.20, 20 }, { -34.50, 2.20, 20 }, { -32.50, 2.20, 20 }, { -36.50, 2.20, 18 }, { -34.50, 2.20, 18 }, { -32.50, 2.20, 18 } },
+  pawnPositions = { { -36.50, 1.5, 20 }, { -34.50, 1.5, 20 }, { -32.50, 1.5, 20 }, { -36.50, 1.5, 18 }, { -34.50, 1.5, 18 }, { -32.50, 1.5, 18 } },
   deckPositions = { { -60.57, 1.65, 17.70 }, { -56.58, 1.60, 17.70 } },
   setupPositions = { { -60.57, 1.53, 42.48 }, { -56.58, 1.53, 42.48 } },
   acquiredStuffPositions = {
@@ -526,7 +527,7 @@ end
 
 tableY            = 1.5
 tileY             = 1.6
-pawnY             = 2.3
+pawnY             = 2.3 -- center of the site occupancy search only
 faceup            = Vector(0, 180, 0)
 facedown          = Vector(0, 180, 180)
 buttonLabels      = {
@@ -1375,6 +1376,39 @@ function BoardSpaces.availablePawn(playerColor, spotPos)
   return pawn
 end
 
+-- Raycast close to the playing surface so a held piece above the spot is ignored.
+-- This also works when the tent has flipped or a site overlay is in place.
+function BoardSpaces.pawnLanding(pos, pawn)
+  local x, z = pos.x or pos[1], pos.z or pos[3]
+  local surface = pos.y or pos[2]
+  for _, hit in ipairs(Physics.cast({
+    type=1, origin={x, 2.1, z}, direction={0,-1,0}, max_distance=0.8
+  })) do
+    local obj = hit.hit_object
+    if obj and obj ~= pawn and not obj.held_by_color and not obj.hasTag('pawn') and hit.normal.y > 0.8 then
+      surface = hit.point.y
+      break
+    end
+  end
+
+  -- A bagged 2.2-scale figure has no live collider yet. Its resting pivot
+  -- on a tent is 2.57445, with the top of the tent at 1.531.
+  local feet = 1.044
+  if pawn and not pawn.loading_custom then
+    local bounds = pawn.getBoundsNormalized()
+    if bounds.size.y > 0 then feet = bounds.size.y * 0.5 - bounds.offset.y end
+  end
+  return Vector(x, surface + feet + 0.04, z)
+end
+
+function BoardSpaces.movePawn(pawn, pos, fast)
+  local target = BoardSpaces.pawnLanding(pos, pawn)
+  pawn.setVelocity({0,0,0})
+  pawn.setAngularVelocity({0,0,0})
+  pawn.setRotationSmooth(faceup, false, true)
+  pawn.setPositionSmooth(target, false, fast or false)
+end
+
 -- The Captain's specialist space is on the player mat, outside the site grid.
 function BoardSpaces.addSpecialist(color)
   local mat = PlayermatApi.getPlayermats(color)
@@ -1392,7 +1426,7 @@ function BoardSpaces.addSpecialist(color)
         if not pawn then return end
         move.pawn = pawn
         BoardSpaces.hide(name, true)
-        pawn.setPositionSmooth(move.pos:copy():setAt('y', pawnY), false, false)
+        BoardSpaces.movePawn(pawn, move.pos)
         Hotseat.log('called on a specialist', color)
         broadcastToAll('Use the silver effect of an assistant available on the supply board.', 'White')
       end
@@ -1505,7 +1539,7 @@ function attemptMove(playerColor, spotPos, sitePos, reward, campIndex, site, man
 
   -- move pawn
   Hotseat.log("placed an archaeologist", playerColor)
-  pawn.setPositionSmooth(spotPos:setAt("y", pawnY), false, false)
+  BoardSpaces.movePawn(pawn, spotPos)
   if not campIndex then
     Campaign.claimEncounter(playerColor,sitePos)
   elseif repair then
@@ -2875,7 +2909,7 @@ do
 
   local function moveConvoy(piece,p,dx)
     -- Leave the worker spaces clear.
-    piece.setPositionSmooth(Vector(p.x+dx,2.65,p.z+1.45),false,false)
+    BoardSpaces.movePawn(piece, Vector(p.x+dx,1.6,p.z+1.45))
   end
 
   function Campaign.convoyPurchase(column,reminderOnly)
@@ -4355,6 +4389,10 @@ local function soloSetupPage()
         offsetXY=(x-16).." "..(-y-20),width=32,height=24,alignment="MiddleCenter",
         fontSize=16,fontStyle=tick==value and "Bold" or "Normal",
         color=tick==value and track.color or "#705336",raycastTarget=false})
+      -- Start just below the slider so dragging along the rail stays uninterrupted.
+      add("Button",{id=id.."Tick"..tick.."Hit",onClick="clickSoloTick",rectAlignment="UpperLeft",
+        offsetXY=(x-22).." "..(-y-22),width=44,height=24,color="#FFFFFF00",
+        colors="#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00"})
     end
     add("Image",{id=id.."Token",image=SetupParts.playing and track.icon or nil,
       active=SetupParts.playing==true,preserveAspect=true,raycastTarget=false,
@@ -4831,7 +4869,6 @@ local function splashPanel()
       roundedFill(splashWidth+2*goldBorder,splashHeight+2*goldBorder,"#F3B94EFF",20-blackBorder),
       insetLayer({tag="Image",attributes={image=splashAsset,width=splashWidth,height=splashHeight,
         color="#FFFFFFFF",rectAlignment="MiddleCenter",raycastTarget=false}},20-blackBorder-goldBorder,"#F3B94EFF"),
-      exileCloseButton("closeSplash", "closeSplashScreen", "MiddleCenter", "415 335", 52),
       {
         tag = "Panel",
         attributes = {
@@ -4871,7 +4908,12 @@ Surprise Shipment are from Juice.]]
             }
           }
         }
-      }
+      },
+      -- Cover the artwork and credits, keeping the X on top for its own hover and click.
+      {tag="Button", attributes={id="splashHit", onClick="closeSplashScreen",
+        rectAlignment="MiddleCenter", width="100%", height="100%", color="#FFFFFF00",
+        colors="#FFFFFF00|#FFFFFF00|#FFFFFF00|#FFFFFF00"}},
+      exileCloseButton("closeSplash", "closeSplashScreen", "MiddleCenter", "415 335", 52)
     } or {}
   }
 end
@@ -5026,7 +5068,7 @@ function createGlobalXml(onReady)
   end
 end
 
--- Function called by the button to hide the UI
+-- The splash and its X share the same dismissal path.
 function closeSplashScreen()
   if not splashOpen then return end
   splashOpen = false
@@ -5214,6 +5256,11 @@ local function setSoloTrack(track, value)
   UI.setAttribute(id..'Tick'..previous, 'color', '#705336')
   UI.setAttribute(id..'Tick'..value, 'fontStyle', 'Bold')
   UI.setAttribute(id..'Tick'..value, 'color', track.color)
+end
+
+function clickSoloTick(player, _, buttonId)
+  local id, tick = buttonId:match('^(%a+Slider)Tick(%d+)Hit$')
+  if id then uiSlider(player, tick, id) end
 end
 
 function uiSlider(_, value, id)
@@ -7046,14 +7093,14 @@ end
 local function campaignFigure(name,pos)
   local data=Campaign.figure
   if not data then
-    local marker=campaignMarker(name,pos,'White')
+    local marker=campaignMarker(name,Vector(pos.x,2,pos.z),'White')
     marker.addTag('campaign')
     return marker
   end
   data.GUID=nil
   data.Tags={'campaign'}
   data.Nickname=name
-  return spawnObjectData({data=data,position=pos,rotation=faceup})
+  return spawnObjectData({data=data,position=BoardSpaces.pawnLanding(pos),rotation=faceup})
 end
 
 local function campaignFear(p,rotation)
@@ -7180,17 +7227,17 @@ function Campaign.chapter()
       for j=1,(student and 2 or 1) do
         campaignTake(decks.idols,play(i)+Vector(4*j,0,0),facedown)
       end
-      campaignFigure('Professor Kutil',Vector(8.7+(i-1)*7.5,2,-10.5))
+      campaignFigure('Professor Kutil',Vector(8.7+(i-1)*7.5,1.6,-10.5))
     end
   elseif n==5 then
     for i=1,humans do
-      campaignFigure('Supply convoy',data.lvl1[1].pos+Vector(i*1.6-2,1,0))
+      campaignFigure('Supply convoy',data.lvl1[1].pos+Vector(i*1.6-2,0,0))
     end
     campaignCard(Campaign.rewards[n][1],Campaign.loupePosition())
     campaignCard(Campaign.rewards[n][2],Campaign.flareGunPosition())
     campaignCard(Campaign.rewards[n][3],Campaign.scepterPosition())
   else
-    campaignFigure('Doctor Havran',Vector(10,2,12)).setColorTint('Red')
+    campaignFigure('Doctor Havran',Vector(10,1.6,12)).setColorTint('Red')
     -- The glass only blocks the first temple space. The figure descends.
     red.setPosition(track.templePositions[1])
     red.setLock(true)
@@ -7479,12 +7526,11 @@ local function setupArchaeologists(color, tokenBag)
     for i, guid in ipairs(rivalPawns()) do
       local pawn = getObjectFromGUID(guid)
       if pawn then
-        pawn.setRotationSmooth(faceup, false, true)
-        pawn.setPositionSmooth(solo.pawnPositions[i], false, true)
+        BoardSpaces.movePawn(pawn, solo.pawnPositions[i], true)
       else
         -- The spare is second in the rival's placement order.
         local bag = guid == spare and tokenBag or soloBag
-        bag.takeObject({ guid = guid, position = solo.pawnPositions[i], rotation = faceup, smooth = false })
+        bag.takeObject({ guid = guid, position = BoardSpaces.pawnLanding(solo.pawnPositions[i]), rotation = faceup, smooth = false })
       end
     end
     return
@@ -7494,8 +7540,7 @@ local function setupArchaeologists(color, tokenBag)
   local extra = getObjectFromGUID(spare)
   if board == 1 then -- Captain
     if not extra then
-      local p = seat.pawnPositions[3]
-      tokenBag.takeObject({ guid = spare, position = {p[1], p[2] + 0.5, p[3]}, rotation = faceup, smooth = false })
+      tokenBag.takeObject({ guid = spare, position = BoardSpaces.pawnLanding(seat.pawnPositions[3]), rotation = faceup, smooth = false })
     end
   elseif extra then
     extra.destruct() -- Older tables already have the third figure on the tent.
@@ -10246,15 +10291,15 @@ do
 
   -- Center Havran below the idol slots without shifting the guardian stack.
   local chamberPositions={
-    [upper]=Vector(13.215,2.603,-6.354),
-    [lower]=Vector(13.183,2.603,-16.813)
+    [upper]=Vector(13.215,1.56,-6.354),
+    [lower]=Vector(13.183,1.56,-16.813)
   }
 
   local function moveHavran(tree,row,stack)
     local z=paths(row)[2].pos[3]
     for _,obj in ipairs(getObjectsWithTag('campaign')) do
       if obj.getName()=='Doctor Havran' then
-        obj.setPositionSmooth(chamberPositions[row] or Vector(13.15,2,z),false,true)
+        BoardSpaces.movePawn(obj, chamberPositions[row] or Vector(13.15,1.56,z), true)
         break
       end
     end
@@ -10588,8 +10633,7 @@ function nextRoundCoroutine()
     for i, guid in ipairs(pawns) do
       local pawn = getObjectFromGUID(guid)
       if pawn ~= nil then
-        pawn.setRotationSmooth(faceup, false, true)
-        pawn.setPositionSmooth(pawnPositions[i], false, false)
+        BoardSpaces.movePawn(pawn, pawnPositions[i])
       end
     end
 
@@ -12414,7 +12458,7 @@ function exile(object, actor)
       local p = object.getPosition()
       if math.abs(p.x-ritual.x)>1.5 or math.abs(p.z-ritual.z)>1.5 then
         -- The printed ritual slot runs sideways beside the draw deck.
-        DeckLib.placeOrMergeIntoDeck(object, ritual, Vector(0,270,0))
+        DeckLib.placeOrMergeIntoDeck(object, ritual, Vector(0,90,0))
         return true
       end
     end
@@ -12541,8 +12585,7 @@ function rivalMovePawn(toPos)
     return false
   end
 
-  pawn.setRotationSmooth(faceup, false, true)
-  pawn.setPositionSmooth(toPos, false, false)
+  BoardSpaces.movePawn(pawn, toPos)
   soloStatus.pawnsOut = pawnNo
   return true
 end

@@ -27,6 +27,7 @@ disabled,cardPickups,returningCards={},{},{}
 """)
 lua.globals().RESEARCH_TRACK_DATA = lua.execute((src / "ResearchTrackData.ttslua").read_text(encoding="utf8"))
 lua.execute(
+    part("function BoardSpaces.pawnLanding(", "-- The Captain's specialist space") +
     part("Campaign.achievementNames =", "Campaign.earned =") +
     part("MAIN_BOARD_DATA ", "soloStatus ") +
     part("function BoardSpaces.campsFlooded()", "function BoardSpaces.closed(") +
@@ -46,14 +47,17 @@ lua.execute(
     part("function rivalTurnCoroutine()", "function rivalHandleSpiderTempleAction()") +
     """
 local function noop()end
+Physics={cast=function()return {} end}
 local board=MAIN_BOARD_DATA.base
 local hidden=Vector(RESEARCH_TRACK_DATA[6].site1pos)
 local a,b=board.lvl1,board.lvl2
 local function figure(pos)
   local piece={moves=0,pos=pos,getName=function()return 'Supply convoy' end,isSmoothMoving=function()return false end}
   piece.getPosition=function()return piece.pos end
+  piece.setVelocity,piece.setAngularVelocity,piece.setRotationSmooth=noop,noop,noop
+  piece.getBoundsNormalized=function()return {size={y=2.088},offset={y=0}} end
   piece.setPositionSmooth=function(p,collide)
-    assert(not collide)
+    assert(not collide and p.y>2.64 and p.y<2.72)
     piece.moves=piece.moves+1
     piece.pos=p
   end
