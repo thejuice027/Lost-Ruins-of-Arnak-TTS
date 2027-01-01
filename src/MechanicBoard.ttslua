@@ -1,8 +1,3 @@
-local ROT_OFFSET = {
-  cw  = Vector(0, 90, 0),
-  ccw = Vector(0, -90, 0)
-}
-
 function onLoad()
   self.createButton({
     label          = "↻",
@@ -17,19 +12,9 @@ function onLoad()
   })
 end
 
-function rotateWheel(_, _, isRightClick)
-  local dir = isRightClick and "ccw" or "cw"
-  if WAIT then return end
-  local wheel = getObjectByTag("Wheel")
-  if wheel and not wheel.isSmoothMoving() and not wheel.getVar("fittingWidget") then
-    WAIT = true
-    Wait.time(function() WAIT = false end, 0.5)
-    wheel.setRotationSmooth(wheel.getRotation() + ROT_OFFSET[dir], false, false)
-  end
-end
-
-function getObjectByTag(tag)
-  for _, o in ipairs(getObjectsWithTag(tag)) do
-    return o
+function rotateWheel(_, color, isRightClick)
+  for _, wheel in ipairs(getObjectsWithTag("Wheel")) do
+    wheel.call("turnWheel", {color=color, step=isRightClick and -1 or 1})
+    return
   end
 end

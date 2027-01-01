@@ -36,6 +36,7 @@ Campaign={}
 COLOR_LIST={'Blue','Red','Yellow','Green'}
 Turns={}
 getSeatedPlayers=function()return {'Blue'} end
+Player={getPlayers=function()return {{color='Blue'}}end}
 TEST_VARS={hideSplash=false}
 Time={time=0}
 options={expansions={}}
@@ -485,6 +486,31 @@ local function selectOption(id,on)
   if checkToggle(id)~=on then click(id) end
   assert(checkToggle(id)==on,id)
 end
+-- The button describes the next click, including a player joining before taking a seat.
+do
+  local button=a.standardGame
+  assert(button.onClick=='menuStart(2)' and button.text=='Set Up Standard Game')
+  local solo=Player.getPlayers
+  Player.getPlayers=function()return {{color='Blue'},{color='Grey'}}end
+  onPlayerConnect()
+  assert(button.text=='Start Standard Game')
+  selectOption('leaders2',true)
+  assert(button.text=='Set Up Standard Game')
+  selectOption('leaders3',true)
+  assert(button.text=='Start Standard Game')
+  selectOption('leaders4',true)
+  assert(button.text=='Set Up Standard Game')
+  selectOption('leaders1',true)
+  assert(button.text=='Start Standard Game')
+  selectOption('board1',true)
+  selectOption('staff1',true)
+  assert(button.text=='Start Standard Game')
+  selectOption('board5',true)
+  selectOption('staff3',true)
+  Player.getPlayers=solo
+  onPlayerDisconnect()
+  assert(button.text=='Set Up Standard Game')
+end
 click('staff1')
 click('staff1')
 assert(checkToggle('staff1') and not checkToggle('staff3'))
@@ -610,9 +636,11 @@ assert(not a.expeditionLeaders_guardians and not a.missingExpedition_sites)
 local function clearExpansions()
   for _,id in ipairs(switches) do selectOption(id,false) end
 end
+Player.getPlayers=function()return {{color='Blue'},{color='Red'}} end
 selectOption('leaders2',true)
-assert(checkToggle('leaders2'))
+assert(checkToggle('leaders2') and a.standardGame.text=='Set Up Standard Game')
 clearExpansions()
+assert(a.standardGame.text=='Start Standard Game')
 click('leaders2')
 assert(not checkToggle('leaders2') and checkToggle('leaders3'))
 assert(a.leaders2Idol.color=='#0000000E')
@@ -936,7 +964,7 @@ do
         local function loading()
           assert(a.historyButton.text=='Loading...' and a.previewBackdrop.active and not a.previewLoading)
           assert(a.manualBlueBoard.text=='Board' and a.manualBlueAid.text=='Leader aid')
-          assert(a.manualBlueStarters.text=='Starter cards' and a.manualContinueBlue.text=='Continue')
+          assert(a.manualBlueStarters.text=='Starter cards' and a.manualContinueBlue.text=='Start')
           assert(a.continueMenu.active and not (a.historyPanel and a.historyPanel.active))
         end
         clickSettings()
@@ -1104,6 +1132,7 @@ getObjectByTag=function() return {getStateId=function()return 1 end} end
 -- Standard solo asks before any board or leader setup. The last slider moved wins.
 TEST_VARS.defineSeated=false
 Player={getPlayers=function()return {{color='Red'}} end}
+assert(a.standardGame.text=='Set Up Standard Game')
 menuStart(nil,'2')
 assert(not launched and not setupInProgress and not a.optionsMenu.active and a.soloMenu.active)
 assert(a.soloMenu.width==a.optionsMenu.width and a.soloMenu.height==a.optionsMenu.height)
@@ -1366,7 +1395,7 @@ local function testDraft()
     else
       assert(a.leaderDraftBlue1Idol.color==a.leaderDraftBlue2Idol.color)
     end
-    assert(clicks.advanceLeaderDraft)
+    assert(clicks.advanceLeaderDraft and a.leaderDraftBlueNext.text==(#seats==1 and 'Start' or 'Continue'))
   end
   local function choose(color)
     local prefix='leaderDraft'..color
@@ -1437,7 +1466,7 @@ local function testDraft()
   menuStartSolo()
   prepare(true)
   assert(leaderDraftOffers.Blue==pair and leaderDraftPicks.Blue==pair[1])
-  -- A repeated click can land on the new Continue with an existing pick.
+  -- A repeated click can land on Start with an existing pick.
   local count=launches
   advanceLeaderDraft(Player.Blue)
   assert(a.leaderDraftBlue.active and launches==count)
@@ -1458,10 +1487,12 @@ local function testDraft()
   pickDraftLeader(Player.Blue,'1')
   advanceLeaderDraft(Player.Blue)
   assert(a.leaderDraftRed.active and Turns.turn_color=='Blue' and not Turns.enable)
+  assert(a.leaderDraftRedNext.text=='Start')
   checkStarters(Player.Blue,'2',STARTER_DECK_DATA[manualLeaderNames[leaderDraftOffers.Red[2]]])
   pickDraftLeader(Player.Blue,'2')
   back('leaderDraftRed',Player.Blue)
   assert(a.leaderDraftBlue.active and Turns.turn_color=='Blue' and not Turns.enable)
+  assert(a.leaderDraftBlueNext.text=='Continue')
   advanceLeaderDraft(Player.Blue)
   assert(leaderDraftPicks.Red==leaderDraftOffers.Red[2])
   advanceLeaderDraft(Player.Blue)
@@ -1489,6 +1520,7 @@ local function testDraft()
   assert(not leaderDraftPicks.Blue)
   choose('Blue')
   assert(a.leaderDraftRed.active and not a.leaderDraftRed.visibility)
+  assert(a.leaderDraftRedNext.text=='Start')
   local blue,red=leaderDraftOffers.Blue,leaderDraftOffers.Red
   pickDraftLeader(Player.Red,'1')
   back('leaderDraftRed',Player.Blue)
@@ -1518,6 +1550,7 @@ local function testDraft()
       assert(ok and v==1 and coroutine.status(co)=='dead',v)
     end)
     assert(a.continueMenu.active and not a.soloMenu.active and a.manualRowBlue.active)
+    assert(a.manualContinueBlue.text=='Start')
   end
   selectOption('leaders2',true)
   Player.getPlayers=function()return {Player.Blue} end
@@ -1570,6 +1603,11 @@ local function testDraft()
     pickManualLeader(Player.Blue,'Mechanic','manualChoiceBlue')
     checkBoard(Player.Blue,'Blue','Blue',8)
     assert(tonumber(a.manualChoiceBlue.value)==1,'Filtered solo list lost Mechanic')
+    unchanged(function() pickManualLeader(Player.Blue,'Random','manualChoiceBlue') end)
+    assert(manualLeaders.Blue==0 and tonumber(a.manualChoiceBlue.value)==5)
+    assert(a.manualBlueRandom.active and not a.manualBlueAid.active and boards.Blue.getStateId()==1)
+    unchanged(function() pickManualLeader(Player.Blue,'Base','manualChoiceBlue') end)
+    assert(manualLeaders.Blue==11 and a.manualBlueAid.active and not a.manualBlueRandom.active)
     options.components=components
     SetupParts.updateManualDropdowns()
   end
@@ -1717,12 +1755,15 @@ end
 menuOptions()
 selectOption('leaders1',true)
 Player.getPlayers=function()return {{color='Blue'},{color='Red'}} end
+onPlayerChangeColor()
+assert(a.standardGame.text=='Start Standard Game')
 launched=nil
 menuStart(nil,'2')
 assert(launched=='setupGame' and not a.soloMenu.active)
 setupInProgress=false
 menuOptions()
 selectOption('leaders2',true)
+assert(a.standardGame.text=='Set Up Standard Game')
 menuStart(nil,'2')
 openPicker()
 back('continueMenu')
@@ -1820,6 +1861,7 @@ end
 local UI={setAttribute=function(id,key,value)
   if id=='openingHotseatTitle' then table.insert(covers,value) end
 end}
+local MessageQueue={flushPending=function()end}
 local Hotseat={refresh=function() table.insert(locks,turn) end}
 local SetupParts={showArtwork=function(id,name)
   assert(id=='openingHotseatArt' and (name=='arnakHandoff1' or name=='arnakHandoff2'))
@@ -1981,6 +2023,7 @@ local options={campaign=true,solo=true}
 local seatedPlayerColors={'Blue','Green','Red'}
 local Player={Blue={color='Blue',steam_id='1'},Green={color='Green',steam_id='1'}}
 local Hotseat={refresh=noop}
+local MessageQueue={flushPending=noop}
 local Campaign={checkAchievements=noop}
 local function isSeated(c)return Player[c]~=nil or c=='Red' end
 local function getPlayerName(c)return c end
@@ -2333,6 +2376,7 @@ local function noop() end
 local function empty() return {} end
 local function zone(objects) return {getObjects=function()return objects end} end
 local played={}
+local BoardSpaces={}
 local zones={play=zone(played),all=zone({}),discard=zone({}),rival=zone({})}
 function getObjectFromGUID(id) return zones[id] end
 options={solo=true,campaign=true,chapter=2,staff=1,objectives=0,playerBoards={Blue=5}}
@@ -2533,6 +2577,7 @@ for _,kept in ipairs({true,false}) do
  local delivery=card(SPECIAL_DELIVERY_GUID)
  zones[SPECIAL_DELIVERY_GUID]=delivery
  delivery.getTags=function()return {'SpecialDelivery'} end
+ delivery.isDestroyed=function()return false end
  local returns=0
  delivery.deal=function(n,color)
   assert(n==1 and color=='Blue')
@@ -3639,10 +3684,13 @@ for module in ('MechanicBoard','GoldenToothAttacher','Wheel'):
       createButton=function(b)seen[b.click_function]=b.tooltip end,
       addContextMenuItem=function(label,fn)menu[label]=fn end,
       removeAttachments=function()removed=removed+1 end,
-      getRotation=function()return angle end,
+      getPosition=function()return 0 end,
+      getData=function()return {} end,
       isSmoothMoving=function()return false end,
-      getVar=function()return nil end,
-      setRotationSmooth=function(y)angle=y end
+      call=function(name,args)
+        assert(name=='turnWheel' and args.color=='Blue')
+        angle=angle+args.step*90
+      end
     }
     getObjectsWithTag=function(tag)assert(tag=='Wheel') return {self} end
     """+code+"""

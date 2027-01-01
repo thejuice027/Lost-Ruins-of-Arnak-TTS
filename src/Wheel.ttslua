@@ -12,20 +12,47 @@ local function near(p, target)
   return (p.x-target.x)^2 + (p.z-target.z)^2 <= 1.8^2
 end
 
-local function occupied(target)
-  -- Read the actual attachments so rotating or detaching needs no slot bookkeeping.
+-- Read actual attachments, including ones restored by a save. A quarter turn
+-- moves each occupied gap one place around the fixed top/right/bottom/left ring.
+local function occupiedSlots(step)
+  local taken, center = {}, self.getPosition()
   for _, child in ipairs(self.getData().ChildObjects or {}) do
     local t = child.Transform
-    if near(self.positionToWorld(Vector(t.posX,t.posY,t.posZ)),target) then return true end
+    local p = self.positionToWorld(Vector(t.posX,t.posY,t.posZ))
+    for i, slot in ipairs(slots) do
+      if near(p,center + slot.offset) then
+        taken[(i - 1 + (step or 0)) % 4 + 1] = true
+        break
+      end
+    end
   end
-  return false
+  return taken
 end
 
-local function fit(widget, index)
+local function report(color, taken, attached, step)
+  local names = {"top","right","bottom","left"}
+  local locations = {}
+  for i, name in ipairs(names) do
+    if taken[i] then locations[#locations+1] = name end
+  end
+  Global.call("logMechanicWheel", {color=color, locations=locations, attached=names[attached], step=step})
+end
+
+local waiting, fittingWidget = false, nil
+function turnWheel(args)
+  if waiting or fittingWidget or self.isSmoothMoving() then return end
+  waiting = true
+  Wait.time(function() waiting = false end, 0.5)
+  local taken = occupiedSlots(args.step)
+  self.setRotationSmooth(self.getRotation() + Vector(0,90 * args.step,0),false,false)
+  report(args.color,taken,nil,args.step)
+end
+
+local function fit(widget, index, color)
   local slot = slots[index]
   local target = self.getPosition() + slot.offset
-  -- The turn button reads this while the piece is in flight.
-  fittingWidget = JSON.encode({guid=widget.getGUID(),slot=index})
+  -- Block rotation and preserve the actor if the game is saved mid-slide.
+  fittingWidget = JSON.encode({guid=widget.getGUID(),slot=index,color=color})
   widget.setLock(true)
   widget.setPositionSmooth(target,false,true)
   widget.setRotationSmooth(Vector(0,slot.yaw,0),false,true)
@@ -33,9 +60,12 @@ local function fit(widget, index)
     fittingWidget = nil
     if widget.isDestroyed() then return end
     widget.setLock(false)
-    if not widget.held_by_color and near(widget.getPosition(),target) and not occupied(target) then
-      self.addAttachment(widget)
-    end
+    if widget.held_by_color or not near(widget.getPosition(),target) then return end
+    local taken = occupiedSlots()
+    if taken[index] then return end
+    self.addAttachment(widget)
+    taken[index] = true
+    report(color,taken,index)
   end, function() return widget.isDestroyed() or not widget.isSmoothMoving() end)
 end
 
@@ -46,10 +76,10 @@ function dropWidget(args)
     if near(p,target) then
       if fittingWidget or self.isSmoothMoving() then
         broadcastToColor("Wait for the wheel to stop, then drop the widget again.",args.color)
-      elseif occupied(target) then
+      elseif occupiedSlots()[index] then
         broadcastToColor("That slot is full. Drop the widget on an empty slot.",args.color)
       else
-        fit(args.widget,index)
+        fit(args.widget,index,args.color)
       end
       return
     end
@@ -61,8 +91,11 @@ function onSave()
 end
 
 function onLoad(saved)
-  self.addContextMenuItem("Unattach Teeth", function()
-    if not fittingWidget then self.removeAttachments() end
+  self.addContextMenuItem("Unattach Teeth", function(color)
+    if fittingWidget or self.isSmoothMoving() then return end
+    local taken = occupiedSlots()
+    self.removeAttachments()
+    if next(taken) then report(color,taken) end
   end)
   -- A save during the slide must not leave a loose widget locked on the mat.
   if saved and saved ~= "" then
@@ -71,7 +104,7 @@ function onLoad(saved)
     if widget then
       fittingWidget = saved
       Wait.condition(function()
-        if widget.isDestroyed() then fittingWidget = nil else fit(widget,pending.slot) end
+        if widget.isDestroyed() then fittingWidget = nil else fit(widget,pending.slot,pending.color) end
       end, function() return widget.isDestroyed() or
         (not self.loading_custom and not widget.spawning and not widget.loading_custom) end)
     end

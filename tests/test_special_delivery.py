@@ -82,9 +82,9 @@ Player={Blue={seated=true,getHandObjects=function()return hand end,
  end},
  Green={seated=true,getHandObjects=function()return {} end,
  print=function()error('Special Delivery hint sent to another seat')end}}
-local full=false
+local full, expanded=false,false
 SearchLib={atPosition=function(p)
- if full and p.z==-10 then return {own} end
+ if full and p.z==-10 or expanded and p.z==-5 then return {own} end
  for _,obj in ipairs({artifact,expensive,item}) do
   if obj.pos.x==p.x and obj.pos.z==p.z then return {obj} end
  end
@@ -104,7 +104,7 @@ end
 function delivery.setPositionSmooth(p,collide)
  assert(collide==false and locked and not delivery.use_hands)
  delivery.moving=true
- assert(math.abs(p.x-40)<=17.5 and math.abs(p.z+10)<5)
+ assert(math.abs(p.x-40)<=17.5 and p.z==(expanded and -15 or -10))
  plays=plays+1
  inArea=false
 end
@@ -212,6 +212,9 @@ for _,target in ipairs({7,14}) do
  assert(announcements==1)
 end
 -- A delivery in Chapter Five is a paid Buy, not a free Take or a reminder.
+-- The upper row is full. A double-depth area still has room below it.
+expanded=true
+objects.area.getScale=function()return vec(42,2,20)end
 local pushes,loupes=0,0
 options.chapter,options.marketCount,options.achievements=5,5,nil
 seatedPlayerColors={'Blue','Red'}
@@ -236,4 +239,118 @@ assert(options.marketCount==6 and options.itemCoins==14)
 assert(chat[#chat]:find('Special Delivery',1,true) and chat[#chat]:find('Big Spender',1,true))
 assert(#hints==1,'The private tip should only appear once per game')
 print('Passed private tip, Special Delivery availability, stale clicks, payment, Soda Pop, convoy and Big Spender')
+""")
+
+
+# Simulate a slow extraction, a missed hand and the next round's deck fallback.
+LuaRuntime().execute("""
+local BoardSpaces, decks, Player = {}, {}, {}
+local options={playerBoards={Blue=3,Yellow=3,Green=3,Red=3}}
+local SPECIAL_DELIVERY_GUID='49e35e'
+local function getTent()end
+local function getObjectFromGUID()end
+local function Vector(x,y,z)return {x=x,y=y,z=z}end
+local function above(_,v)assert(v.y>=1) return v end
+local OTHER_EXILED_SPOT={pos='exile'}
+local PlayermatApi={getZonePosition=function()return 'draw' end}
+local SearchLib,wait={}
+""" + part('local function findSpecialDelivery(cards)', 'local function resetTent(') +
+    part('function dealStartingHand(', 'function onClick_getFearCard(') + """
+for _,case in ipairs({'normal','miss','held','elsewhere','exile','draw','failed'}) do
+ local color=({normal='Red',miss='Blue',exile='Green',draw='Yellow'})[case] or 'Blue'
+ local elapsed,attempts,warnings,ordinary,frames=0,0,0,0,0
+ local hand={}
+ local center=Vector(color=='Red' and -51 or 51,5,color=='Green' and -61 or -11)
+ local p=Vector(center.x-7,1.1,center.z)
+ local card={spawning=true,use_hands=false,getGUID=function()return SPECIAL_DELIVERY_GUID end,
+   isDestroyed=function()return false end,isSmoothMoving=function()return false end,
+   getPosition=function()return p end}
+ Player[color]={
+  getHandObjects=function(i)assert(i==1) return hand end,
+  getHandTransform=function(i)assert(i==1) return {position=center,scale=Vector(20,4,4)} end,
+  print=function(s)assert(s:find('Special Delivery')) warnings=warnings+1 end}
+ local deck={getPosition=function()return setmetatable({},{__add=above}) end}
+ function deck.takeObject(t)
+  assert(t.guid==SPECIAL_DELIVERY_GUID and t.smooth==false and t.position)
+  return card
+ end
+ function card.deal(n,c,i)
+  assert(not card.spawning and frames>=4 and card.use_hands and card.interactable and n==1 and c==color and i==1)
+  attempts=attempts+1
+  elapsed=0
+ end
+ wait=function(dt)
+  frames=frames+1
+  if frames==3 then card.spawning=false end
+  if attempts==0 then return end
+  elapsed=elapsed+dt
+  if elapsed<0.3 then return end
+  if case=='held' then card.held_by_color=color
+  elseif case=='elsewhere' then p.z=center.z+8
+  elseif case~='failed' and (case~='miss' or attempts==2) then hand={card} end
+ end
+ function deck.deal(n,c)
+  assert(c==color and n==4 and ordinary==0)
+  assert(hand[1]==card or warnings==1)
+  ordinary=n
+ end
+ decks[color]=deck
+ if case=='exile' or case=='draw' then
+  SearchLib.atPosition=function(pos,kind)assert(kind=='isDeck') return pos==case and {deck} or {} end
+  assert(BoardSpaces.dealSpecialDelivery(color))
+  assert(hand[1]==card and warnings==0)
+ else
+  dealStartingHand(color)
+  assert(ordinary==4 and #hand+ordinary+warnings==5)
+ end
+ assert(attempts==((case=='miss' or case=='failed') and 2 or 1))
+end
+print('Passed Special Delivery spawn, hand confirmation, loose-card retry and refill sources')
+""")
+
+
+# The deal completes before Hotseat locks the other seats. Simulate Red opening
+# with the Baroness in Blue, then hand off the turn with Special Delivery unplayed.
+LuaRuntime().execute("""
+local SPECIAL_DELIVERY_GUID='49e35e'
+local BoardSpaces,TOKEN_GUIDS,SUITCASE_RESOURCE_BAG_GUIDS={},{},{}
+local function noop()end
+local function no()return false end
+local Hotseat={isCoop=no,sharesCoopSeat=no,startResearchTurn=noop}
+local options={playerBoards={Blue=3}}
+local Turns,round,doneLoading={turn_color='Red'},1,true
+local seatedPlayerColors={'Red','Blue','Green','Yellow'}
+local COLOR_LIST=seatedPlayerColors
+local function getSeatedPlayers()return seatedPlayerColors end
+local function getObjectFromGUID()end
+local Player,PLAYER_VARS,hand={Action={}},{},{}
+for _,color in ipairs(seatedPlayerColors) do
+  Player[color]={color=color,steam_id='shared',getHandCount=function()return 1 end,
+    getHandObjects=function(i)assert(i==1) return color=='Blue' and hand or {} end}
+  PLAYER_VARS[color]={resourceBags={},pawns={}}
+end
+local card={type='Card',interactable=true,use_hands=true,hasTag=no,
+  getGUID=function()return SPECIAL_DELIVERY_GUID end,getButtons=function()return {} end}
+local function getObjects()return {card} end
+""" + part('local function findSpecialDelivery(cards)', 'local function resetTent(') +
+    part('local function sharedSeatColor()', 'local function describe(obj)') +
+    part('local cardPickups, returningCards', 'local deckMenus =') +
+    part('local lastActive\nfunction Hotseat.refresh(', 'Hotseat.log = audit') +
+    part('local function allowed(obj, color)', 'function tryObjectRandomize(') + """
+hand={card}
+for _,color in ipairs({'Red','Blue','Green','Yellow'}) do
+  Turns.turn_color=color
+  Hotseat.refresh(true)
+  assert(card.interactable and not disabled[SPECIAL_DELIVERY_GUID],
+    'Hotseat disabled Special Delivery in hand during '..color..' turn')
+  assert(onPlayerAction(Player[color], 'PickUp', {card})==(color=='Blue'))
+end
+-- A played card is protected on the table and released for the next deal.
+hand={}
+Hotseat.refresh(true)
+assert(not card.interactable and not onPlayerAction(Player.Yellow,'PickUp',{card}))
+hand={card}
+Hotseat.refresh(true)
+assert(card.interactable and not disabled[SPECIAL_DELIVERY_GUID])
+print('Passed Hotseat handoffs, hand protection and loose Special Delivery lock')
 """)

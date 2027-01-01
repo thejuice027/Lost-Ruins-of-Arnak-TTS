@@ -57,6 +57,8 @@ do
  local lookup=getObjectFromGUID
  local moves,buttons,moving,locked=0,{},false,false
  local pos=Vector(13.5,1.9,-18.7)
+ local pointer
+ Player={Blue={getPointerPosition=function()return pointer or pos end}}
  local trackY,discarded,missing,warning,finish=1.51
  local function alive()return false end
  local track={isDestroyed=alive,getBounds=function()
@@ -115,7 +117,15 @@ do
  Campaign.installFog()
  assert(#buttons==1 and buttons[1].label=='' and buttons[1].color[4]==0 and options.fogRow==2)
  checkLayer()
- local click=_G[buttons[1].click_function]
+ local button=buttons[1]
+ assert(button.width<=1100 and button.height<=1400 and not button.scale)
+ local click=_G[button.click_function]
+ for _,offset in ipairs({Vector(-6,0,0),Vector(6,0,0),Vector(0,0,2)}) do
+  pointer=pos+offset
+  click(tile,'Blue',false)
+  assert(moves==0 and options.fogRow==2)
+ end
+ pointer=nil
  click(tile,'Blue',true)
  click(tile,'Red',false)
  click(tile,'Grey',false)
@@ -128,7 +138,12 @@ do
   moving=false
   checkLayer()
  end
+ pointer=pos+Vector(3,0,0)
  move(false,3,-14.25)
+ pointer=pos+Vector(6,0,0)
+ click(tile,'Blue',true)
+ assert(moves==1 and options.fogRow==3)
+ pointer=nil
  move(false,4,-9.83)
  move(true,3,-14.25)
  -- Reload a saved destination even if the physical move hadn't finished.

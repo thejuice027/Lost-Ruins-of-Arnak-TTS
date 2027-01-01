@@ -69,7 +69,15 @@ do
       end
     end
 
-    messageQueues[messageType] = {}
+    messageQueues[messageType] = nil
+  end
+
+  -- Close pending messages at a turn boundary, even if the same seat goes again.
+  function MessageQueue.flushPending()
+    for messageType, timer in pairs(messageTimers) do
+      Wait.stop(timer)
+      MessageQueue.flush(messageType)
+    end
   end
 
   return MessageQueue

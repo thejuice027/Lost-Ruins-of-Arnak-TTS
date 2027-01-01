@@ -96,7 +96,8 @@ do
   ---@param shuffle? boolean Should the resulting deck be shuffled?
   ---@param interrupt? boolean If the currently running coroutine should get interrupted
   ---@param onPlaced? fun() Called after the last object's move and any merge.
-  function DeckLib.placeOrMergeIntoDeck(objOrTable, pos, rot, below, shuffle, interrupt, onPlaced)
+  ---@param beforeMerge? fun(obj, target) Called before moving onto an existing card or deck.
+  function DeckLib.placeOrMergeIntoDeck(objOrTable, pos, rot, below, shuffle, interrupt, onPlaced, beforeMerge)
     if objOrTable == nil or pos == nil then return end
 
     function DeckLibPlaceOrMergeIntoDeckCoroutine()
@@ -144,6 +145,7 @@ do
         if rot then
           obj.setRotation(rot)
         end
+        if beforeMerge and targetObj and not targetObj.isDestroyed() then beforeMerge(obj, targetObj) end
         obj.setPositionSmooth(newPos, false, true)
 
         -- wait for object to finish movement (or 2 seconds)

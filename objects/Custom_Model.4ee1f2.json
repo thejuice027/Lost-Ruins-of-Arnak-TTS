@@ -52,13 +52,13 @@
   "Transform": {
     "posX": 0,
     "posY": -9,
-    "posZ": 0,
+    "posZ": -5.4,
     "rotX": 0,
     "rotY": 180,
     "rotZ": 0,
     "scaleX": 4.5,
     "scaleY": 1,
-    "scaleZ": 2.8
+    "scaleZ": 3.1
   },
   "Value": 0,
   "XmlUI": ""

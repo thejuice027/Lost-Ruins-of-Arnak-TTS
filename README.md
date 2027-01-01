@@ -4,6 +4,8 @@ This repository contains the scripts and table data for [Adventure Chest on the 
 
 ## Game setup
 
+In **Hotseat**, setup keeps supported colors and automatically moves anyone else to an available color. Red is reserved for the rival in co-op. If Tabletop Simulator asks for a player's name again, click **Confirm** to keep the name shown.
+
 Close the splash to open **Game Setup**. The exile symbol hides setup. Use **Game Setup** on the table to return to the same page. **Back** goes back one page.
 
 In **Manual**, **Draw 2, Pick 1**, and **Campaign Setup**, use the preview buttons beside each leader. **Board**, **Leader aid**, and **Starter cards** load on demand. **Back to Leaders** or **Back to Campaign Setup** returns to your choices. A random campaign seat shows the base board and turn guide until you choose a leader. In Hotseat, follow the player names on the draft screen. You can choose for all your seats without passing the turn.

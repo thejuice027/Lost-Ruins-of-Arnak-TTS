@@ -210,6 +210,7 @@ function changeTableScale(width, depth)
     --Scaling factors used to translate scale to position offset
     local width2pos = (width-1) * 18
     local depth2pos = (depth-1) * 18
+    local centerZ = obj_surface.getPosition().z
 
     --Hand zone movement
     if checkData.move == true then
@@ -237,14 +238,14 @@ function changeTableScale(width, depth)
     obj_surface.setScale({width, 1, depth})
 
     --Moving table elements to accomodate new scale
-    obj_side_lef.setPosition({-width2pos,tableHeightOffset,0})
-    obj_side_rig.setPosition({ width2pos,tableHeightOffset,0})
-    obj_side_top.setPosition({0,tableHeightOffset, depth2pos})
-    obj_side_bot.setPosition({0,tableHeightOffset,-depth2pos})
-    obj_leg1.setPosition({-width2pos,tableHeightOffset,-depth2pos})
-    obj_leg2.setPosition({-width2pos,tableHeightOffset, depth2pos})
-    obj_leg3.setPosition({ width2pos,tableHeightOffset, depth2pos})
-    obj_leg4.setPosition({ width2pos,tableHeightOffset,-depth2pos})
+    obj_side_lef.setPosition({-width2pos,tableHeightOffset,centerZ})
+    obj_side_rig.setPosition({ width2pos,tableHeightOffset,centerZ})
+    obj_side_top.setPosition({0,tableHeightOffset,centerZ + depth2pos})
+    obj_side_bot.setPosition({0,tableHeightOffset,centerZ - depth2pos})
+    obj_leg1.setPosition({-width2pos,tableHeightOffset,centerZ - depth2pos})
+    obj_leg2.setPosition({-width2pos,tableHeightOffset,centerZ + depth2pos})
+    obj_leg3.setPosition({ width2pos,tableHeightOffset,centerZ + depth2pos})
+    obj_leg4.setPosition({ width2pos,tableHeightOffset,centerZ - depth2pos})
     self.setPosition(obj_leg4.positionToWorld({-22.12, 8.74,-19.16}))
     --Only enabled when changing tableHeightOffset
     --obj_surface.setPosition({0,tableHeightOffset,0})
@@ -253,14 +254,15 @@ end
 --Move hand zone, p=player reference, facts are scaling factors
 function moveHandZone(p, width2pos, depth2pos)
     local widthX = obj_side_rig.getPosition().x
-    local depthZ = obj_side_top.getPosition().z
+    local centerZ = obj_surface.getPosition().z
+    local depthZ = obj_side_top.getPosition().z - centerZ
     for i=1, p.getHandCount() do
         local handT = p.getHandTransform()
         local pos = handT.position
         local y = handT.rotation.y
 
         if y<45 or y>320 or y>135 and y<225 then
-            if pos.z > 0 then
+            if pos.z > centerZ then
                 pos.z = pos.z + depth2pos - depthZ
             else
                 pos.z = pos.z - depth2pos + depthZ

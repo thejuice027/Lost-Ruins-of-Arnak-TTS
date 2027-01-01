@@ -314,6 +314,252 @@ assert(stock.c==1 and stock.s==1 and last:find('takes'))
 print('Passed '..cases..' Tribute Altar payment cases and free Take')
 """)
 
+# A counter spend already has a queued message when the token reaches the discard bag.
+LuaRuntime().execute("""
+local log,updates={},0
+local function audit(message) log[#log+1]=message end
+local function hotseatColor()return 'Blue' end
+local function subject(obj)return obj.type end
+local function editResourceBagCounter(obj) updates=updates+1 end
+local function piece(kind,tag)
+ return {type=kind,hasTag=function(t)return tag==t end,getGMNotes=function()return 'c' end}
+end
+local trash,coin=piece('Bag','Trash'),piece('Token','resource')
+local function getObjectsWithAllTags(tags)
+ assert(tags[1]=='Trash' and tags[2]=='Blue')
+ return {trash}
+end
+local function getObjectFromGUID(id)
+ assert(id=='coins')
+ return {getQuantity=function()return 1 end,takeObject=function()return coin end}
+end
+local doneLoading,Hotseat=true,{actor=function(c)return c end}
+local options={}
+local PLAYER_VARS={Blue={resourceBags={c='coins'}}}
+local RESOURCE_LABELS={c='coin'}
+local MessageQueue={setDelay=function()end,queue=function(color,key,msg)
+ assert(color=='Blue' and msg.remove and msg.resource=='c')
+ audit('spent a coin')
+end}
+""" + part('function Hotseat.widgetOwner(', 'local function audit(') +
+    part('local function describe(obj)', 'local function subject(') +
+    part('function onClick_resourceBag(', 'local function takeTempleAction(') +
+    part('function loseResource(', 'function gainResource(') +
+    part('function trashObject(', '-- MARK: SOLO RIVAL') +
+    part('-- A purchase already has a chat line', 'function onObjectLeaveContainer(') + """
+trash.putObject=function(obj) assert(obj==coin) onObjectEnterContainer(trash,obj) end
+onClick_resourceBag('Blue',true,'Blue','c')
+assert(#log==1 and log[1]=='spent a coin',table.concat(log,' / '))
+onObjectEnterContainer(piece('Bag','resource'),coin)
+assert(#log==1 and updates==2)
+onObjectEnterContainer(trash,piece('Tile','idol'))
+onObjectEnterContainer(piece('Bag'),coin)
+onObjectEnterContainer(piece('Deck'),piece('Card','item'))
+assert(#log==4 and log[2]=='added an idol to Bag' and log[3]=='added a coin to Bag' and log[4]=='added an item to Deck')
+print('Passed Hotseat coin spend, resource counters and unrelated bag and deck logs')
+""")
+
+# A market buy can create a new two-card deck, then refill during the next seat.
+src = Path(__file__).resolve().parents[1] / 'src'
+LuaRuntime().execute("""
+local function noop()end
+local function no()return false end
+local function same(x)return x end
+local function Vector(x,y,z)
+ if type(x)=='table' then return x end
+ return setmetatable({x,y,z,x=x,y=y,z=z,setAt=same},{__add=same})
+end
+local log,timers,seat,coins={}, {}, 'Blue', 3
+local function audit(line)log[#log+1]=line end
+local function hotseatColor()return seat end
+local function getPlayerName()return 'Joseph'end
+local function isSeated()return true end
+local function subject(o)return o.getGUID()end
+local function getObjectFromGUID()
+ return {getQuantity=function()return coins end,takeObject=function()coins=coins-1 end}
+end
+local Hotseat,Campaign,BoardSpaces={actor=same},{},{}
+local options={playerBoards={Blue=0}}
+local PLAYER_VARS={Blue={resourceBags={c='coins'}}}
+local doneLoading,round,tileY=true,1,1.5
+local JSON={decode=function()return {type='Item',cost=3}end}
+local Wait={time=function(cb,delay)
+ if delay>=3 then timers[#timers+1]=cb else cb() end
+end,condition=function(cb,ready)assert(ready())cb()end}
+local function piece(id,kind)
+ return {type=kind,getGUID=function()return id end,hasTag=no,isDestroyed=no,
+  setLock=noop,setPositionSmooth=noop,isSmoothMoving=no,setRotation=noop,
+  getBounds=function()return {center=Vector(1,1,1),size={y=1}}end,
+  getGMNotes=function()return '{"type":"Item","cost":3}' end,getName=function()return id end}
+end
+local old,item,deck=piece('old','Card'),piece('Walking Stick','Card'),piece('draw deck','Deck')
+local supply,replacement=piece('Item deck','Deck'),piece('replacement','Card')
+local destination,market=Vector(1,1,1),Vector(6,1,1)
+local PlayermatApi={getZonePosition=function()return destination end}
+local function getMarketPos(i)return Vector(i,1,1)end
+local function getCardBoardLocation(what)assert(what=='Item')return supply end
+local SearchLib={atPosition=function(p)
+ if p==destination then return {old} end
+ if p==market then return {item} end
+ if p==supply then return {supply} end
+ return p.x<6 and {old} or {}
+end}
+local function require(name)
+ if name=='util/SearchLib' then return SearchLib end
+ return {start=function(cb)cb()end,yieldSeconds=noop}
+end
+local lib=(function()
+""" + (src/'util/DeckLib.ttslua').read_text(encoding='utf8') + """
+end)()
+local DeckLib={placeOrMergeIntoDeck=function(card,...)lib.placeOrMergeIntoDeck({card},...)end}
+local broadcastToAll,trashObject,wait=audit,noop,noop
+local addExileMenu,addGetRewardsMenu,addReturnMenu,addTrashMenu,editResourceBagCounter=noop,noop,noop,noop,noop
+""" + part('function Hotseat.widgetOwner(', 'local function audit(') +
+    part('local function describe(obj)', 'local function subject(') +
+    part('-- A purchase already has a chat line', '-- check if this is an object with states') +
+    part('function BoardSpaces.drawSmooth(', 'function placeCardFromZone(') +
+    part('function drawCardFromPosition(', 'function drawCard(zone') +
+    part('function getMetaData(card)', '-- i goes from 1 to 6') +
+    part('function refillRowCoroutine()', 'function getAvailableArcheologist(') + """
+function old.putObject(card)
+ assert(card==item)
+ onObjectEnterContainer(deck,old)
+ onObjectEnterContainer(deck,item)
+ return deck
+end
+function supply.takeObject(params)
+ assert(seat=='Green')
+ onObjectLeaveContainer(supply,replacement)
+ params.callback_function(replacement)
+ return replacement
+end
+buyFromMarket('Blue',market,true,6)
+assert(coins==0 and #log==1 and log[1]=='Joseph bought Walking Stick (3 coins).',table.concat(log,' / '))
+seat='Green'
+refillRowCoroutine()
+assert(#log==1)
+-- Normal actions, including a manual draw from the very same supply, still count.
+onObjectLeaveContainer(supply,replacement)
+onObjectEnterContainer(deck,old)
+assert(#log==3 and log[2]:find('drew') and log[3]:find('added'))
+Hotseat.marketMerge(item,deck)
+onObjectEnterContainer(deck,old)
+onObjectEnterContainer(deck,item)
+assert(#log==4 and log[4]:find('added'))
+Hotseat.marketMerge(item,deck)
+for _,cb in ipairs(timers) do cb() end
+onObjectEnterContainer(deck,item)
+assert(#log==5)
+print('Passed one-line Walking Stick purchase, deck merges, next-seat refill and manual draw logs')
+""")
+
+# Run the real counter handler and message queue with a controllable clock.
+queue = Path(__file__).resolve().parents[1] / 'src/util/MessageQueue.ttslua'
+LuaRuntime().execute("""
+local now,serial,timers,log=0,0,{},{}
+local Wait={}
+function Wait.time(cb,delay)
+ serial=serial+1
+ timers[serial]={at=now+delay,cb=cb}
+ return serial
+end
+function Wait.stop(id) assert(timers[id]) timers[id]=nil end
+local function tick(seconds)
+ now=now+seconds
+ for id,timer in pairs(timers) do
+  if timer.at<=now then timers[id]=nil timer.cb() end
+ end
+end
+local function printToAll(line) log[#log+1]=line end
+local function expect(line)
+ assert(#log==1 and log[1]==line,table.concat(log,' / '))
+ log={}
+end
+local Color={fromString=function(c)return {toHex=function()return c end} end}
+local Player={Blue={steam_name='Juice'},Green={steam_name='Pat'}}
+local Hotseat={actor=function(c)return c end,sharesCoopSeat=function()return false end}
+local doneLoading=true
+local PLAYER_VARS={Blue={resourceBags={c='coin',s='compass'}},Green={resourceBags={s='green'}}}
+local SUITCASE_RESOURCE_BAG_GUIDS={s='case'}
+local BAG_GUIDS={resources={c='supply',s='supply'}}
+local quantities={coin=0,compass=3,case=1,green=1,supply=100}
+local function getObjectFromGUID(id)
+ return {
+  getQuantity=function()return quantities[id]end,
+  takeObject=function()
+   if quantities[id]>0 then quantities[id]=quantities[id]-1 return {} end
+  end,
+  putObject=function(token)assert(token) quantities[id]=quantities[id]+1 end
+ }
+end
+local function trashObject(c,token)assert(token)end
+local MessageQueue=(function()
+""" + queue.read_text(encoding='utf8') + """
+end)()
+""" + part('RESOURCE_LABELS             = {', 'seatedPlayerColors          = {}') +
+    part('  MessageQueue.registerFormatter("manual_resource_base"', '\nend\n\nfunction onObjectSpawn') +
+    part('function onClick_resourceBag(', 'local function takeTempleAction(') +
+    part('function loseResource(', 'function getFearCard(') + """
+local function clicks(n,resource,color,suitcase)
+ color=color or 'Blue'
+ for i=1,math.abs(n) do onClick_resourceBag(color,n<0,color,resource or 's',suitcase) end
+end
+clicks(-2)
+assert(quantities.compass==1)
+tick(1)
+clicks(2)
+tick(1)
+clicks(3)
+assert(quantities.compass==6)
+tick(2.4)
+assert(#log==0)
+tick(0.2)
+expect('[Blue]Juice[-] manually gained 3 compasses.')
+clicks(2)
+tick(1)
+clicks(-2)
+tick(3)
+assert(#log==0)
+clicks(-3)
+tick(1)
+clicks(1)
+tick(3)
+expect('[Blue]Juice[-] manually spent 2 compasses.')
+-- Only successful clicks count, with independent timers for both players and bags.
+clicks(-1,'c')
+clicks(1,'c')
+tick(1)
+clicks(-1)
+tick(1)
+clicks(1,'s','Green')
+tick(0.6)
+expect('[Blue]Juice[-] manually gained a coin.')
+clicks(1,'s','Blue',true)
+tick(1)
+expect('[Blue]Juice[-] manually spent a compass.')
+tick(1)
+expect('[Green]Pat[-] manually gained a compass.')
+tick(1)
+expect('[Blue]Juice[-] manually gained a compass to their suitcase.')
+-- An early End Turn closes every pending counter and cancels the old timers.
+clicks(1)
+clicks(-1,'c')
+tick(1)
+MessageQueue.flushPending()
+assert(#log==2 and not next(timers))
+log={}
+clicks(-1)
+tick(2)
+assert(#log==0)
+tick(0.6)
+expect('[Blue]Juice[-] manually spent a compass.')
+quantities.supply=0
+clicks(1)
+onClick_resourceBag('Green',true,'Blue','s')
+assert(not next(timers) and #log==0)
+print('Passed manual resource corrections, separate counters, failed clicks and early turn changes')
+""")
+
 # Exercise the same Global drop callback, Wheel script and board arrow used in TTS.
 src = Path(__file__).resolve().parents[1] / 'src'
 global_code = (src / 'Global.ttslua').read_text(encoding='utf8')
@@ -366,10 +612,11 @@ local wheel={
   children[#children+1]={Transform={posX=r.x,posY=r.y,posZ=r.z}}
   w.attached=true
  end,
- call=function(fn,args)assert(fn=='dropWidget') dropWidget(args)end
+ call=function(fn,args)return _G[fn](args)end
 }
 local function widget(guid,x,z)
  local w={type='Card',pos=center+Vector(x,5,z),rot=Vector(0,23,180),getGUID=function()return guid end}
+ w.hasTag,w.getGMNotes,w.use_hands=alive,noop,true
  w.getPosition=function()return w.pos end
  w.setLock=function(b)w.locked=b end
  w.setPositionSmooth=function(p,c,f)
@@ -393,6 +640,10 @@ Wait={time=function(fn)fn()end,condition=function(fn,ready)
 end}
 local savedData
 JSON={encode=function(t)savedData=t return 'saved' end,decode=function(s)assert(s=='saved')return savedData end}
+local Global={call=function(name,args)
+ assert(name=='logMechanicWheel')
+ _G[name](args)
+end}
 local self=wheel
 """ + (src/'Wheel.ttslua').read_text(encoding='utf8') + """
 local loadWheel=onLoad
@@ -404,15 +655,29 @@ TOKEN_GUIDS={MechanicWheel='d3657d'}
 Campaign={weaponDropped=noop}
 BoardSpaces={watchDrawDeck=noop}
 local active
-Hotseat={actor=function(c)return active or c end}
+Hotseat={actor=function(c)return active or c end,playOrigins={}}
 local function hotseatColor()return active end
 local function areaOwner()return 'Blue' end
 local function playedCardName()end
-local function subject()return 'widget'end
-local audit,checkSpawn=noop,noop
+local function subject()return 'their deck'end
+local checkSpawn=noop
 local cardPickups,tunnelPickups={},{}
 round,doneLoading=1,true
-""" + drop_code + """
+local messages={}
+local PLAYER_VARS={Blue={},Green={}}
+local function getPlayerName(c)return c=='Blue' and 'Maggie' or 'Pat'end
+local function printToAll(message)messages[#messages+1]=message end
+local function expect(text)
+ assert(#messages==1 and messages[1]=='Maggie '..text..'.',table.concat(messages,' / '))
+ messages={}
+end
+local addExileMenu,addGetRewardsMenu,addReturnMenu,addTrashMenu,editResourceBagCounter=noop,noop,noop,noop,noop
+""" + part('function Hotseat.widgetOwner(', 'local leaderPieces =') +
+    part('function listToText(', 'function wait(t)') +
+    part('local function describe(obj)', 'local function subject(') +
+    part('function Hotseat.auditMove(', 'function Hotseat.confirmPlayReturn(') +
+    part('-- A purchase already has a chat line', '-- check if this is an object with states') +
+    drop_code + """
 local function ignore(w,seat)
  onObjectDrop(seat or 'Blue',w)
  assert(not w.locked and not w.moving and not w.attached)
@@ -427,7 +692,7 @@ ignore(widget('a',0,7.2))
 setupInProgress=true ignore(widget('a',0,3.9)) setupInProgress=false
 turning=true ignore(widget('a',0,3.9)) turning=false
 assert(warning:find('Wait'))
-local function place(w,x,z,angle,reload)
+local function place(w,x,z,angle,reload,handoff)
  local count,oldYaw=#children,yaw
  cardPickups[w.getGUID()]='Blue'
  onObjectDrop(active and 'White' or 'Blue',w)
@@ -443,28 +708,68 @@ local function place(w,x,z,angle,reload)
   finish,fittingWidget,w.moving=nil,nil,false
   loadWheel(state)
  end
+ if handoff then active='Green' end
+ assert(#messages==0)
  w.moving=false
  finish()
+ if handoff then active='Blue' end
  assert(w.attached and not w.locked and #children==count+1 and onSave()=='')
 end
 active='Blue'
 local a=widget('a',.7,4.4)
-place(a,0,3.9,180,true)
-active=nil
-rotateWheel(nil,'Blue',false)
+local stack={type='Deck',hasTag=alive}
+-- Breaking a pair emits events for both the drawn piece and its remainder.
+onObjectLeaveContainer(stack,a)
+onObjectLeaveContainer(stack,widget('b',0,0))
+onObjectEnterContainer(stack,widget('b',0,0))
+assert(describe(a)=='gold widget' and #messages==0)
+Hotseat.notePlayOrigin('Blue',a,true)
+assert(not Hotseat.playOrigins.a)
+onObjectLeaveContainer(stack,widget('paper',0,0))
+expect('drew a card from their deck')
+ignore(widget('c',0,0))
+turning=true
+rotateWheel(nil,'White',false)
+turning=false
+local lost=widget('d',0,3.9)
+onObjectDrop('Blue',lost)
+lost.dead=true
+finish()
+assert(#messages==0)
+place(a,0,3.9,180,true,true)
+expect('attached a gold widget to the top slot')
+rotateWheel(nil,'White',false)
+expect('rotated the wheel 90° clockwise. The gold widget is now on the right')
 assert(math.abs(yaw-46.32)<.01)
 ignore(widget('b',3.9,0))
 assert(warning:find('slot is full'))
+assert(#messages==0)
 place(widget('b',0,3.6),0,3.9,180)
+expect('attached a gold widget to the top slot. Gold widgets now occupy the top and right slots')
+rotateWheel(nil,'White',true)
+expect('rotated the wheel 90° counterclockwise. Gold widgets now occupy the top and left slots')
+rotateWheel(nil,'White',false)
+expect('rotated the wheel 90° clockwise. Gold widgets now occupy the top and right slots')
+rotateWheel(nil,'White',false)
+expect('rotated the wheel 90° clockwise. Gold widgets now occupy the right and bottom slots')
+rotateWheel(nil,'White',true)
+expect('rotated the wheel 90° counterclockwise. Gold widgets now occupy the top and right slots')
 place(widget('c',-3.9,0),-3.9,0,90)
+expect('attached a gold widget to the left slot. Gold widgets now occupy the top, right, and left slots')
 place(widget('d',0,-4.2),0,-3.9,0)
+expect('attached a gold widget to the bottom slot. All four slots are occupied')
 assert(#children==4)
 menu['Unattach Teeth']('Blue')
 assert(#children==0)
+expect('removed gold widgets from the top, right, bottom, and left slots')
+menu['Unattach Teeth']('Blue')
+rotateWheel(nil,'White',true)
+expect('rotated the wheel 90° counterclockwise')
+active=nil
 a.attached,a.pos=false,center+Vector(4.4,2,.6)
 place(a,3.9,0,270)
 rotateWheel(nil,'Blue',true)
 ignore(widget('b',0,3.9))
-assert(#children==1)
+assert(#children==1 and #messages==0)
 print('Passed direct gold widget drops, all four orientations, rotation, occupancy, hotseat, save and reattachment')
 """)

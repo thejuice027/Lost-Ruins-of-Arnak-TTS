@@ -39,11 +39,11 @@
   "Transform": {
     "posX": 63,
     "posY": -9,
-    "posZ": 0,
+    "posZ": -5.4,
     "rotX": 0,
     "rotY": 270,
     "rotZ": 0,
-    "scaleX": 2.8,
+    "scaleX": 3.1,
     "scaleY": 1,
     "scaleZ": 1
   },

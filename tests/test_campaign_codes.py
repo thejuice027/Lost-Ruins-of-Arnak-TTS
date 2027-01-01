@@ -1704,7 +1704,7 @@ Campaign.clearCode()
 Campaign.layout()
 assert(attrs.chapterCodeFrame.active and not attrs.historyButton.active and not attrs.historyPanel.active)
 assert(attrs.chapterCodeFrame.offsetXY=='-20 82' and attrs.chapterCodeFrame.width==578)
-assert(attrs.manualContinueBlue.text=='Continue')
+assert(attrs.manualContinueBlue.text=='Start')
 local function checkLoadingCode(click,button,backdrop)
  local frames,nextFrame=Wait.frames
  Wait.frames=function(fn) assert(not nextFrame) nextFrame=fn end
@@ -1732,11 +1732,11 @@ assert(attrs.manualContinueBlue.text=='Load Code')
 assert(not attrs.historyPanel.active and #messages==before+1 and messages[#messages]:match('Invalid code'))
 assert(options.chapter==1 and Player.Blue.steam_name=='Sam' and Campaign.code==code..'Q')
 editCampaignCode(nil,' ','chapterCode')
-assert(attrs.manualContinueGreen.text=='Continue')
+assert(attrs.manualContinueGreen.text=='Start')
 editCampaignCode(nil,code,'chapterCode')
 checkLoadingCode(function() menuStart(Player.Blue,'4') end,attrs.manualContinueBlue,attrs.previewBackdrop)
 assert(attrs.historyPanel.active and attrs.campaignCode.text=='' and attrs.chapterCode.text=='' and Campaign.code=='')
-assert(attrs.manualContinueBlue.text=='Continue' and attrs.manualContinueGreen.text=='Continue')
+assert(attrs.manualContinueBlue.text=='Start' and attrs.manualContinueGreen.text=='Start')
 assert(not attrs.chapterCodeFrame.active and attrs.historyButton.active)
 local function checkReview(review)
  for _,id in ipairs({'codeTitle','campaignCodeFrame','codeHint','loadCode'}) do
@@ -1808,7 +1808,7 @@ for count=1,2 do
      showCampaignHistory()
      checkReview(false)
      editCampaignCode(nil,saved,'campaignCode')
-     assert(attrs.loadCode.interactable and attrs.manualContinueBlue.text=='Continue')
+     assert(attrs.loadCode.interactable and attrs.manualContinueBlue.text=='Start')
      loadCampaignCode()
     end
     assert(attrs.historyPanel.active==(n>1) and options.chapter==n and options.chapterMode==mode)
@@ -1818,7 +1818,7 @@ for count=1,2 do
      for _ in pairs(Campaign.completedPaths(payload.storyMarks)) do count=count+1 end
      assert(attrs.storyProgress.text==count..' of 8 story paths complete')
     end
-    assert(attrs.manualContinueBlue.text=='Continue')
+    assert(attrs.manualContinueBlue.text=='Start')
     campaignCodeDone()
     assert(not attrs.historyPanel.active and options.chapter==n and options.chapterMode==mode)
     assert(Player.Blue.seated and not Player.Yellow.seated and options.plotSeat==nil)
@@ -1831,6 +1831,24 @@ for count=1,2 do
  end
 end
 print('All 36 chapter, difficulty and player combinations passed')
+-- The same co-op code on a shared Hotseat computer must keep native seats.
+do
+ local originalBlue,originalGreen=Player.Blue.changeColor,Player.Green.changeColor
+ local function unexpectedMove() error('Hotseat restore changed a player color') end
+ Player.Blue.changeColor,Player.Green.changeColor=unexpectedMove,unexpectedMove
+ Player.Blue.steam_id,Player.Green.steam_id='shared','shared'
+ Player.Blue.steam_name,Player.Green.steam_name='Sam','Alex'
+ showCampaignHistory()
+ editCampaignCode(nil,code,'campaignCode')
+ checkLoadingCode(loadCampaignCode,attrs.loadCode,attrs.historyBackdrop)
+ assert(options.chapter==3 and options.plotSeat=='Blue')
+ assert(manualLeaders.Blue==2 and manualLeaders.Green==9)
+ assert(Player.Blue.steam_name=='Sam' and Player.Green.steam_name=='Alex')
+ campaignCodeDone()
+ Player.Blue.steam_name,Player.Green.steam_name='Alex','Sam'
+ Player.Blue.steam_id,Player.Green.steam_id=nil,nil
+ Player.Blue.changeColor,Player.Green.changeColor=originalBlue,originalGreen
+end
 -- A legacy code with one achievement and a -8 loss still loads. Keep both saved values.
 do
  local prior=#chat
@@ -1889,7 +1907,10 @@ end
 print('Accepted losses and wins at -10 survived campaign code round trips')
 options.campaign=false
 showManualChoices()
-for _,choice in ipairs(pickers.manualChoiceBlue.children) do assert(choice.value~='Random') end
+for _,color in ipairs({'Blue','Green'}) do
+ local choices=pickers['manualChoice'..color].children
+ assert(choices[#choices-1].value=='Base' and choices[#choices].value=='Random')
+end
 assert(attrs.continueMenuTitle.text=='Choose your leader' and not attrs.historyButton.active and not attrs.chapterCodeFrame.active)
 assert(not attrs.chapterModeFrame.active and not attrs.chapterChoiceFrame.active and attrs.manualRowBlue.offsetXY=='0 -97' and attrs.manualRowGreen.offsetXY=='0 -155')
 options.campaign=true
@@ -1923,8 +1944,8 @@ menuStart(nil,'4')
 assert(Campaign.packPaths(options.storyMarks)==57856)
 assert(started and options.unlocked['2118'] and not options.unlocked['2113'])
 assert(options.unlocked['2110'],'Solo code with Chapter 1 goal must add Notes on Guardians')
-print('Standard picker, solo custom settings, Done and Continue with edited rewards passed')
--- Use the same seat resolution step as Continue, before the market reserves starting cards.
+print('Standard picker, solo custom settings, Done and Start with edited rewards passed')
+-- Use the same seat resolution step as Start, before the market reserves starting cards.
 TEST_VARS={defineSeated=false}
 options.leaders="choose"
 function wait() end
@@ -1961,6 +1982,50 @@ assert(selectedLeader('Green')=='Base')
 resolve()
 assert(boards.Green.getStateId()==11 and boards.Blue.getStateId()~=11)
 print('Random campaign leaders, manual picks, Base exclusion and distinct co-op assignments passed')
+-- Standard four-player picker. Random is resolved after reserving every named pick.
+options.campaign=false
+Player.Red.seated,Player.Yellow.seated=true,true
+showManualChoices()
+pick('Green','Random')
+pick('Blue','Baroness')
+pick('Red','Mystic')
+pick('Yellow','Mechanic')
+assert(selectedLeader('Green')=='Random' and attrs.manualGreenRandom.active)
+assert(not attrs.manualGreenBoard.active and not attrs.manualGreenStarters.active)
+for _,entry in ipairs(pickers.manualChoiceGreen.children) do
+ assert(entry.value~='Baroness' and entry.value~='Mystic' and entry.value~='Mechanic')
+end
+for i=1,50 do
+ resolve()
+ assert(boards.Blue.getStateId()==3 and boards.Red.getStateId()==6 and boards.Yellow.getStateId()==8)
+ local state=boards.Green.getStateId()
+ assert(state>=1 and state<=10 and state~=3 and state~=6 and state~=8)
+end
+pick('Blue','Random')
+pick('Green','Base')
+assert(selectedLeader('Green')=='Base' and attrs.manualGreenBoard.active and not attrs.manualGreenRandom.active)
+resolve()
+assert(boards.Green.getStateId()==11 and boards.Blue.getStateId()~=11)
+-- The smallest enabled expansion leaves exactly four eligible non-Base leaders.
+options.components={expeditionLeaders=false,missingExpedition=true}
+for _,color in ipairs(COLOR_LIST) do pick(color,'Random') end
+for i=1,50 do
+ resolve()
+ local used={}
+ for _,color in ipairs(COLOR_LIST) do
+  local state=boards[color].getStateId()
+  assert(state>=7 and state<=10 and not used[state])
+  used[state]=true
+ end
+end
+-- Even a stale picker with fewer eligible leaders must never substitute Base.
+options.components.missingExpedition=false
+local original={}
+for _,color in ipairs(COLOR_LIST) do original[color]=boards[color].getStateId() end
+assert(not SetupParts.applyManualLeaders(COLOR_LIST))
+assert(messages[#messages]:find('Not enough leaders'))
+for _,color in ipairs(COLOR_LIST) do assert(boards[color].getStateId()==original[color]) end
+print('Passed mixed and all-random standard leader choices with expansion filtering')
 """)
 lua.execute("""
 local function empty()end
@@ -2810,6 +2875,7 @@ end
 local passed,control,losses=true,{},0
 function allPlayersPassed()return passed end
 getRivalDrawStack,checkTentResets,findRivalButton=no,noop,noop
+local MessageQueue={flushPending=noop}
 Hotseat={syncTurnOrder=noop}
 BUTTON_BLOCK_GUID='controls'
 local tile={setLock=function(v) assert(v) end,setRotation=function(r) assert(r==facedown) end,
